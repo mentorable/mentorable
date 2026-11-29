@@ -368,6 +368,14 @@ function Pair({ stacked, phone, gap, children }) {
   );
 }
 
+const Kbd = ({ children, style }) => (
+  <kbd style={{
+    display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 30, height: 28, padding: "0 8px",
+    borderRadius: 8, background: WHITE, border: "1px solid rgba(20,20,19,0.12)", borderBottomWidth: 2, boxSizing: "border-box",
+    fontFamily: SANS, fontWeight: 700, fontSize: "0.9rem", color: TEXT, ...style,
+  }}>{children}</kbd>
+);
+
 /** The list builder's box: Enter or Add puts the entry in the list underneath. */
 function Composer({ value, onChange, onAdd, placeholder, disabled, labelledBy, phone }) {
   const ink = useIntakeInk();
@@ -590,7 +598,7 @@ function Brand({ phone }) {
   );
 }
 
-function Rail({ step, reached, canGo, onGo, phone }) {
+function Rail({ step, reached, canGo, onGo, phone, showKeys }) {
   const ink = useIntakeInk();
   const A = hexToRgbString(ink.accent);
   return (
@@ -664,6 +672,26 @@ function Rail({ step, reached, canGo, onGo, phone }) {
           );
         })}
       </ol>
+      {showKeys && (
+        <section aria-label="Keyboard shortcuts" style={{
+          margin: "auto 4px 0", padding: "18px 18px 16px", borderRadius: 20,
+          background: FORM_ROW, border: `1px solid ${HAIR}`,
+        }}>
+          <h2 style={{ margin: "0 0 12px", fontFamily: SANS, fontWeight: 700, fontSize: "1rem", letterSpacing: "-0.01em", color: TEXT }}>Faster with keys</h2>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 9 }}>
+            {[
+              ["Add an entry", ["Enter"]],
+              ["Next box", ["Tab"]],
+              ["Continue", [IS_MAC ? "⌘" : "Ctrl", "Enter"]],
+            ].map(([what, keys]) => (
+              <li key={what} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, fontFamily: SANS, fontWeight: 500, fontSize: "0.92rem", color: TEXT_MUTED }}>
+                <span>{what}</span>
+                <span style={{ display: "flex", gap: 4 }}>{keys.map((k) => <Kbd key={k}>{k}</Kbd>)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </aside>
   );
 }
@@ -683,6 +711,7 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
   // Between the stacked layout and 1340px the AP column is too narrow for the
   // name and the five score buttons on one line, so the scores wrap under it.
   const narrowAps = useMedia("(max-width: 1340px)") && !stacked;
+  const shortWindow = useMedia("(max-height: 760px)");
 
   const key = draftKey(userId);
   // Read once: restored values win over `initial` (they're the newer edit).
@@ -938,7 +967,8 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
       minHeight: "100vh", background: FORM_GROUND, fontFamily: SANS, color: TEXT, ...ringVar(ink),
       "--ob-f-a": A, "--ob-f-accent": ink.accent, "--ob-f-text": ink.text, "--ob-f-btn": ink.button.bg,
     }}>
-      <Rail step={step} reached={submittedOnce ? STEPS.length : reached} canGo={identityDone && !submitting} onGo={railGo} phone={phone} />
+      <Rail step={step} reached={submittedOnce ? STEPS.length : reached} canGo={identityDone && !submitting} onGo={railGo} phone={phone}
+        showKeys={!phone && !shortWindow} />
 
       <main style={{
         marginLeft: phone ? 0 : RAIL_W + 24, minHeight: phone ? 0 : "100vh", display: "flex", flexDirection: "column",
