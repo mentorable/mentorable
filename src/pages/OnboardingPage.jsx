@@ -574,10 +574,10 @@ export default function OnboardingPage() {
           </div>
         )}
         {phase === "review" && (
-          <div key="review" style={{ flex: 1, overflowY: "auto", padding: isMobile ? "1.5rem 0 3rem" : "2.5rem 0 3rem" }}>
-            <IntakeReview draft={draft} activities={activities} onConfirm={handleConfirm}
-              committing={committing} error={reviewError} isMobile={isMobile} />
-          </div>
+          // No scrolling wrapper: the statement panel and the phone's save bar
+          // are sticky against the window.
+          <IntakeReview key="review" draft={draft} activities={activities} onConfirm={handleConfirm}
+            committing={committing} error={reviewError} isMobile={isMobile} />
         )}
         {(phase === "voice-confirm" || phase === "active") && (
           // One key across both phases keeps the window (and its orb) mounted
