@@ -8,11 +8,15 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 import IntakeForm, { EMPTY_INTAKE, clearDraft } from "../components/onboarding/IntakeForm.jsx";
 import TextInterview from "../components/onboarding/TextInterview.jsx";
 import IntakeReview from "../components/onboarding/IntakeReview.jsx";
+import ChannelPick from "../components/onboarding/ChannelPick.jsx";
+import ProcessingScreen from "../components/onboarding/ProcessingScreen.jsx";
+import CallWindow from "../components/onboarding/voice/CallWindow.jsx";
+import { useSpokenLine, useCallMode } from "../components/onboarding/voice/useSpokenLine.js";
 import {
-  AMBER_BG, AMBER_TEXT, BG, BORDER, DANGER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE,
-  ringVar, subtitleStyle, titleStyle, useIntakeInk,
+  AMBER_BG, AMBER_TEXT, BG, DANGER, RADIUS, SANS, TEXT_MUTED,
+  ringVar, titleStyle, useIntakeInk,
 } from "../components/onboarding/intakeTheme.js";
-import { Button, Notice, StampTile } from "../components/ui/kit.jsx";
+import { Button, Notice } from "../components/ui/kit.jsx";
 import { Glyph } from "../components/ui/Icons.jsx";
 import { HOME_PATH, POST_ONBOARDING_PATH } from "../lib/features.js";
 import {
@@ -38,21 +42,6 @@ const fadeUp = (delay = 0) => ({
   animate:    { opacity:1, y:0 },
   transition: { duration:0.65, ease:[0.16,1,0.3,1], delay },
 });
-
-// ─── Logo ─────────────────────────────────────────────────────────────────────
-function Logo() {
-  const ink = useIntakeInk();
-  return (
-    <div style={{ display:"flex", alignItems:"center", gap:7 }}>
-      <span style={{ fontFamily:SANS, fontWeight:700, fontSize:"1.05rem", color:TEXT, letterSpacing:"-0.04em" }}>
-        mentorable
-      </span>
-      <span aria-hidden="true" style={{
-        width:6, height:6, borderRadius:"50%", background:ink.accent, display:"inline-block", flexShrink:0,
-      }}/>
-    </div>
-  );
-}
 
 // ─── MicIcon ──────────────────────────────────────────────────────────────────
 function MicIcon({ color = "currentColor", size = 22 }) {
@@ -117,436 +106,7 @@ function StatusScreen({ phaseKey, mark, title, children, actions }) {
   );
 }
 
-// ─── Channel picker: talk it through by text or by voice ─────────────────────
-// The conversation walks through the activities and awards on the form, so with
-// neither there is nothing to talk about: both options stay visible but
-// disabled, with the reason and a way back to the form.
-function ChannelPhase({ onPick, skipping, canTalk, onBackToForm }) {
-  const ink = useIntakeInk();
-  const isMobile = useIsMobile();
-  const Option = ({ id, title, blurb, meta, stamp }) => (
-    <button type="button" onClick={() => canTalk && onPick(id)} disabled={!canTalk}
-      aria-describedby={canTalk ? undefined : "talk-needs-items"}
-      className={FOCUS_CLASS}
-      style={{
-        display: "flex", alignItems: "center", gap: isMobile ? 14 : 18, width: "100%", textAlign: "left",
-        cursor: canTalk ? "pointer" : "not-allowed", background: WHITE, border: `1px solid ${BORDER}`,
-        borderRadius: RADIUS.card, padding: isMobile ? "1.1rem 1rem" : "1.3rem 1.4rem",
-        transition: "border-color 0.15s", opacity: canTalk ? 1 : 0.55, boxSizing: "border-box",
-      }}
-      onMouseEnter={(e) => { if (!canTalk) return; e.currentTarget.style.borderColor = ink.text; }}
-      onMouseLeave={(e) => { if (!canTalk) return; e.currentTarget.style.borderColor = BORDER; }}>
-      <StampTile kind={stamp} size={48} />
-      <span style={{ minWidth: 0, flex: 1 }}>
-        <span style={{ display: "block", fontFamily: SANS, fontWeight: 800, fontSize: "1.25rem", color: TEXT, marginBottom: 4, letterSpacing: "-0.01em" }}>{title}</span>
-        <span style={{ display: "block", fontFamily: SANS, fontSize: "1rem", color: TEXT_MID, lineHeight: 1.55 }}>{blurb}</span>
-        <span style={{ display: "block", fontFamily: SANS, fontSize: "0.95rem", fontWeight: 700, color: TEXT_MUTED, marginTop: 7 }}>{meta}</span>
-      </span>
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={ink.text} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
-        <polyline points="9 18 15 12 9 6"/>
-      </svg>
-    </button>
-  );
-
-  return (
-    <motion.div key="channel"
-      initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -16 }}
-      transition={{ duration: 0.4 }}
-      style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: isMobile ? "2rem 1rem" : "3rem 1.5rem" }}>
-      <div style={{ width: "100%", maxWidth: 680 }}>
-        <div style={{ display: "flex", justifyContent: "center", marginBottom: "2rem" }}><Logo /></div>
-
-        <h1 style={{ ...titleStyle(ink, isMobile), textAlign: "center" }}>
-          Now let's talk it through
-        </h1>
-        <p style={{ ...subtitleStyle(isMobile), marginBottom: "2rem", textAlign: "center", maxWidth: 540, marginLeft: "auto", marginRight: "auto" }}>
-          {canTalk
-            ? "We have your list. Now we just need a bit more detail on what you actually did. Pick whichever is easier for you."
-            : "This conversation goes through the activities and awards you listed, one at a time."}
-        </p>
-
-        {!canTalk && (
-          <div id="talk-needs-items" role="note"
-            style={{ background: AMBER_BG, border: "1px solid #f3d9a4", borderRadius: RADIUS.control, padding: "0.9rem 1rem 0.9rem 1.1rem",
-              marginBottom: 16, display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-            <p style={{ flex: 1, minWidth: 220, margin: 0, fontFamily: SANS, fontSize: "1rem", fontWeight: 600, color: AMBER_TEXT, lineHeight: 1.55 }}>
-              <strong style={{ fontWeight: 800 }}>You need at least one activity or award for the conversation.</strong> You didn't list any, so there
-              is nothing for it to ask about yet.
-            </p>
-            <Button kind="primary" onClick={onBackToForm} style={{ flexShrink: 0 }}>
-              Add one
-            </Button>
-          </div>
-        )}
-
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <Option id="text" title="Type it out" stamp="chat"
-            blurb="A short back and forth. Take as long as you like on each answer."
-            meta="About 5 minutes" />
-          <Option id="voice" title="Talk out loud" stamp="person"
-            blurb="A quick call with Mentorable. Usually the fastest way to get through it."
-            meta="About 3 minutes, needs a microphone" />
-        </div>
-
-        {/* Deliberately a quiet third option, not a third card: skipping is
-            supported but it genuinely costs the student advice quality, so it
-            shouldn't look like an equal choice. */}
-        <div style={{ textAlign: "center", marginTop: "1.6rem" }}>
-          <button type="button" onClick={() => onPick("skip")} disabled={skipping} className={FOCUS_CLASS}
-            style={{
-              fontFamily: SANS, fontSize: "1rem", fontWeight: 700,
-              color: skipping ? TEXT_MUTED : TEXT_MID, background: "none", border: "none",
-              cursor: skipping ? "default" : "pointer", padding: "0 10px", minHeight: 44, borderRadius: 10,
-              textDecoration: "underline", textUnderlineOffset: 3,
-            }}>
-            {skipping ? "Setting up your account…" : "Skip for now"}
-          </button>
-          <p style={{ fontFamily: SANS, fontSize: "0.95rem", color: TEXT_MUTED, lineHeight: 1.55, marginTop: 4, maxWidth: 440, marginLeft: "auto", marginRight: "auto" }}>
-            {canTalk
-              ? "We'll only know the names of your activities, so early advice will be more general. You can add the detail any time."
-              : "You can add activities and awards from your Portfolio any time."}
-          </p>
-        </div>
-      </div>
-    </motion.div>
-  );
-}
-
-// ─── Voice confirm: one tap, then the mic prompt fires ───────────────────────
-function VoiceConfirmPhase({ onStart, onBack, loading }) {
-  const ink = useIntakeInk();
-  const isMobile = useIsMobile();
-  return (
-    <motion.div key="voice-confirm"
-      initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -16 }}
-      transition={{ duration: 0.4 }}
-      style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: isMobile ? "2rem 1rem" : "3rem 1.5rem" }}>
-      <div style={{ width: "100%", maxWidth: 520, textAlign: "center" }}>
-        <div style={{ display: "flex", justifyContent: "center", marginBottom: "2rem" }}><Logo /></div>
-
-        <div aria-hidden="true" style={{
-          width: 88, height: 88, borderRadius: RADIUS.card, margin: "0 auto 1.8rem", boxSizing: "border-box",
-          background: ink.softer, border: `1px solid ${ink.soft}`, color: ink.onSoft,
-          display: "flex", alignItems: "center", justifyContent: "center",
-        }}>
-          <MicIcon size={38} />
-        </div>
-
-        <h1 style={{ ...titleStyle(ink, isMobile), textAlign: "center" }}>Ready when you are</h1>
-        <p style={{ ...subtitleStyle(isMobile), marginBottom: "2rem" }}>
-          Your browser will ask for microphone access, then we'll start straight away.
-        </p>
-
-        <Button kind="primary" onClick={onStart} busy={loading}
-          style={{ width: "100%", minHeight: 52, fontSize: "1.05rem", gap: 10 }}>
-          {!loading && <MicIcon size={20} />}
-          {loading ? "Connecting…" : "Start the call"}
-        </Button>
-
-        <Button kind="quiet" onClick={onBack} disabled={loading} style={{ display: "flex", margin: "0.8rem auto 0" }}>
-          Type it out instead
-        </Button>
-      </div>
-    </motion.div>
-  );
-}
-
-// ─── Phase 2: Active Conversation ─────────────────────────────────────────────
-// ─── Live speaking meter ──────────────────────────────────────────────────────
-// Samples the real mic level so the student can see the call is hearing them.
-// Keeps its own state so the 12Hz sampling never re-renders the transcript.
-function SpeakingMeter({ getInputLevel, agentSpeaking }) {
-  const ink = useIntakeInk();
-  const [level, setLevel] = useState(0);
-
-  useEffect(() => {
-    const id = setInterval(() => {
-      try {
-        const v = getInputLevel?.();
-        // Ease toward the new reading so the bars glide instead of flickering.
-        setLevel((prev) => (typeof v === "number" ? prev + (v - prev) * 0.5 : 0));
-      } catch { setLevel(0); }
-    }, 80);
-    return () => clearInterval(id);
-  }, [getInputLevel]);
-
-  const userTalking = !agentSpeaking && level > SPEAKING_VOLUME_THRESHOLD;
-  const label = agentSpeaking ? "Mentorable is speaking" : userTalking ? "Listening to you" : "Your turn, go ahead";
-  // Bars are graphics, so the raw accent is fine; the label stays readable text.
-  const tint  = agentSpeaking ? ink.accent : userTalking ? ink.text : ink.soft;
-
-  // 5 bars; the middle ones react hardest, which reads as a voice level.
-  const weights = [0.55, 0.85, 1, 0.85, 0.55];
-  const norm = Math.min(1, level / 0.35);   // mic levels sit low, so amplify
-
-  return (
-    <div style={{ display:"flex", alignItems:"center", gap:"0.9rem" }}>
-      <div style={{ display:"flex", alignItems:"center", gap:3, height:30 }}>
-        {weights.map((w, i) => {
-          // While the agent talks we animate a steady idle pulse instead of the
-          // mic level, since the mic level is the student's own voice.
-          const h = agentSpeaking ? undefined : Math.max(4, 4 + norm * w * 26);
-          return agentSpeaking ? (
-            <span key={i} style={{
-              width:3.5, height:22 * w + 6, borderRadius:2, background:tint,
-              transformOrigin:"center",
-              animation:"ob-wave 0.9s ease-in-out infinite",
-              animationDelay:`${[0, 0.1, 0.2, 0.1, 0][i]}s`,
-            }}/>
-          ) : (
-            <span key={i} style={{
-              width:3.5, height:h, borderRadius:2, background:tint,
-              transition:"height 0.08s linear, background 0.3s",
-            }}/>
-          );
-        })}
-      </div>
-      <span style={{ fontFamily:SANS, fontWeight:700, fontSize:"0.95rem", minWidth:200, transition:"color 0.3s",
-        color: agentSpeaking ? ink.text : userTalking ? TEXT : TEXT_MID }}>
-        {label}
-      </span>
-    </div>
-  );
-}
-
-function ActivePhase({ transcript, elapsed, isSpeaking, onEnd, getInputLevel }) {
-  const ink = useIntakeInk();
-  const isMobile = useIsMobile();
-  const scrollerRef = useRef(null);
-
-  // Keep the newest message in view by scrolling only this container.
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [transcript]);
-
-  const formatTime = (s) => {
-    const m = Math.floor(s / 60).toString().padStart(2, "0");
-    return `${m}:${(s % 60).toString().padStart(2, "0")}`;
-  };
-
-  const lastThirty = elapsed >= MAX_CALL_SECONDS - 30;
-  const lastMinute = elapsed >= MAX_CALL_SECONDS - 60;
-
-  return (
-    <motion.div
-      key="active"
-      initial={{ opacity:0 }}
-      animate={{ opacity:1 }}
-      exit={{ opacity:0 }}
-      transition={{ duration:0.4 }}
-      // Exactly the viewport, not "at least": the three bands (header,
-      // transcript, controls) always fit, and only the transcript scrolls. The
-      // record panel used to have no height cap here, so its content grew the
-      // column past 100vh and pushed the controls off screen.
-      style={{ display:"flex", flexDirection:"column", height:"100vh", overflow:"hidden", position:"relative", zIndex:1, background:BG }}
-    >
-      {/* Top bar */}
-      <motion.div
-        initial={{ opacity:0, y:-12 }}
-        animate={{ opacity:1, y:0 }}
-        transition={{ duration:0.5 }}
-        style={{
-          display:"flex", alignItems:"center", justifyContent:"space-between",
-          padding:isMobile ? "1rem" : "1.1rem 1.75rem",
-          borderBottom:`1px solid ${BORDER}`,
-          background:WHITE, flexShrink:0,
-        }}
-      >
-        <Logo />
-        <div style={{
-          display:"flex", alignItems:"center", gap:7,
-          padding:"4px 12px", borderRadius:RADIUS.pill,
-          background:ink.softer, border:`1px solid ${ink.soft}`,
-        }}>
-          <span style={{
-            width:7, height:7, borderRadius:"50%",
-            background:ink.accent,
-            animation:"ob-blink 2s ease-in-out infinite",
-          }}/>
-          <span style={{ fontFamily:SANS, fontWeight:800, fontSize:"0.9rem", color:ink.onSoft, letterSpacing:"0.04em" }}>LIVE</span>
-        </div>
-      </motion.div>
-
-      {/* Transcript */}
-      <div style={{
-        flex:1, minHeight:0, display:"flex",
-        width:"100%", maxWidth:820, margin:"0 auto", padding:isMobile ? "1.25rem 1rem" : "1.75rem 1.5rem",
-      }}>
-        {/* The scroller owns its own scrolling. scrollIntoView on a sentinel
-            scrolled every ancestor including the window, which yanked the whole
-            page down and left the newest message off screen. */}
-        <div ref={scrollerRef} style={{
-          flex:"1 1 0", minWidth:0, minHeight:0, overflowY:"auto",
-          display:"flex", flexDirection:"column",
-        }}>
-          {/* Top-aligned and growing downward. An earlier version anchored this
-              to the bottom, which shoved the first message to the floor of the
-              screen with a wall of empty space above it. */}
-          <div style={{ display:"flex", flexDirection:"column", gap:"0.875rem" }}>
-            {transcript.length === 0 && (
-              <motion.p
-                initial={{ opacity:0 }}
-                animate={{ opacity:1 }}
-                transition={{ delay:0.8 }}
-                style={{ textAlign:"center", color:TEXT_MUTED, fontFamily:SANS, fontSize:"1rem", lineHeight:1.7, margin:0 }}
-              >
-                Your conversation will appear here.
-              </motion.p>
-            )}
-            <AnimatePresence initial={false}>
-              {transcript.map((msg) => (
-                <motion.div
-                  key={msg.id}
-                  initial={{ opacity:0, y:12, scale:0.97 }}
-                  animate={{ opacity:1, y:0, scale:1 }}
-                  transition={{ duration:0.35, ease:[0.22,1,0.36,1] }}
-                  style={{ display:"flex", justifyContent:msg.role === "agent" ? "flex-start" : "flex-end", alignItems:"flex-start", gap:12 }}
-                >
-                  {msg.role === "agent" ? (
-                    <>
-                      <span aria-hidden="true" style={{ flexShrink:0, width:40, height:40, marginTop:4, borderRadius:RADIUS.control,
-                        background:ink.soft, color:ink.onSoft, display:"inline-flex", alignItems:"center", justifyContent:"center" }}>
-                        <Glyph kind="chat" size={24} />
-                      </span>
-                      <div style={{
-                        maxWidth:"76%", padding:"0.8rem 1.1rem",
-                        borderRadius:RADIUS.card, background:WHITE, border:`1px solid ${BORDER}`,
-                        color:TEXT, fontFamily:SANS, fontSize:"1.02rem", lineHeight:1.6, fontWeight:600,
-                        overflowWrap:"anywhere",
-                      }}>
-                        {msg.message}
-                      </div>
-                    </>
-                  ) : (
-                    <div style={{
-                      maxWidth:"76%", padding:"0.8rem 1.1rem",
-                      borderRadius:RADIUS.card, background:ink.soft, border:`1px solid ${ink.soft}`,
-                      color:TEXT, fontFamily:SANS, fontSize:"1.02rem", lineHeight:1.6, fontWeight:500,
-                      overflowWrap:"anywhere",
-                    }}>
-                      {msg.message}
-                    </div>
-                  )}
-                </motion.div>
-              ))}
-            </AnimatePresence>
-          </div>
-        </div>
-      </div>
-
-      {/* Bottom bar */}
-      <div style={{
-        padding:isMobile ? "1rem 1rem 1.5rem" : "1.1rem 1.75rem 1.75rem",
-        borderTop:`1px solid ${BORDER}`,
-        background:WHITE,
-        display:"flex", flexDirection:"column", alignItems:"center", gap:"0.9rem",
-        flexShrink:0,
-      }}>
-        {/* Timer */}
-        <div style={{ display:"flex", alignItems:"center", gap:"0.625rem" }}>
-          <span style={{
-            fontFamily:SANS, fontSize:"1.35rem", letterSpacing:"0.04em", fontWeight:700, fontVariantNumeric:"tabular-nums",
-            color: lastThirty ? DANGER : lastMinute ? AMBER_TEXT : TEXT_MID,
-            transition:"color 0.3s",
-          }}>
-            {formatTime(elapsed)}
-          </span>
-          <span style={{
-            fontFamily:SANS, fontSize:"0.9rem", fontWeight:700,
-            color: lastThirty ? DANGER : TEXT_MUTED,
-            letterSpacing:"0.03em", textTransform:"uppercase",
-          }}>
-            {lastThirty ? `${MAX_CALL_SECONDS - elapsed}s left` : `${Math.floor(MAX_CALL_SECONDS / 60)}:00 max`}
-          </span>
-        </div>
-
-        {/* Max time banner, shown in the final 5 seconds */}
-        <AnimatePresence>
-          {elapsed >= MAX_CALL_SECONDS - 5 && (
-            <motion.div
-              initial={{ opacity:0, y:6 }}
-              animate={{ opacity:1, y:0 }}
-              exit={{ opacity:0 }}
-              transition={{ duration:0.3 }}
-              style={{ textAlign:"center" }}
-            >
-              <Notice tone="warn">
-                You've reached the maximum time for this call. Wrapping up now.
-              </Notice>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Live speaking indicator */}
-        {elapsed < MAX_CALL_SECONDS && (
-          <SpeakingMeter getInputLevel={getInputLevel} agentSpeaking={isSpeaking} />
-        )}
-
-        <Button kind="secondary" onClick={() => onEnd(true)} style={{ padding:"10px 26px" }}>
-          End conversation
-        </Button>
-      </div>
-    </motion.div>
-  );
-}
-
 // ─── Phase 3: Processing ──────────────────────────────────────────────────────
-function ProcessingPhase() {
-  const ink = useIntakeInk();
-  const isMobile = useIsMobile();
-  return (
-    <motion.div
-      key="processing"
-      initial={{ opacity:0, scale:0.97 }}
-      animate={{ opacity:1, scale:1 }}
-      exit={{ opacity:0 }}
-      transition={{ duration:0.5, ease:[0.16,1,0.3,1] }}
-      style={{
-        flex:1, minHeight:"100vh",
-        display:"flex", flexDirection:"column",
-        alignItems:"center", justifyContent:"center",
-        textAlign:"center", padding:isMobile ? "2rem 1rem" : "2rem",
-        position:"relative", zIndex:1,
-      }}
-    >
-      {/* A scroll being written up, on the accent's soft tile */}
-      <div style={{ marginBottom:"2rem" }}>
-        <StampTile kind="scroll" size={56} />
-      </div>
-
-      <motion.h2
-        initial={{ opacity:0, y:16 }}
-        animate={{ opacity:1, y:0 }}
-        transition={{ delay:0.2, duration:0.6 }}
-        style={{ ...titleStyle(ink, isMobile), fontSize:isMobile ? "1.9rem" : "2.3rem", marginBottom:"0.8rem" }}
-      >
-        Writing up your record
-      </motion.h2>
-      <motion.p
-        initial={{ opacity:0, y:12 }}
-        animate={{ opacity:1, y:0 }}
-        transition={{ delay:0.35, duration:0.6 }}
-        style={{ ...subtitleStyle(isMobile), maxWidth:420, marginBottom:"2rem" }}
-      >
-        This takes about 30 seconds. We're writing up what you told us about each activity.
-      </motion.p>
-
-      {/* Pulsing dots */}
-      <div aria-hidden="true" style={{ display:"flex", gap:8, justifyContent:"center" }}>
-        {[0, 1, 2].map(i => (
-          <motion.div
-            key={i}
-            animate={{ opacity:[0.25, 1, 0.25], scale:[0.75, 1.15, 0.75] }}
-            transition={{ duration:1.2, delay:i * 0.2, repeat:Infinity, ease:"easeInOut" }}
-            style={{ width:9, height:9, borderRadius:"50%", background:ink.accent }}
-          />
-        ))}
-      </div>
-    </motion.div>
-  );
-}
-
 // ─── Error Phase ──────────────────────────────────────────────────────────────
 function ErrorPhase({ error, onRetry }) {
   return (
@@ -716,12 +276,22 @@ export default function OnboardingPage() {
   // the interviewer will actually see), otherwise the form as submitted.
   const listed = savedRecord || intake || {};
   const canTalk = (listed.activities?.length || 0) + (listed.awards?.length || 0) > 0;
+  // The item the voice call is told to start with (the same expression
+  // startConversation sends as first_item), and every name the interview will
+  // walk, in the same source order as canTalk. The channel doors show both.
+  const firstItem = (intake.activities || [])[0] || (intake.awards || [])[0] || null;
+  const listedNames = savedRecord
+    ? [...(savedRecord.activities || []).map((a) => a.title), ...(savedRecord.awards || []).map((a) => a.title)]
+    : [...(intake.activities || []), ...(intake.awards || [])];
 
   // ── Shared: transcript → draft → review ─────────────────────────────────────
   const lastAttemptRef = useRef({ transcript: "", via: "text" });
+  // What the wait screen shows: the student's own lines from the conversation just sent.
+  const [processingInput, setProcessingInput] = useState({ transcript: "", via: "text" });
 
   const runExtraction = useCallback(async (transcriptText, via) => {
     lastAttemptRef.current = { transcript: transcriptText, via };
+    setProcessingInput({ transcript: transcriptText, via });
     setPhase("processing");
     try {
       // No "not enough" path: an interview that happened always goes to review,
@@ -777,6 +347,12 @@ export default function OnboardingPage() {
     }
   };
 
+  // The spoken line: fed by the call's audio, mode and message events. Every
+  // handler keeps one identity, because the SDK keeps the callbacks it was
+  // given when startSession ran.
+  const spoken = useSpokenLine();
+  const elapsedRef = useRef(0);
+  useEffect(() => { elapsedRef.current = elapsed; }, [elapsed]);
 
   const conversation = useConversation({
     onMessage: (msg) => {
@@ -784,8 +360,9 @@ export default function OnboardingPage() {
       const role    = msg.role ?? (msg.source === "ai" ? "agent" : "user");
       const message = msg.message ?? msg.text ?? "";
       if (!message) return; // skip empty frames
+      spoken.handlers.onMessage(msg);
       lastActivityRef.current = Date.now(); // any message = activity → reset silence timer
-      const newMsg = { role, message, id: `${Date.now()}-${Math.random()}` };
+      const newMsg = { role, message, id: `${Date.now()}-${Math.random()}`, at: elapsedRef.current };
       setTranscript((prev) => {
         const next = [...prev, newMsg];
         transcriptRef.current = next;
@@ -812,6 +389,10 @@ export default function OnboardingPage() {
       const msg = typeof err === "string" ? err : "Connection error. Please try again.";
       setError(msg); setPhase("error"); setStartingConv(false);
     },
+    onModeChange: spoken.handlers.onModeChange,
+    onAudioAlignment: spoken.handlers.onAudioAlignment,
+    onAudio: spoken.handlers.onAudio,
+    onInterruption: spoken.handlers.onInterruption,
   });
 
   useEffect(() => {
@@ -861,13 +442,21 @@ export default function OnboardingPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Handed to the speaking meter. useCallback keeps the identity stable so the
-  // meter's sampling interval isn't torn down and rebuilt on every render.
+  // Raw levels handed to the call window (and the mode). useCallback keeps the
+  // identity stable so the sampling loops aren't torn down on every render.
   const getInputLevel = useCallback(() => {
     try { return conversation.getInputVolume?.() ?? 0; } catch { return 0; }
   }, [conversation]);
+  const getOutputVolume = useCallback(() => {
+    try { return conversation.getOutputVolume?.() ?? 0; } catch { return 0; }
+  }, [conversation]);
+
+  const callMode = useCallMode({
+    phase: phase === "active" ? "live" : "ready", loading: startingConv, spoken, getInputVolume: getInputLevel,
+  });
 
   const startConversation = async () => {
+    spoken.reset();
     setStartingConv(true);
     try {
       await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -942,20 +531,12 @@ export default function OnboardingPage() {
     <div className="ui-page" style={{
       minHeight:"100vh", background:BG,
       display:"flex", flexDirection:"column",
-      fontFamily:SANS, position:"relative", overflow:"hidden",
+      fontFamily:SANS, position:"relative", overflowX:"clip",
       ...ringVar(ink),
     }}>
       <style>{`
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-        @keyframes ob-wave {
-          0%, 100% { transform:scaleY(0.28); }
-          50%       { transform:scaleY(1); }
-        }
-        @keyframes ob-blink {
-          0%, 100% { opacity:1; }
-          50%       { opacity:0.35; }
-        }
         @keyframes spinner-rotate {
           from { transform:rotate(0deg); }
           to   { transform:rotate(360deg); }
@@ -964,12 +545,11 @@ export default function OnboardingPage() {
 
       <AnimatePresence mode="wait">
         {phase === "form" && (
-          <div key="form" style={{ flex: 1, overflowY: "auto", padding: isMobile ? "1.5rem 0 3rem" : "2.5rem 0 3rem" }}>
-            <IntakeForm initial={intake} startAt={formStartAt} onComplete={handleFormComplete} submitting={savingForm} isMobile={isMobile} userId={user?.id} />
-          </div>
+          <IntakeForm key="form" initial={intake} startAt={formStartAt} onComplete={handleFormComplete}
+            submitting={savingForm} isMobile={isMobile} userId={user?.id} />
         )}
         {phase === "channel" && (
-          <ChannelPhase key="channel" skipping={skipping} canTalk={canTalk}
+          <ChannelPick key="channel" skipping={skipping} canTalk={canTalk} firstItem={firstItem} listed={listedNames}
             onBackToForm={() => { setFormStartAt("record"); setPhase("form"); }}
             onPick={(c) => {
               if (c !== "skip" && !canTalk) return;
@@ -979,10 +559,11 @@ export default function OnboardingPage() {
             }} />
         )}
         {phase === "text-interview" && (
-          <div key="text-interview" style={{ flex: 1, minHeight: 0, display: "flex", padding: "2rem 0 1.5rem" }}>
+          <div key="text-interview" style={{ flex: 1, minHeight: 0, display: "flex" }}>
             <TextInterview
               record={savedRecord} isMobile={isMobile}
               onFinish={(transcriptText) => runExtraction(transcriptText, "text")}
+              onBack={() => setPhase("channel")}
             />
           </div>
         )}
@@ -992,12 +573,20 @@ export default function OnboardingPage() {
               committing={committing} error={reviewError} isMobile={isMobile} />
           </div>
         )}
-        {phase === "voice-confirm" && (
-          <VoiceConfirmPhase key="voice-confirm" onStart={startConversation} loading={startingConv}
-            onBack={() => { setChannel("text"); setPhase("text-interview"); }} />
+        {(phase === "voice-confirm" || phase === "active") && (
+          // One key across both phases keeps the window (and its orb) mounted
+          // from the ready screen into the call. 100dvh keeps the controls
+          // clear of a phone's browser bar.
+          <div key="call" style={{ height: "100dvh" }}>
+            <CallWindow phase={phase === "active" ? "live" : "ready"} loading={startingConv} mode={callMode}
+              elapsed={elapsed} maxSeconds={MAX_CALL_SECONDS} transcript={transcript} sampleLine={spoken.sample}
+              getOutputVolume={getOutputVolume} getInputVolume={getInputLevel}
+              onStart={startConversation}
+              onTypeInstead={() => { setChannel("text"); setPhase("text-interview"); }}
+              onEnd={() => endConversation(true)} />
+          </div>
         )}
-        {phase === "active"     && <ActivePhase     key="active"     transcript={transcript} elapsed={elapsed} isSpeaking={conversation.isSpeaking} onEnd={endConversation} getInputLevel={getInputLevel}/>}
-        {phase === "processing" && <ProcessingPhase key="processing"/>}
+        {phase === "processing" && <ProcessingScreen key="processing" transcript={processingInput.transcript} channel={processingInput.via} />}
         {phase === "recovery"   && <RecoveryPhase   key="recovery"   onRetryExtraction={() => { const a = lastAttemptRef.current; return runExtraction(a.transcript, a.via); }} onRetry={() => { setPhase("channel"); }}/>}
         {phase === "error"      && <ErrorPhase      key="error"      error={error} onRetry={() => { setError(null); setPhase(errorReturn); setErrorReturn("channel"); }}/>}
         {phase === "mic-denied" && <MicDeniedPhase  key="mic-denied" onRetry={() => setPhase("voice-confirm")}/>}

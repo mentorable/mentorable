@@ -88,6 +88,20 @@ const GLYPHS = {
     {s("M10 6.5 13.5 3l7.5 7.5-3.5 3.5z")}
   </>,
   upcoming: <circle cx="12" cy="12" r="3" />,
+  // Onboarding (the form's rail, the channel doors and the call).
+  medal: <><circle cx="12" cy="8" r="6" />{s("M8.21 13.89 7 22l5-3 5 3-1.21-8.12")}</>,
+  compass: <><circle cx="12" cy="12" r="9" />{s("M15.8 8.2 14 14l-5.8 1.8L10 10z")}</>,
+  info: <><circle cx="12" cy="12" r="9" />{s("M12 16v-4.5M12 8h.01")}</>,
+  alert: <><circle cx="12" cy="12" r="9" />{s("M12 8v4.5M12 16h.01")}</>,
+  plus: s("M12 5v14M5 12h14"),
+  close: s("M18 6 6 18M6 6l12 12"),
+  mic: <><rect x="9" y="3" width="6" height="11" rx="3" />{s("M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21")}</>,
+  keyboard: <><rect x="2.5" y="6" width="19" height="12" rx="2.5" />{s("M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7.5 14h9")}</>,
+  hangup: s("M3.5 14.2c4.6-4.3 12.4-4.3 17 0l-1.9 2.6a1 1 0 0 1-1.2.3l-2.7-1.2a1 1 0 0 1-.6-.9v-2a11 11 0 0 0-4.2 0v2a1 1 0 0 1-.6.9l-2.7 1.2a1 1 0 0 1-1.2-.3z"),
+  lines: s("M5 6h14M5 11h14M5 16h9"),
+  checkCircle: <>{s("M21 11.1V12a9 9 0 1 1-5.3-8.2")}{s("M21 4.5 12 13.5l-2.7-2.7")}</>,
+  arrowLeft: s("M19 12H5M11 18l-6-6 6-6"),
+  arrowUp: s("M12 19V5M6 11l6-6 6 6"),
   // The record icons (Portfolio's sections and the like): small documents
   // with a soft tint so they read a little heavier than the marks above.
   reportcard: <>
@@ -148,9 +162,13 @@ function Svg({ size, title, style, strokeWidth = 1.9, children }) {
 }
 
 /** kind: "letter" | "check" | "clock" | "star" | "sparkle" | "question" |
- *  "peak" | "target" | "flag" | "scroll" | "chat" | "person" | "lock", and the
- *  record icons "reportcard" | "answersheet" | "notebook" | "rocket" |
- *  "trophy" | "resume". Decorative unless given a `title`. */
+ *  "peak" | "target" | "flag" | "scroll" | "chat" | "person" | "lock", the
+ *  kinds of work "code" | "search" | "book" | "pencil" | "flask" | "chart" |
+ *  "list" | "hammer" | "upcoming", onboarding's "medal" | "compass" | "info" |
+ *  "alert" | "plus" | "close" | "mic" | "keyboard" | "hangup" | "lines" |
+ *  "checkCircle" | "arrowLeft" | "arrowUp", and the record icons
+ *  "reportcard" | "answersheet" | "notebook" | "rocket" | "trophy" | "resume".
+ *  Decorative unless given a `title`. */
 export function Glyph({ kind, size = 16, title, style }) {
   // Small icons get a slightly heavier line so they hold up at 16px.
   return (
