@@ -457,6 +457,12 @@ export default function OnboardingPage() {
 
   const startConversation = async () => {
     spoken.reset();
+    // A second call in the same visit (after "Record new conversation") starts
+    // clean: the first call's clock would otherwise put it near the cap, and its
+    // lines would be sent to extraction again.
+    setElapsed(0);
+    setTranscript([]);
+    transcriptRef.current = [];
     setStartingConv(true);
     try {
       await navigator.mediaDevices.getUserMedia({ audio: true });
