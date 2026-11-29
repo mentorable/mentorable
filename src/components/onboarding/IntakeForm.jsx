@@ -808,33 +808,33 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
   let grid;
   let tiles;
   if (current.id === "identity") {
-    grid = { gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gridTemplateRows: "minmax(0,1fr) minmax(0,1fr)", minHeight: "clamp(400px, calc(100vh - 420px), 480px)", alignContent: "stretch" };
-    const brick = (span) => ({ gridColumn: `span ${span}`, justifyContent: "center", gap: 14 });
+    grid = { gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gridTemplateRows: "auto auto", alignContent: "start" };
+    const brick = (span) => ({ gridColumn: `span ${span}`, gap: 14 });
     tiles = [
-      <Tile key="name" {...tileProps(0, brick(7))}>
+      <Tile key="name" {...tileProps(0, brick(6))}>
         <TileHead id="ob-f-h-name" htmlFor="ob-f-name" flush phone={phone}>Your name</TileHead>
         <TextInput id="ob-f-name" size="big" phone={phone} value={v.fullName} placeholder="First and last"
           autoComplete="name" onChange={(e) => set({ fullName: e.target.value })} />
       </Tile>,
-      <Tile key="grad" {...tileProps(1, brick(5))}>
-        <TileHead id="ob-f-h-grad" flush phone={phone}>When do you graduate high school?</TileHead>
-        <Pills big phone={phone} cols={3} labelledBy="ob-f-h-grad" value={v.graduationYear}
-          options={GRAD_YEARS.map((y) => ({ value: y, label: String(y) }))}
-          onChange={(y) => set({ graduationYear: y })} />
-      </Tile>,
-      <Tile key="grade" {...tileProps(2, brick(5))}>
-        <TileHead id="ob-f-h-grade" flush phone={phone}>What grade are you in?</TileHead>
-        <Pills big phone={phone} cols={2} labelledBy="ob-f-h-grade" value={v.gradeLevel}
-          options={GRADES.map((g) => ({ value: g, label: `${g}th` }))}
-          onChange={(g) => set({ gradeLevel: g })} />
-      </Tile>,
-      <Tile key="where" {...tileProps(3, brick(7))}>
+      <Tile key="where" {...tileProps(1, brick(6))}>
         <div>
           <TileHead id="ob-f-h-where" htmlFor="ob-f-where" flush phone={phone}>Where are you based?<Optional /></TileHead>
           <Hint style={{ margin: "4px 0 0" }}>It affects in-state options and some opportunities.</Hint>
         </div>
         <TextInput id="ob-f-where" size="mid" phone={phone} value={v.state} placeholder="State or country"
           onChange={(e) => set({ state: e.target.value })} />
+      </Tile>,
+      <Tile key="grad" {...tileProps(2, brick(7))}>
+        <TileHead id="ob-f-h-grad" flush phone={phone}>When do you graduate high school?</TileHead>
+        <Pills big phone={phone} cols={3} labelledBy="ob-f-h-grad" value={v.graduationYear}
+          options={GRAD_YEARS.map((y) => ({ value: y, label: String(y) }))}
+          onChange={(y) => set({ graduationYear: y })} />
+      </Tile>,
+      <Tile key="grade" {...tileProps(3, brick(5))}>
+        <TileHead id="ob-f-h-grade" flush phone={phone}>What grade are you in?</TileHead>
+        <Pills big phone={phone} cols={2} labelledBy="ob-f-h-grade" value={v.gradeLevel}
+          options={GRADES.map((g) => ({ value: g, label: `${g}th` }))}
+          onChange={(g) => set({ gradeLevel: g })} />
       </Tile>,
     ];
   } else if (current.id === "academics") {
@@ -863,7 +863,7 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
       </Tile>,
     ];
   } else if (current.id === "testing") {
-    grid = { gridTemplateColumns: "356px minmax(0, 1fr)", gridTemplateRows: "auto minmax(0, 1fr)", minHeight: BENTO_H, alignContent: "stretch" };
+    grid = { gridTemplateColumns: "356px minmax(0, 1fr)", gridTemplateRows: "auto auto", alignContent: "start" };
     const t = v.testType;
     const scores = t === "act" ? (
       <Field id="ob-f-act" label="Composite score" phone={phone} inputMode="numeric" placeholder="e.g. 34" suffix="out of 36"
@@ -873,7 +873,7 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
         <Field id="ob-f-sat-total" label="Total" phone={phone} inputMode="numeric" placeholder="e.g. 1520" suffix="out of 1600"
           disabled={t !== "sat"} value={v.sat.total} onChange={(e) => set({ sat: { ...v.sat, total: e.target.value } })} />
         <div style={{ display: "grid", gap: phone ? 10 : 12, alignItems: "end", gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
-          <Field id="ob-f-sat-rw" label="Reading and Writing" size="mid" phone={phone} inputMode="numeric" placeholder="e.g. 760"
+          <Field id="ob-f-sat-rw" label={<><span aria-hidden="true">R &amp; W</span><span style={SR}>Reading and Writing</span></>} size="mid" phone={phone} inputMode="numeric" placeholder="e.g. 760"
             disabled={t !== "sat"} value={v.sat.rw} onChange={(e) => set({ sat: { ...v.sat, rw: e.target.value } })} />
           <Field id="ob-f-sat-math" label="Math" size="mid" phone={phone} inputMode="numeric" placeholder="e.g. 760"
             disabled={t !== "sat"} value={v.sat.math} onChange={(e) => set({ sat: { ...v.sat, math: e.target.value } })} />
@@ -881,14 +881,14 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
       </div>
     );
     tiles = [
-      <Tile key="test" {...tileProps(0, { gridColumn: 1, gridRow: 1 })}>
+      <Tile key="test" {...tileProps(0, { gridColumn: 1, gridRow: 1, alignSelf: "start" })}>
         <TileHead id="ob-f-h-test" phone={phone}>Have you taken the SAT or ACT?</TileHead>
         <Pills cols={3} labelledBy="ob-f-h-test" value={t} options={TESTS} onChange={(x) => set({ testType: x })} />
       </Tile>,
-      <Tile key="scores" {...tileProps(1, { gridColumn: 1, gridRow: 2 }, { off: t !== "sat" && t !== "act" })}>
+      <Tile key="scores" {...tileProps(1, { gridColumn: 1, gridRow: 2, alignSelf: "start" }, { off: t !== "sat" && t !== "act" })}>
         {scores}
       </Tile>,
-      <Tile key="aps" {...tileProps(2, { gridColumn: 2, gridRow: "1 / span 2" })}>
+      <Tile key="aps" {...tileProps(2, { gridColumn: 2, gridRow: "1 / -1" })}>
         <ListBuilder id="ob-f-h-aps" kind="aps" heading="AP exams you've taken" optional
           hint="Add the subject, then tap the score you got." placeholder="Add an AP subject" cols={1}
           items={v.aps} onChange={(aps) => set({ aps })} phone={phone} wrapControls={narrowAps} {...draftOf("aps")} />
@@ -916,7 +916,7 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
     tiles = [
       <Tile key="majors" {...tileProps(0)}>
         <ListBuilder id="ob-f-h-majors" kind="names" heading="Majors you're considering"
-          hint="Even if you're not sure. Two or three guesses is plenty." placeholder="Add a major" cols={1} max={6}
+          hint="Not sure yet? A few guesses is plenty." placeholder="Add a major" cols={1} max={6}
           items={v.majors} onChange={(majors) => set({ majors })} phone={phone} {...draftOf("majors")} />
       </Tile>,
       <Tile key="colleges" {...tileProps(1)}>
