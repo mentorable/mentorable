@@ -141,12 +141,12 @@ function useMedia(query) {
 const FORM_CSS = `
 .ob-f-input { width: 100%; background: #fff; color: ${TEXT}; border: 1.5px solid rgba(var(--ob-f-a), 0.18); font-family: ${SANS}; box-sizing: border-box; transition: border-color .2s, box-shadow .2s; }
 .ob-f-input:focus { outline: none; border-color: var(--ob-f-accent); box-shadow: 0 0 0 4px rgba(var(--ob-f-a), 0.14); }
-.ob-f-input::placeholder { color: ${TEXT_MUTED}; font-weight: 500; letter-spacing: 0; opacity: 1; }
+.ob-f-input::placeholder { color: #8f8a82; font-weight: 400; letter-spacing: 0; opacity: 1; }
 .ob-f-input:disabled { cursor: not-allowed; }
 @media (max-width: 768px) { input.ob-f-input { font-size: var(--ob-f-fs) !important; } }
 .ob-f-pill { background: #fff; color: ${TEXT_MUTED}; border: 1.5px solid rgba(var(--ob-f-a), 0.18); cursor: pointer; transition: all .2s ${EASE_CSS}; }
 .ob-f-pill:hover:not([aria-pressed="true"]) { border-color: var(--ob-f-accent); color: var(--ob-f-text); }
-.ob-f-pill[aria-pressed="true"] { background: var(--ob-f-btn); border-color: var(--ob-f-btn); color: #fff; box-shadow: 0 4px 16px rgba(var(--ob-f-a), 0.28); }
+.ob-f-pill[aria-pressed="true"] { background: var(--ob-f-btn); border-color: var(--ob-f-btn); color: #fff; box-shadow: none; }
 .ob-f-station { background: none; cursor: pointer; transition: background .2s, color .2s; }
 .ob-f-station:disabled { cursor: default; }
 .ob-f-station:hover:not(:disabled):not([aria-current]) { background: rgba(20,20,19,0.04); }
@@ -157,7 +157,7 @@ const FORM_CSS = `
 .ob-f-seg { flex: none; height: 44px; padding: 0; border: 0; background: none; cursor: pointer; display: inline-flex; align-items: center; font-family: ${SANS}; max-width: 170px; transition: max-width .26s ${EASE_CSS}, opacity .2s; }
 .ob-f-seg-pill { display: inline-flex; align-items: center; justify-content: center; height: 34px; min-width: 46px; padding: 0 11px; border-radius: 999px; font-weight: 600; font-size: 0.9rem; color: ${TEXT_MUTED}; white-space: nowrap; transition: background .18s, color .18s, box-shadow .18s, padding .26s ${EASE_CSS}, min-width .26s ${EASE_CSS}; }
 .ob-f-seg:hover:not([aria-pressed="true"]) .ob-f-seg-pill { background: rgba(var(--ob-f-a), 0.10); color: var(--ob-f-text); }
-.ob-f-seg[aria-pressed="true"] .ob-f-seg-pill { background: var(--ob-f-btn); color: #fff; box-shadow: 0 3px 10px rgba(var(--ob-f-a), 0.3); }
+.ob-f-seg[aria-pressed="true"] .ob-f-seg-pill { background: var(--ob-f-btn); color: #fff; }
 .ob-f-seg:focus-visible { outline: none; }
 .ob-f-seg:focus-visible .ob-f-seg-pill { outline: 3px solid var(--ag-ring, #1d4ed8); outline-offset: 1px; }
 .ob-f-score-big .ob-f-seg-pill { height: 44px; min-width: 44px; }
@@ -171,7 +171,7 @@ const FORM_CSS = `
 .ob-f-add:disabled { cursor: not-allowed; }
 .ob-f-add:not(:disabled):hover { transform: scale(1.04); }
 .ob-f-primary { cursor: pointer; transition: transform .25s ${EASE_CSS}, box-shadow .25s ${EASE_CSS}, background .3s; }
-.ob-f-primary:not(:disabled):hover { transform: scale(1.04); box-shadow: 0 14px 40px rgba(var(--ob-f-a), 0.45); }
+.ob-f-primary:not(:disabled):hover { transform: scale(1.03); box-shadow: 0 3px 10px rgba(var(--ob-f-a), 0.22); }
 .ob-f-primary:not(:disabled):active { transform: scale(0.97); }
 .ob-f-primary:disabled { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
 .ob-f-quiet { background: transparent; color: ${TEXT_MUTED}; cursor: pointer; transition: background .2s, color .2s; }
@@ -251,10 +251,10 @@ function TileHead({ id, children, count, hasHint, flush, phone, htmlFor }) {
   const A = hexToRgbString(ink.accent);
   const hStyle = {
     margin: 0, fontFamily: SANS, fontWeight: 700, fontSize: phone ? "1.12rem" : "1.2rem",
-    lineHeight: 1.3, letterSpacing: "-0.01em", color: TEXT,
+    lineHeight: 1.3, letterSpacing: "-0.01em", color: TEXT, textWrap: "balance",
   };
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 10, margin: flush ? 0 : `0 0 ${hasHint ? 3 : 12}px` }}>
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", gap: 10, margin: flush ? 0 : `0 0 ${hasHint ? 4 : 14}px` }}>
       <h2 id={id} style={hStyle}>
         {htmlFor ? <label htmlFor={htmlFor} style={{ cursor: "text" }}>{children}</label> : children}
       </h2>
@@ -270,7 +270,7 @@ function TileHead({ id, children, count, hasHint, flush, phone, htmlFor }) {
 
 function Hint({ children, style }) {
   return (
-    <p style={{ margin: "0 0 14px", fontFamily: SANS, fontSize: "0.95rem", lineHeight: 1.5, color: TEXT_MUTED, ...style }}>
+    <p style={{ margin: "0 0 14px", fontFamily: SANS, fontSize: "0.95rem", lineHeight: 1.5, color: TEXT_MUTED, textAlign: "center", textWrap: "balance", ...style }}>
       {children}
     </p>
   );
@@ -325,13 +325,10 @@ function Pills({ options, value, onChange, labelledBy, cols, big, phone }) {
 function TextInput({ size = "base", phone, style, ...rest }) {
   const S = {
     base: { minHeight: 52, padding: "0 18px", borderRadius: R_INPUT, fontSize: "1.05rem", fontWeight: 500 },
-    big: phone
-      ? { minHeight: 68, padding: "0 18px", borderRadius: R_BIG, fontSize: "1.6rem", fontWeight: 800, letterSpacing: "-0.03em" }
-      : { minHeight: 84, padding: "0 24px", borderRadius: R_BIG, fontSize: "2.1rem", fontWeight: 800, letterSpacing: "-0.03em" },
-    mid: { minHeight: 62, padding: "0 20px", borderRadius: R_BIG, fontSize: "1.3rem", fontWeight: 700 },
-    num: phone
-      ? { minHeight: 68, padding: "0 16px", borderRadius: R_INPUT, fontSize: "2.1rem", fontWeight: 800, letterSpacing: "-0.02em" }
-      : { minHeight: 78, padding: "0 20px", borderRadius: R_INPUT, fontSize: "2.5rem", fontWeight: 800, letterSpacing: "-0.02em" },
+    // Name, place and scores: a little larger than a list box, never display type.
+    big: { minHeight: 58, padding: "0 18px", borderRadius: R_INPUT, fontSize: "1.2rem", fontWeight: 600 },
+    mid: { minHeight: 58, padding: "0 18px", borderRadius: R_INPUT, fontSize: "1.2rem", fontWeight: 600 },
+    num: { minHeight: 58, padding: "0 18px", borderRadius: R_INPUT, fontSize: "1.25rem", fontWeight: 700 },
   }[size];
   return (
     <input type="text" autoComplete="off" className="ob-f-input"
@@ -349,10 +346,10 @@ function Field({ id, label, optional, suffix, hideSuffix, size = "num", phone, .
       </label>
       <div style={{ position: "relative" }}>
         <TextInput id={id} size={size} phone={phone} {...input}
-          style={showSuffix ? { paddingRight: phone ? 104 : 116 } : undefined} />
+          style={showSuffix ? { paddingRight: phone ? 100 : 108 } : undefined} />
         {showSuffix && (
           <span aria-hidden="true" style={{
-            position: "absolute", right: phone ? 16 : 20, top: "50%", transform: "translateY(-50%)", pointerEvents: "none",
+            position: "absolute", right: 18, top: "50%", transform: "translateY(-50%)", pointerEvents: "none",
             fontFamily: SANS, fontWeight: 600, fontSize: "0.95rem", color: TEXT_MUTED,
           }}>{suffix}</span>
         )}
@@ -370,14 +367,6 @@ function Pair({ stacked, phone, gap, children }) {
     }}>{children}</div>
   );
 }
-
-const Kbd = ({ children, style }) => (
-  <kbd style={{
-    display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 30, height: 28, padding: "0 8px",
-    borderRadius: 8, background: WHITE, border: "1px solid rgba(20,20,19,0.12)", borderBottomWidth: 2, boxSizing: "border-box",
-    fontFamily: SANS, fontWeight: 700, fontSize: "0.9rem", color: TEXT, ...style,
-  }}>{children}</kbd>
-);
 
 /** The list builder's box: Enter or Add puts the entry in the list underneath. */
 function Composer({ value, onChange, onAdd, placeholder, disabled, labelledBy, phone }) {
@@ -405,7 +394,7 @@ function Composer({ value, onChange, onAdd, placeholder, disabled, labelledBy, p
               height: 44, padding: "0 16px 0 11px", border: 0, borderRadius: 999, display: "inline-flex", alignItems: "center", gap: 5,
               fontFamily: SANS, fontWeight: 700, fontSize: "0.95rem",
               background: has ? ink.button.bg : `rgba(${A},0.10)`, color: has ? ink.button.fg : TEXT_MUTED,
-              boxShadow: has ? `0 4px 14px rgba(${A},0.3)` : "none",
+              boxShadow: "none",
             }}>
             <Glyph kind="plus" size={17} />Add
           </button>
@@ -413,7 +402,7 @@ function Composer({ value, onChange, onAdd, placeholder, disabled, labelledBy, p
       </div>
       {has && (
         <p style={{ fontFamily: SANS, fontSize: "0.92rem", fontWeight: 600, color: ink.text, margin: "8px 0 0" }}>
-          Press Enter or Add. Continue adds it too.
+          Press Enter or click Add. Pressing “Continue” at the bottom adds it too.
         </p>
       )}
     </>
@@ -601,24 +590,24 @@ function Brand({ phone }) {
   );
 }
 
-function Rail({ step, reached, canGo, onGo, phone, showKeys }) {
+function Rail({ step, reached, canGo, onGo, phone }) {
   const ink = useIntakeInk();
   const A = hexToRgbString(ink.accent);
   return (
     <aside aria-label="The five steps" style={phone ? {
       position: "static", margin: "10px 10px 0", padding: "14px 16px 16px", borderRadius: 22,
       background: WHITE, border: `1px solid ${HAIR}`,
-      boxShadow: `0 1px 2px rgba(20,20,19,0.04), 0 14px 44px rgba(${A},0.07)`,
+      boxShadow: "0 1px 2px rgba(20,20,19,0.04)",
     } : {
       position: "fixed", top: 12, left: 12, bottom: 12, width: RAIL_W, zIndex: 4, boxSizing: "border-box",
       padding: "22px 12px 18px", background: WHITE, border: `1px solid ${HAIR}`, borderRadius: R_RAIL,
-      boxShadow: `0 1px 2px rgba(20,20,19,0.04), 0 14px 44px rgba(${A},0.07)`,
+      boxShadow: "0 1px 2px rgba(20,20,19,0.04)",
       display: "flex", flexDirection: "column",
     }}>
       <Brand phone={phone} />
       <ol style={{
         listStyle: "none", padding: 0, display: "flex",
-        ...(phone ? { flexDirection: "row", alignItems: "center", margin: "14px 0 0", gap: 0 } : { flexDirection: "column", margin: "34px 0 0", gap: 30 }),
+        ...(phone ? { flexDirection: "row", alignItems: "center", margin: "14px 0 0", gap: 0 } : { flexDirection: "column", flex: "1 1 auto", minHeight: 0, margin: "40px 0 12px", gap: 0 }),
       }}>
         {STEPS.map((s, i) => {
           const current = i === step;
@@ -630,13 +619,13 @@ function Rail({ step, reached, canGo, onGo, phone, showKeys }) {
           return (
             <li key={s.id} style={{
               position: "relative",
-              ...(phone ? { display: "flex", flex: last ? "0 0 auto" : "1 1 0" } : null),
+              ...(phone ? { display: "flex", flex: last ? "0 0 auto" : "1 1 0" } : { flex: last ? "0 0 auto" : "1 1 0", minHeight: last ? undefined : 72 }),
             }}>
               {!last && (
                 <span aria-hidden="true" style={{
                   position: "absolute", borderRadius: 2, background: done ? ink.accent : "rgba(20,20,19,0.10)",
                   transition: "background .4s",
-                  ...(phone ? { left: 50, right: 6, top: "50%", height: 2, marginTop: -1 } : { left: 25, top: 54, bottom: -24, width: 2 }),
+                  ...(phone ? { left: 50, right: 6, top: "50%", height: 2, marginTop: -1 } : { left: 25, top: 54, bottom: 0, width: 2 }),
                 }} />
               )}
               <button type="button" disabled={!enabled} aria-current={current ? "step" : undefined}
@@ -654,7 +643,6 @@ function Rail({ step, reached, canGo, onGo, phone, showKeys }) {
                   display: "grid", placeItems: "center", transition: "background .3s, color .3s, box-shadow .3s",
                   background: current ? ink.button.bg : done ? `rgba(${A},0.10)` : TODO_TILE,
                   color: current ? ink.button.fg : done ? ink.text : TODO_ICON,
-                  boxShadow: current ? `0 8px 18px rgba(${A},0.34)` : "none",
                 }}>
                   <Glyph kind={s.icon} size={20} />
                   {done && (
@@ -676,26 +664,6 @@ function Rail({ step, reached, canGo, onGo, phone, showKeys }) {
           );
         })}
       </ol>
-      {showKeys && (
-        <section aria-label="Keyboard shortcuts" style={{
-          margin: "auto 4px 0", padding: "18px 18px 16px", borderRadius: 20,
-          background: FORM_ROW, border: `1px solid ${HAIR}`,
-        }}>
-          <h2 style={{ margin: "0 0 12px", fontFamily: SANS, fontWeight: 700, fontSize: "1rem", letterSpacing: "-0.01em", color: TEXT }}>Faster with keys</h2>
-          <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 9 }}>
-            {[
-              ["Add an entry", ["Enter"]],
-              ["Next box", ["Tab"]],
-              ["Continue", [IS_MAC ? "⌘" : "Ctrl", "Enter"]],
-            ].map(([what, keys]) => (
-              <li key={what} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, fontFamily: SANS, fontWeight: 500, fontSize: "0.92rem", color: TEXT_MUTED }}>
-                <span>{what}</span>
-                <span style={{ display: "flex", gap: 4 }}>{keys.map((k) => <Kbd key={k}>{k}</Kbd>)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
     </aside>
   );
 }
@@ -715,7 +683,6 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
   // Between the stacked layout and 1340px the AP column is too narrow for the
   // name and the five score buttons on one line, so the scores wrap under it.
   const narrowAps = useMedia("(max-width: 1340px)") && !stacked;
-  const shortWindow = useMedia("(max-height: 760px)");
 
   const key = draftKey(userId);
   // Read once: restored values win over `initial` (they're the newer edit).
@@ -841,8 +808,8 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
   let grid;
   let tiles;
   if (current.id === "identity") {
-    grid = { gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gridTemplateRows: "minmax(0,1fr) minmax(0,1fr)", minHeight: BENTO_H, alignContent: "stretch" };
-    const brick = (span) => ({ gridColumn: `span ${span}`, justifyContent: "space-between", gap: 18, paddingBottom: phone ? 20 : 28 });
+    grid = { gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gridTemplateRows: "minmax(0,1fr) minmax(0,1fr)", minHeight: "clamp(400px, calc(100vh - 420px), 480px)", alignContent: "stretch" };
+    const brick = (span) => ({ gridColumn: `span ${span}`, justifyContent: "center", gap: 14 });
     tiles = [
       <Tile key="name" {...tileProps(0, brick(7))}>
         <TileHead id="ob-f-h-name" htmlFor="ob-f-name" flush phone={phone}>Your name</TileHead>
@@ -881,10 +848,10 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
       </Tile>,
       <Tile key="gpa" {...tileProps(1, { gridColumn: 1, gridRow: 2, justifyContent: "center" }, { off })}>
         <Pair stacked={stacked} phone={phone}>
-          <Field id="ob-f-gpa-u" label="Unweighted GPA" phone={phone} inputMode="decimal" placeholder="3.87"
+          <Field id="ob-f-gpa-u" label="Unweighted GPA" phone={phone} inputMode="decimal" placeholder="e.g. 3.87"
             suffix={GPA_OUT_OF[v.gpaScale]} hideSuffix={phone} disabled={off}
             value={v.gpaUnweighted} onChange={(e) => set({ gpaUnweighted: e.target.value })} />
-          <Field id="ob-f-gpa-w" label="Weighted GPA" optional phone={phone} inputMode="decimal" placeholder="4.31"
+          <Field id="ob-f-gpa-w" label="Weighted GPA" optional phone={phone} inputMode="decimal" placeholder="e.g. 4.31"
             disabled={off} value={v.gpaWeighted} onChange={(e) => set({ gpaWeighted: e.target.value })} />
         </Pair>
       </Tile>,
@@ -899,16 +866,16 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
     grid = { gridTemplateColumns: "356px minmax(0, 1fr)", gridTemplateRows: "auto minmax(0, 1fr)", minHeight: BENTO_H, alignContent: "stretch" };
     const t = v.testType;
     const scores = t === "act" ? (
-      <Field id="ob-f-act" label="Composite score" phone={phone} inputMode="numeric" placeholder="34" suffix="out of 36"
+      <Field id="ob-f-act" label="Composite score" phone={phone} inputMode="numeric" placeholder="e.g. 34" suffix="out of 36"
         value={v.act.composite} onChange={(e) => set({ act: { composite: e.target.value } })} />
     ) : (
       <div style={{ display: "grid", gap: 16 }}>
-        <Field id="ob-f-sat-total" label="Total" phone={phone} inputMode="numeric" placeholder="1520" suffix="out of 1600"
+        <Field id="ob-f-sat-total" label="Total" phone={phone} inputMode="numeric" placeholder="e.g. 1520" suffix="out of 1600"
           disabled={t !== "sat"} value={v.sat.total} onChange={(e) => set({ sat: { ...v.sat, total: e.target.value } })} />
         <div style={{ display: "grid", gap: phone ? 10 : 12, alignItems: "end", gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
-          <Field id="ob-f-sat-rw" label="Reading and Writing" size="mid" phone={phone} inputMode="numeric" placeholder="760"
+          <Field id="ob-f-sat-rw" label="Reading and Writing" size="mid" phone={phone} inputMode="numeric" placeholder="e.g. 760"
             disabled={t !== "sat"} value={v.sat.rw} onChange={(e) => set({ sat: { ...v.sat, rw: e.target.value } })} />
-          <Field id="ob-f-sat-math" label="Math" size="mid" phone={phone} inputMode="numeric" placeholder="760"
+          <Field id="ob-f-sat-math" label="Math" size="mid" phone={phone} inputMode="numeric" placeholder="e.g. 760"
             disabled={t !== "sat"} value={v.sat.math} onChange={(e) => set({ sat: { ...v.sat, math: e.target.value } })} />
         </div>
       </div>
@@ -971,8 +938,7 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
       minHeight: "100vh", background: FORM_GROUND, fontFamily: SANS, color: TEXT, ...ringVar(ink),
       "--ob-f-a": A, "--ob-f-accent": ink.accent, "--ob-f-text": ink.text, "--ob-f-btn": ink.button.bg,
     }}>
-      <Rail step={step} reached={submittedOnce ? STEPS.length : reached} canGo={identityDone && !submitting} onGo={railGo} phone={phone}
-        showKeys={!phone && !shortWindow} />
+      <Rail step={step} reached={submittedOnce ? STEPS.length : reached} canGo={identityDone && !submitting} onGo={railGo} phone={phone} />
 
       <main style={{
         marginLeft: phone ? 0 : RAIL_W + 24, minHeight: phone ? 0 : "100vh", display: "flex", flexDirection: "column",
@@ -985,6 +951,7 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
           <h1 ref={titleRef} tabIndex={-1} className="ob-f-title" style={{
             margin: phone ? "22px 6px 16px" : "0 0 26px", fontFamily: SANS, fontWeight: 800,
             fontSize: phone ? "2rem" : "3rem", lineHeight: 1.08, letterSpacing: phone ? "-0.03em" : "-0.035em", color: TEXT,
+            textAlign: "center", textWrap: "balance",
           }}>{current.title}</h1>
           <div key={current.id} style={bentoStyle}>{tiles}</div>
         </div>
@@ -996,7 +963,7 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
           padding: phone ? "8px 9px 8px 8px" : "10px 12px 10px 10px",
           background: "rgba(255,255,255,0.92)", backdropFilter: "blur(18px)", WebkitBackdropFilter: "blur(18px)",
           border: `1px solid ${HAIR}`, borderRadius: 999,
-          boxShadow: `0 1px 2px rgba(20,20,19,0.05), 0 16px 44px rgba(${A},0.13)`,
+          boxShadow: "0 1px 2px rgba(20,20,19,0.05), 0 8px 24px rgba(20,20,19,0.06)",
         }}>
           <button type="button" onClick={back} disabled={submitting} className={`ob-f-quiet ${FOCUS_CLASS}`}
             aria-hidden={step === 0 ? true : undefined} tabIndex={step === 0 ? -1 : undefined}
@@ -1037,7 +1004,7 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
               justifySelf: "end", minHeight: 48, border: 0, borderRadius: 999, display: "inline-flex", alignItems: "center",
               justifyContent: "center", gap: 8, whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 600, fontSize: "0.92rem",
               padding: phone ? "0.9rem 1.35rem" : "0.9rem 1.9rem", background: ink.button.bg, color: ink.button.fg,
-              boxShadow: `0 6px 24px rgba(${A},0.35)`,
+              boxShadow: `0 2px 8px rgba(${A},0.16)`,
             }}>
             {submitting
               ? <><Spinner size={16} color="#ffffff" />Saving…</>
