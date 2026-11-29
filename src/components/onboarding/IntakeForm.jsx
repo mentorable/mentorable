@@ -251,10 +251,10 @@ function TileHead({ id, children, count, hasHint, flush, phone, htmlFor }) {
   const A = hexToRgbString(ink.accent);
   const hStyle = {
     margin: 0, fontFamily: SANS, fontWeight: 700, fontSize: phone ? "1.12rem" : "1.2rem",
-    lineHeight: 1.3, letterSpacing: "-0.01em", color: TEXT, textWrap: "balance",
+    lineHeight: 1.3, letterSpacing: "-0.01em", color: TEXT,
   };
   return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", gap: 10, margin: flush ? 0 : `0 0 ${hasHint ? 4 : 14}px` }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 10, margin: flush ? 0 : `0 0 ${hasHint ? 4 : 14}px` }}>
       <h2 id={id} style={hStyle}>
         {htmlFor ? <label htmlFor={htmlFor} style={{ cursor: "text" }}>{children}</label> : children}
       </h2>
@@ -270,7 +270,7 @@ function TileHead({ id, children, count, hasHint, flush, phone, htmlFor }) {
 
 function Hint({ children, style }) {
   return (
-    <p style={{ margin: "0 0 14px", fontFamily: SANS, fontSize: "0.95rem", lineHeight: 1.5, color: TEXT_MUTED, textAlign: "center", textWrap: "balance", ...style }}>
+    <p style={{ margin: "0 0 14px", fontFamily: SANS, fontSize: "0.95rem", lineHeight: 1.5, color: TEXT_MUTED, ...style }}>
       {children}
     </p>
   );
