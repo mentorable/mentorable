@@ -607,7 +607,7 @@ function Rail({ step, reached, canGo, onGo, phone }) {
       <Brand phone={phone} />
       <ol style={{
         listStyle: "none", padding: 0, display: "flex",
-        ...(phone ? { flexDirection: "row", alignItems: "center", margin: "14px 0 0", gap: 0 } : { flexDirection: "column", flex: "1 1 auto", minHeight: 0, margin: "40px 0 12px", gap: 0 }),
+        ...(phone ? { flexDirection: "row", alignItems: "center", margin: "14px 0 0", gap: 0 } : { flexDirection: "column", margin: "34px 0 0", gap: 30 }),
       }}>
         {STEPS.map((s, i) => {
           const current = i === step;
@@ -619,13 +619,13 @@ function Rail({ step, reached, canGo, onGo, phone }) {
           return (
             <li key={s.id} style={{
               position: "relative",
-              ...(phone ? { display: "flex", flex: last ? "0 0 auto" : "1 1 0" } : { flex: last ? "0 0 auto" : "1 1 0", minHeight: last ? undefined : 72 }),
+              ...(phone ? { display: "flex", flex: last ? "0 0 auto" : "1 1 0" } : null),
             }}>
               {!last && (
                 <span aria-hidden="true" style={{
                   position: "absolute", borderRadius: 2, background: done ? ink.accent : "rgba(20,20,19,0.10)",
                   transition: "background .4s",
-                  ...(phone ? { left: 50, right: 6, top: "50%", height: 2, marginTop: -1 } : { left: 25, top: 54, bottom: 0, width: 2 }),
+                  ...(phone ? { left: 50, right: 6, top: "50%", height: 2, marginTop: -1 } : { left: 25, top: 54, bottom: -24, width: 2 }),
                 }} />
               )}
               <button type="button" disabled={!enabled} aria-current={current ? "step" : undefined}
