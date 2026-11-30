@@ -150,10 +150,10 @@ const FORM_CSS = `
 .ob-f-station { background: none; cursor: pointer; transition: background .2s, color .2s; }
 .ob-f-station:disabled { cursor: default; }
 .ob-f-station:hover:not(:disabled):not([aria-current]) { background: rgba(20,20,19,0.04); }
-.ob-f-row { background: rgba(var(--ob-f-a), 0.07); border: 1px solid rgba(var(--ob-f-a), 0.14); transition: background .18s, border-color .18s; }
-.ob-f-course:hover, .ob-f-course:focus-within { background: #fff; border-color: rgba(var(--ob-f-a), 0.22); }
-.ob-f-x { background: none; color: ${TEXT_MUTED}; cursor: pointer; transition: background .15s, color .15s; }
-.ob-f-x:hover { background: rgba(var(--ob-f-a), 0.12); color: ${TEXT}; }
+.ob-f-row { background: rgba(var(--ob-f-a), 0.18); border: 1.5px solid #141413; transition: background .18s, border-color .18s; }
+.ob-f-course:hover, .ob-f-course:focus-within { background: rgba(var(--ob-f-a), 0.26); }
+.ob-f-x { background: none; color: ${TEXT}; cursor: pointer; transition: background .15s, color .15s; }
+.ob-f-x:hover { background: rgba(var(--ob-f-a), 0.22); color: ${TEXT}; }
 .ob-f-seg { flex: none; height: 44px; padding: 0; border: 0; background: none; cursor: pointer; display: inline-flex; align-items: center; font-family: ${SANS}; max-width: 170px; transition: max-width .26s ${EASE_CSS}, opacity .2s; }
 .ob-f-seg-pill { display: inline-flex; align-items: center; justify-content: center; height: 34px; min-width: 46px; padding: 0 11px; border-radius: 999px; font-weight: 600; font-size: 0.9rem; color: ${TEXT_MUTED}; white-space: nowrap; transition: background .18s, color .18s, box-shadow .18s, padding .26s ${EASE_CSS}, min-width .26s ${EASE_CSS}; }
 .ob-f-seg:hover:not([aria-pressed="true"]) .ob-f-seg-pill { background: rgba(var(--ob-f-a), 0.10); color: var(--ob-f-text); }
