@@ -69,13 +69,13 @@ const CSS = `
 .ob-cw-disc { transition: transform .25s ${EASE}, background .2s, color .2s, box-shadow .25s;
   box-shadow: 0 0 0 1px rgba(var(--ob-cw-a), 0.08), 0 10px 26px -6px rgba(var(--ob-cw-a), 0.22); }
 .ob-cw-end .ob-cw-disc { box-shadow: 0 12px 28px -8px rgba(20, 20, 19, 0.45); }
-.ob-cw-start .ob-cw-disc { box-shadow: 0 0 0 8px rgba(var(--ob-cw-a), 0.16), 0 0 0 18px rgba(var(--ob-cw-a), 0.07), 0 16px 40px -6px rgba(var(--ob-cw-a), 0.6); }
-.ob-cw-start.ob-cw-phone .ob-cw-disc { box-shadow: 0 0 0 6px rgba(var(--ob-cw-a), 0.16), 0 0 0 13px rgba(var(--ob-cw-a), 0.07), 0 12px 30px -6px rgba(var(--ob-cw-a), 0.6); }
+.ob-cw-start .ob-cw-disc { box-shadow: 0 16px 40px -6px rgba(var(--ob-cw-a), 0.6); }
+.ob-cw-start.ob-cw-phone .ob-cw-disc { box-shadow: 0 12px 30px -6px rgba(var(--ob-cw-a), 0.6); }
 .ob-cw-ctl:hover:not(:disabled) .ob-cw-disc { transform: translateY(-2px); box-shadow: 0 0 0 1px rgba(var(--ob-cw-a), 0.14), 0 16px 32px -8px rgba(var(--ob-cw-a), 0.3); }
 .ob-cw-ctl:active:not(:disabled) .ob-cw-disc { transform: scale(0.96); }
 .ob-cw-ctl.ob-cw-end:hover:not(:disabled) .ob-cw-disc { box-shadow: 0 12px 28px -8px rgba(20, 20, 19, 0.45); }
-.ob-cw-ctl.ob-cw-start:hover:not(:disabled) .ob-cw-disc { box-shadow: 0 0 0 9px rgba(var(--ob-cw-a), 0.2), 0 0 0 20px rgba(var(--ob-cw-a), 0.09), 0 20px 44px -6px rgba(var(--ob-cw-a), 0.7); }
-.ob-cw-ctl.ob-cw-start.ob-cw-phone:hover:not(:disabled) .ob-cw-disc { box-shadow: 0 0 0 7px rgba(var(--ob-cw-a), 0.2), 0 0 0 15px rgba(var(--ob-cw-a), 0.09), 0 14px 34px -6px rgba(var(--ob-cw-a), 0.7); }
+.ob-cw-ctl.ob-cw-start:hover:not(:disabled) .ob-cw-disc { box-shadow: 0 20px 44px -6px rgba(var(--ob-cw-a), 0.7); }
+.ob-cw-ctl.ob-cw-start.ob-cw-phone:hover:not(:disabled) .ob-cw-disc { box-shadow: 0 14px 34px -6px rgba(var(--ob-cw-a), 0.7); }
 .ob-cw-ping::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(var(--ob-cw-a), 0.55);
   opacity: 0; animation: ob-cw-ping 2.4s cubic-bezier(0.2, 0.6, 0.35, 1) infinite; pointer-events: none; }
 @keyframes ob-cw-ping { 0% { transform: scale(1); opacity: 0.8; } 100% { transform: scale(1.75); opacity: 0; } }
@@ -451,8 +451,7 @@ export default function CallWindow({
                   <Control label={loading ? "Connecting…" : "Start the call"} onClick={() => onStart?.()} disabled={loading} busy={loading}
                     className={`ob-cw-start${phone ? " ob-cw-phone" : ""}`} gap={phone ? 18 : 24}
                     labelStyle={{ color: TEXT, fontWeight: 700, fontSize: "1rem" }}
-                    discClass={loading ? undefined : "ob-cw-ping"}
-                    disc={{
+                                        disc={{
                       position: "relative", width: phone ? 64 : 76, height: phone ? 64 : 76, margin: 0,
                       background: ink.button.bg, color: ink.button.fg,
                     }}>
