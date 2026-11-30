@@ -151,7 +151,7 @@ const FORM_CSS = `
 .ob-f-station { background: none; cursor: pointer; transition: background .2s, color .2s; }
 .ob-f-station:disabled { cursor: default; }
 .ob-f-station:hover:not(:disabled):not([aria-current]) { background: rgba(20,20,19,0.04); }
-.ob-f-row { background: var(--ob-f-row); color: var(--ob-f-row-fg); border: 1.5px solid #141413; transition: background .18s, border-color .18s, box-shadow .18s; }
+.ob-f-row { background: var(--ob-f-row); color: var(--ob-f-row-fg); border: 1.5px solid var(--ob-f-row); transition: background .18s, border-color .18s, box-shadow .18s; }
 .ob-f-course:hover, .ob-f-course:focus-within { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--ob-f-row-fg) 8%, transparent); }
 .ob-f-x { background: none; color: var(--ob-f-row-fg); cursor: pointer; transition: background .15s, color .15s; }
 .ob-f-x:hover { background: color-mix(in srgb, var(--ob-f-row-fg) 16%, transparent); }
