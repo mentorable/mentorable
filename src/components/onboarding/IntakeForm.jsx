@@ -258,7 +258,7 @@ function TileHead({ id, children, count, hasHint, flush, phone, htmlFor }) {
     lineHeight: 1.3, letterSpacing: "-0.01em", color: TEXT,
   };
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 10, margin: flush ? 0 : `0 0 ${hasHint ? 4 : 14}px` }}>
+    <div className="ob-f-th" style={{ display: "flex", alignItems: "center", gap: 10, margin: flush ? 0 : `0 0 ${hasHint ? 4 : 14}px` }}>
       <h2 id={id} style={hStyle}>
         {htmlFor ? <label htmlFor={htmlFor} style={{ cursor: "text" }}>{children}</label> : children}
       </h2>
@@ -274,7 +274,7 @@ function TileHead({ id, children, count, hasHint, flush, phone, htmlFor }) {
 
 function Hint({ children, style }) {
   return (
-    <p style={{ margin: "0 0 14px", fontFamily: SANS, fontSize: "0.95rem", lineHeight: 1.5, color: TEXT_MUTED, ...style }}>
+    <p className="ob-f-hint" style={{ margin: "0 0 14px", fontFamily: SANS, fontSize: "0.95rem", fontWeight: 500, lineHeight: 1.5, color: "var(--ob-f-text)", ...style }}>
       {children}
     </p>
   );
