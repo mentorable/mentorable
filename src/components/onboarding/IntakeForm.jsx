@@ -152,11 +152,11 @@ const FORM_CSS = `
 .ob-f-station:disabled { cursor: default; }
 .ob-f-station:hover:not(:disabled):not([aria-current]) { background: rgba(20,20,19,0.04); }
 .ob-f-row { background: var(--ob-f-row); color: var(--ob-f-row-fg); border: 1.5px solid var(--ob-f-row); transition: background .18s, border-color .18s, box-shadow .18s; }
-.ob-f-course:hover, .ob-f-course:focus-within { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--ob-f-row-fg) 8%, transparent); }
+.ob-f-course:hover, .ob-f-course:has(:focus-visible) { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--ob-f-row-fg) 8%, transparent); }
 .ob-f-x { background: none; color: var(--ob-f-row-fg); cursor: pointer; transition: background .15s, color .15s; }
 .ob-f-x:hover { background: color-mix(in srgb, var(--ob-f-row-fg) 16%, transparent); }
 .ob-f-row .ob-f-seg-pill { color: var(--ob-f-row-fg); opacity: 0.85; }
-.ob-f-row .ob-f-seg:hover:not([aria-pressed="true"]) .ob-f-seg-pill { background: color-mix(in srgb, var(--ob-f-row-fg) 16%, transparent); opacity: 1; }
+.ob-f-row .ob-f-seg:hover:not([aria-pressed="true"]) .ob-f-seg-pill { background: transparent; color: var(--ob-f-row-fg); opacity: 1; box-shadow: inset 0 0 0 1.5px var(--ob-f-row-fg); }
 .ob-f-row .ob-f-seg[aria-pressed="true"] .ob-f-seg-pill { background: var(--ob-f-row-fg); color: var(--ob-f-row); opacity: 1; }
 .ob-f-seg { flex: none; height: 44px; padding: 0; border: 0; background: none; cursor: pointer; display: inline-flex; align-items: center; font-family: ${SANS}; max-width: 170px; transition: max-width .26s ${EASE_CSS}, opacity .2s; }
 .ob-f-seg-pill { display: inline-flex; align-items: center; justify-content: center; height: 34px; min-width: 46px; padding: 0 11px; border-radius: 999px; font-weight: 600; font-size: 0.9rem; color: ${TEXT_MUTED}; white-space: nowrap; transition: background .18s, color .18s, box-shadow .18s, padding .26s ${EASE_CSS}, min-width .26s ${EASE_CSS}; }
@@ -166,9 +166,9 @@ const FORM_CSS = `
 .ob-f-seg:focus-visible .ob-f-seg-pill { outline: 3px solid var(--ag-ring, #1d4ed8); outline-offset: 1px; }
 .ob-f-score-big .ob-f-seg-pill { height: 44px; min-width: 44px; }
 .ob-f-unset { display: none; }
-.ob-f-course:not(:hover):not(:focus-within) .ob-f-lv .ob-f-seg[aria-pressed="false"] { max-width: 0; opacity: 0; overflow: hidden; }
-.ob-f-course:not(:hover):not(:focus-within) .ob-f-lv .ob-f-seg[aria-pressed="false"] .ob-f-seg-pill { min-width: 0; padding: 0; }
-.ob-f-course:not(:hover):not(:focus-within) .ob-f-lv.is-unset .ob-f-unset { display: inline-flex; }
+.ob-f-course:not(:hover):not(:has(:focus-visible)) .ob-f-lv .ob-f-seg[aria-pressed="false"] { max-width: 0; opacity: 0; overflow: hidden; }
+.ob-f-course:not(:hover):not(:has(:focus-visible)) .ob-f-lv .ob-f-seg[aria-pressed="false"] .ob-f-seg-pill { min-width: 0; padding: 0; }
+.ob-f-course:not(:hover):not(:has(:focus-visible)) .ob-f-lv.is-unset .ob-f-unset { display: inline-flex; }
 .ob-f-select { cursor: pointer; transition: border-color .2s; }
 .ob-f-select:focus-visible { outline: 3px solid var(--ag-ring, #1d4ed8); outline-offset: 2px; }
 .ob-f-add { cursor: pointer; transition: background .2s, color .2s, box-shadow .2s, transform .2s ${EASE_CSS}; }
