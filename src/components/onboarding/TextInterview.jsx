@@ -86,10 +86,10 @@ const TX_CSS = `
 .ob-tx-retry:hover:not(:disabled) { background: rgba(255, 255, 255, 0.6); }
 .ob-tx-retry:disabled { opacity: 0.5; cursor: not-allowed; }
 .ob-tx-log { scrollbar-width: thin; }
-.ob-tx-list > summary { list-style: none; cursor: pointer; }
-.ob-tx-list > summary::-webkit-details-marker { display: none; }
-.ob-tx-chev { transition: transform .25s ${EASE}; }
-.ob-tx-list[open] .ob-tx-chev { transform: rotate(180deg); }
+.ob-tx-items { scrollbar-width: thin; }
+.ob-tx-wrap { cursor: pointer; background: ${WHITE}; color: var(--ob-tx-ink); border: 1.5px solid rgba(var(--ob-tx-a), 0.22); transition: background .2s, border-color .2s; }
+.ob-tx-wrap:hover:not(:disabled) { background: rgba(var(--ob-tx-a), 0.05); border-color: rgba(var(--ob-tx-a), 0.4); }
+.ob-tx-wrap:disabled { color: ${TEXT_MUTED}; border-color: rgba(20, 20, 19, 0.1); cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) {
   .ob-tx-root *, .ob-tx-root *::before, .ob-tx-root *::after { transition: none !important; }
   .ob-tx-msg, .ob-tx-caret, .ob-tx-dots i { animation: none; }
@@ -115,14 +115,6 @@ function useMedia(query) {
     return () => mql.removeEventListener("change", handler);
   }, [query]);
   return on;
-}
-
-/** "6 activities, 3 awards", leaving out a kind with none. */
-function listSummary(nAct, nAwd) {
-  const parts = [];
-  if (nAct) parts.push(`${nAct} ${nAct === 1 ? "activity" : "activities"}`);
-  if (nAwd) parts.push(`${nAwd} ${nAwd === 1 ? "award" : "awards"}`);
-  return parts.join(", ");
 }
 
 /** One message in the chat. The advisor's sit on the left with the avatar, the
@@ -158,15 +150,6 @@ function Bubble({ role, text, streaming, phone, ink, A }) {
         ))}
       </div>
     </div>
-  );
-}
-
-function Chevron({ size = 18 }) {
-  return (
-    <svg className="ob-tx-chev" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ display: "block", flex: "none" }}>
-      <path d="M6 9l6 6 6-6" />
-    </svg>
   );
 }
 
@@ -215,14 +198,12 @@ export default function TextInterview({ onFinish, record, isMobile, stream = str
   // { tone: "error" | "amber", text, retry, ended }.
   const [problem, setProblem] = useState(null);
   const [finishing, setFinishing] = useState(false);
-  const [listOpen, setListOpen] = useState(() => !(initialMessages || []).some((m) => m.role === "user"));
 
   const messagesRef = useRef(messages);
   const lastHistoryRef = useRef([]);   // what to resend if a request drops
   const streamRef = useRef(stream);
   const startedRef = useRef(false);
   const finishedRef = useRef(false);
-  const listTouchedRef = useRef(false);
   const textRef = useRef(null);
   const logRef = useRef(null);
 
@@ -321,7 +302,6 @@ export default function TextInterview({ onFinish, record, isMobile, stream = str
     const next = [...messagesRef.current, { role: "user", content: text }];
     setMessages(next);
     setDraft("");
-    if (!listTouchedRef.current) setListOpen(false);
     send(next);
   };
 
@@ -510,25 +490,31 @@ export default function TextInterview({ onFinish, record, isMobile, stream = str
     </section>
   );
 
-  const ticks = Array.from({ length: MAX_EXCHANGES }, (_, i) => {
-    const on = i < exchanges;
-    const now = i === exchanges && !streaming && !ended;
-    return (
-      <i key={i} style={{
-        height: 6, borderRadius: PILL, transition: `background .4s ${EASE}`,
-        background: on ? (low ? AMBER_EDGE : ink.accent) : now ? `rgba(${A},0.35)` : "rgba(20, 20, 19, 0.09)",
-      }} />
-    );
-  });
+  const pct = Math.round((exchanges / MAX_EXCHANGES) * 100);
+  const group = (heading, items) => items.length > 0 && (
+    <div>
+      <h3 style={{ margin: "0 0 6px", fontFamily: SANS, fontWeight: 600, fontSize: "0.92rem", color: TEXT_MUTED }}>{heading}</h3>
+      <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {items.map((name, i) => (
+          <li key={`${name}-${i}`} style={{
+            padding: "9px 0", borderTop: i ? `1px solid ${HAIR}` : "none",
+            fontFamily: SANS, fontWeight: 600, fontSize: "0.98rem", lineHeight: 1.4, color: TEXT, overflowWrap: "anywhere",
+          }}>
+            {name}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 
   const side = (
     <aside aria-label="About this interview" style={{
       display: "flex", flexDirection: "column", minHeight: 0, minWidth: 0, background: WHITE, border: `1px solid ${HAIR}`,
-      borderRadius: phone ? 24 : SIDE_RADIUS, padding: phone ? "20px 18px 16px" : "26px 24px 22px", alignSelf: "start",
-      boxShadow: `0 1px 2px rgba(20,20,19,0.04), 0 14px 44px rgba(${A},0.07)`,
+      borderRadius: phone ? 24 : SIDE_RADIUS, padding: phone ? "20px 18px 18px" : "28px 26px 24px",
+      boxShadow: "0 1px 2px rgba(20,20,19,0.04)",
     }}>
       <h2 style={{
-        margin: 0, fontFamily: SANS, fontWeight: 800, fontSize: phone ? "1.25rem" : "1.42rem", lineHeight: 1.2,
+        margin: 0, fontFamily: SANS, fontWeight: 800, fontSize: phone ? "1.25rem" : "1.4rem", lineHeight: 1.2,
         letterSpacing: "-0.022em", color: TEXT, textWrap: "balance",
       }}>
         {TITLE}
@@ -538,54 +524,37 @@ export default function TextInterview({ onFinish, record, isMobile, stream = str
       </p>
 
       {!phone && (
-        <div style={{
-          display: "flex", alignItems: "center", gap: 14, marginTop: 18, paddingBottom: 20, borderBottom: `1px solid ${HAIR}`,
-        }}>
-          <span style={{
-            flex: "none", fontFamily: SANS, fontWeight: 600, fontSize: "0.95rem", whiteSpace: "nowrap",
-            color: low ? AMBER_TEXT : TEXT_MUTED,
-          }}>
-            <b style={{ fontWeight: 800, color: low ? AMBER_TEXT : TEXT }}>{exchanges}</b> of {MAX_EXCHANGES} answers{low ? `, ${left} left` : ""}
-          </span>
-          <span aria-hidden="true" style={{ flex: 1, display: "grid", gridTemplateColumns: `repeat(${MAX_EXCHANGES}, 1fr)`, gap: 4 }}>
-            {ticks}
-          </span>
+        <div style={{ marginTop: 22 }}>
+          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, fontFamily: SANS }}>
+            <span style={{ fontWeight: 600, fontSize: "0.95rem", color: low ? AMBER_TEXT : TEXT_MUTED }}>Answers</span>
+            <span style={{ fontWeight: 600, fontSize: "0.95rem", color: low ? AMBER_TEXT : TEXT_MUTED }}>
+              <b style={{ fontWeight: 800, color: low ? AMBER_TEXT : TEXT }}>{exchanges}</b> of {MAX_EXCHANGES}{low ? `, ${left} left` : ""}
+            </span>
+          </div>
+          <div aria-hidden="true" style={{ marginTop: 10, height: 6, borderRadius: PILL, background: "rgba(20, 20, 19, 0.07)", overflow: "hidden" }}>
+            <div style={{ width: `${pct}%`, height: "100%", borderRadius: PILL, background: low ? AMBER_EDGE : ink.accent, transition: `width .5s ${EASE}` }} />
+          </div>
         </div>
       )}
 
       {listed.length > 0 && (
-        <details className="ob-tx-list" open={listOpen}
-          onToggle={(e) => { const o = e.currentTarget.open; if (o !== listOpen) { listTouchedRef.current = true; setListOpen(o); } }}
-          style={{ marginTop: phone ? 14 : 8, borderBottom: phone ? undefined : `1px solid ${HAIR}` }}>
-          <summary className={FOCUS_CLASS} style={{
-            display: "flex", alignItems: "center", gap: 10, minHeight: 48, borderRadius: 12,
-            fontFamily: SANS, fontWeight: 600, fontSize: "0.95rem", color: TEXT_MUTED,
-          }}>
-            <span style={{ color: ink.text, display: "flex", flex: "none" }}><Glyph kind="lines" size={18} /></span>
-            <span>Your list: {listSummary(actItems.length, awdItems.length)}</span>
-            <span style={{ marginLeft: "auto", color: TEXT_MUTED, display: "flex" }}><Chevron /></span>
-          </summary>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, padding: "2px 0 12px" }}>
-            {listed.map((name, i) => (
-              <span key={`${name}-${i}`} style={{
-                display: "inline-flex", alignItems: "center", minHeight: 34, padding: "0 14px", borderRadius: PILL,
-                background: `rgba(${A},0.06)`, border: `1px solid rgba(${A},0.18)`, color: ink.onSoft,
-                fontFamily: SANS, fontWeight: 600, fontSize: "0.92rem", lineHeight: 1.3, maxWidth: "100%", overflowWrap: "anywhere",
-              }}>
-                {name}
-              </span>
-            ))}
-          </div>
-        </details>
+        <div className="ob-tx-items" style={{
+          marginTop: phone ? 18 : 24, paddingTop: phone ? 16 : 20, borderTop: `1px solid ${HAIR}`,
+          display: "flex", flexDirection: "column", gap: 18,
+          ...(phone ? null : { flex: 1, minHeight: 0, overflowY: "auto" }),
+        }}>
+          {group("Activities", actItems.filter(Boolean))}
+          {group("Awards", awdItems.filter(Boolean))}
+        </div>
       )}
 
       {!phone && !ended && (
         <button type="button" onClick={finish} disabled={wrapDisabled}
           title={exchanges === 0 ? WRAP_TITLE_EMPTY : WRAP_TITLE}
-          className={`ob-tx-quiet ${FOCUS_CLASS}`}
+          className={`ob-tx-wrap ${FOCUS_CLASS}`}
           style={{
-            marginTop: 14, minHeight: 50, padding: "0 20px", border: 0, borderRadius: PILL, fontFamily: SANS, fontWeight: 600,
-            fontSize: "0.95rem", whiteSpace: "nowrap", alignSelf: "flex-start",
+            marginTop: listed.length > 0 ? 18 : "auto", minHeight: 50, padding: "0 20px", borderRadius: PILL, fontFamily: SANS,
+            fontWeight: 700, fontSize: "0.98rem", whiteSpace: "nowrap", width: "100%",
           }}>
           I'm done, wrap up
         </button>
