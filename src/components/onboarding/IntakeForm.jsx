@@ -6,7 +6,7 @@ import {
 import { Glyph, ArrowGlyph } from "../ui/Icons.jsx";
 import Spinner from "../common/Spinner.jsx";
 import { useIsMobile } from "../../hooks/useIsMobile.js";
-import { contrastRatio, darken, hexToRgbString } from "../../lib/theme.js";
+import { hexToRgbString } from "../../lib/theme.js";
 
 // The five-step form, "Rail and tiles": a rail of five stations down the left
 // (across the top on a phone), each step's questions as a grid of white tiles
@@ -48,14 +48,6 @@ const GRADES = [9, 10, 11, 12];
 const FORM_GROUND = "#f4f1ea";
 const FORM_ROW = "#f8f6f1";
 
-/** The added rows' fill: the accent taken darker than the Continue button,
- *  until white text on it reads at 7:1 (amber and sky need more darkening). */
-function rowFill(accent) {
-  let amt = 0.38;
-  let c = darken(accent, amt);
-  while (contrastRatio("#ffffff", c) < 7 && amt < 0.8) { amt += 0.05; c = darken(accent, amt); }
-  return c;
-}
 const HAIR = "rgba(20,20,19,0.07)";
 const EASE = [0.22, 1, 0.36, 1];
 const EASE_CSS = "cubic-bezier(0.22, 1, 0.36, 1)";
@@ -159,13 +151,13 @@ const FORM_CSS = `
 .ob-f-station { background: none; cursor: pointer; transition: background .2s, color .2s; }
 .ob-f-station:disabled { cursor: default; }
 .ob-f-station:hover:not(:disabled):not([aria-current]) { background: rgba(20,20,19,0.04); }
-.ob-f-row { background: var(--ob-f-row); color: #fff; border: 1.5px solid #141413; transition: background .18s, border-color .18s, box-shadow .18s; }
-.ob-f-course:hover, .ob-f-course:focus-within { box-shadow: inset 0 0 0 999px rgba(255,255,255,0.07); }
-.ob-f-x { background: none; color: #fff; cursor: pointer; transition: background .15s, color .15s; }
-.ob-f-x:hover { background: rgba(255,255,255,0.16); color: #fff; }
-.ob-f-row .ob-f-seg-pill { color: rgba(255,255,255,0.82); }
-.ob-f-row .ob-f-seg:hover:not([aria-pressed="true"]) .ob-f-seg-pill { background: rgba(255,255,255,0.16); color: #fff; }
-.ob-f-row .ob-f-seg[aria-pressed="true"] .ob-f-seg-pill { background: #fff; color: var(--ob-f-row); }
+.ob-f-row { background: var(--ob-f-row); color: var(--ob-f-row-fg); border: 1.5px solid #141413; transition: background .18s, border-color .18s, box-shadow .18s; }
+.ob-f-course:hover, .ob-f-course:focus-within { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--ob-f-row-fg) 8%, transparent); }
+.ob-f-x { background: none; color: var(--ob-f-row-fg); cursor: pointer; transition: background .15s, color .15s; }
+.ob-f-x:hover { background: color-mix(in srgb, var(--ob-f-row-fg) 16%, transparent); }
+.ob-f-row .ob-f-seg-pill { color: var(--ob-f-row-fg); opacity: 0.85; }
+.ob-f-row .ob-f-seg:hover:not([aria-pressed="true"]) .ob-f-seg-pill { background: color-mix(in srgb, var(--ob-f-row-fg) 16%, transparent); opacity: 1; }
+.ob-f-row .ob-f-seg[aria-pressed="true"] .ob-f-seg-pill { background: var(--ob-f-row-fg); color: var(--ob-f-row); opacity: 1; }
 .ob-f-seg { flex: none; height: 44px; padding: 0; border: 0; background: none; cursor: pointer; display: inline-flex; align-items: center; font-family: ${SANS}; max-width: 170px; transition: max-width .26s ${EASE_CSS}, opacity .2s; }
 .ob-f-seg-pill { display: inline-flex; align-items: center; justify-content: center; height: 34px; min-width: 46px; padding: 0 11px; border-radius: 999px; font-weight: 600; font-size: 0.9rem; color: ${TEXT_MUTED}; white-space: nowrap; transition: background .18s, color .18s, box-shadow .18s, padding .26s ${EASE_CSS}, min-width .26s ${EASE_CSS}; }
 .ob-f-seg:hover:not([aria-pressed="true"]) .ob-f-seg-pill { background: rgba(var(--ob-f-a), 0.10); color: var(--ob-f-text); }
@@ -447,7 +439,7 @@ function Row({ label, children, onRemove, phone, course, control, wrapControl })
         flexWrap: wrap ? "wrap" : undefined,
       }}>
       <span title={label} style={{
-        flex: wrap ? "1 1 calc(100% - 60px)" : 1, minWidth: 0, fontFamily: SANS, fontWeight: 600, fontSize: "1rem", color: "#fff",
+        flex: wrap ? "1 1 calc(100% - 60px)" : 1, minWidth: 0, fontFamily: SANS, fontWeight: 600, fontSize: "1rem", color: "var(--ob-f-row-fg)",
         ...(phone || wrap
           ? { whiteSpace: "normal", overflowWrap: "break-word", padding: "10px 0", lineHeight: 1.3 }
           : { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }),
@@ -469,8 +461,8 @@ function LevelPills({ level, onChange, name }) {
       style={{ flex: "none", display: "flex", alignItems: "center", gap: 2 }}>
       <span aria-hidden="true" className="ob-f-unset" style={{
         height: 34, padding: "0 13px", borderRadius: 999, alignItems: "center", boxSizing: "border-box",
-        border: "1.5px dashed rgba(255,255,255,0.45)", fontFamily: SANS, fontWeight: 600, fontSize: "0.9rem",
-        color: "rgba(255,255,255,0.85)", whiteSpace: "nowrap",
+        border: "1.5px dashed color-mix(in srgb, var(--ob-f-row-fg) 45%, transparent)", fontFamily: SANS, fontWeight: 600, fontSize: "0.9rem",
+        color: "var(--ob-f-row-fg)", whiteSpace: "nowrap",
       }}>Set level</span>
       {COURSE_LEVELS.map((l) => {
         const on = level === l.value;
@@ -978,7 +970,7 @@ export default function IntakeForm({ initial, startAt, onComplete, submitting, i
     <div style={{
       minHeight: "100vh", background: FORM_GROUND, fontFamily: SANS, color: TEXT, ...ringVar(ink),
       "--ob-f-a": A, "--ob-f-accent": ink.accent, "--ob-f-text": ink.text, "--ob-f-btn": ink.button.bg,
-      "--ob-f-row": rowFill(ink.accent),
+      "--ob-f-row": ink.button.bg, "--ob-f-row-fg": ink.button.fg,
     }}>
       <Rail step={step} reached={submittedOnce ? STEPS.length : reached} canGo={identityDone && !submitting} onGo={railGo} phone={phone}
         showKeys={!phone && !shortWindow} />
