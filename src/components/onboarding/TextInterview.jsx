@@ -493,12 +493,12 @@ export default function TextInterview({ onFinish, record, isMobile, stream = str
   const pct = Math.round((exchanges / MAX_EXCHANGES) * 100);
   const group = (heading, items) => items.length > 0 && (
     <div>
-      <h3 style={{ margin: "0 0 6px", fontFamily: SANS, fontWeight: 600, fontSize: "0.92rem", color: TEXT_MUTED }}>{heading}</h3>
+      <h3 style={{ margin: "0 0 4px", fontFamily: SANS, fontWeight: 800, fontSize: "1rem", letterSpacing: "-0.01em", color: TEXT }}>{heading}</h3>
       <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
         {items.map((name, i) => (
           <li key={`${name}-${i}`} style={{
             padding: "9px 0", borderTop: i ? `1px solid ${HAIR}` : "none",
-            fontFamily: SANS, fontWeight: 600, fontSize: "0.98rem", lineHeight: 1.4, color: TEXT, overflowWrap: "anywhere",
+            fontFamily: SANS, fontWeight: 500, fontSize: "0.95rem", lineHeight: 1.4, color: "#494742", overflowWrap: "anywhere",
           }}>
             {name}
           </li>
