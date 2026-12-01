@@ -390,7 +390,7 @@ export default function CallWindow({
                     width: orbSize, height: orbSize, transition: `width ${move}, height ${move}`,
                   }}>
                     <DustOrb mode={mode} live={live} getAgentLevel={getAgentLevel} getUserLevel={getUserLevel}
-                      still={still} clock={stillClock ?? 10} modeAge={stillModeAge ?? 0.6} />
+                      still={still} clock={stillClock ?? 10} modeAge={stillModeAge ?? 0.6} interactive />
                   </div>
 
                   {live ? (

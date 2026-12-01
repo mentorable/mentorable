@@ -130,6 +130,9 @@ function createRenderer(canvas) {
   let lvl = 0, out = 0, inward = 0, small = 0, think = 0, conn = 0, warm = 0, cool = 0, rest = 1;
   let rot = 0, sweep = 0;
   let wantCap = GLOBE;
+  // The cursor: where it is (backing pixels, eased) and how hard it pushes (0 to 1, eased).
+  let mx = 0, my = 0, push = 0;
+  let pushR = 0, pushK = 0;
 
   // Per-frame values read by put(), set at the top of draw() (no closure per frame).
   let cx = 0, cy = 0, G = 0, lim = 0, fade0 = 0, scanY = 0;
@@ -188,7 +191,17 @@ function createRenderer(canvas) {
       sz *= 1 + near * conn * 0.4;
       persp *= 1 + near * conn * 0.04;
     }
-    const sx = x3 * rr * G * persp, sy = y3 * rr * G * persp;
+    let sx = x3 * rr * G * persp, sy = y3 * rr * G * persp;
+    // The cursor: dust within reach of it is pushed straight away, hardest at the
+    // centre, and drifts back as the push eases off.
+    if (push > 0.002) {
+      const dx = cx + sx - mx, dy = cy + sy - my, d2 = dx * dx + dy * dy;
+      if (d2 < pushR * pushR) {
+        const d = Math.sqrt(d2) + 0.001, f = 1 - d / pushR, k = push * f * f * pushK / d;
+        sx += dx * k; sy += dy * k;
+        a *= 1 + 0.35 * push * f;
+      }
+    }
     // Fade with distance from the centre, and never past the reach.
     const dist = Math.sqrt(sx * sx + sy * sy);
     if (dist > lim) return;
@@ -219,6 +232,7 @@ function createRenderer(canvas) {
     const breathe = s.reduced ? 0 : Math.sin(clock * 1.1) * 0.012 * rest;
     G = R * (1 + breathe) * (1 - 0.2 * small - 0.08 * inward) * (1 + 0.05 * out);
     lim = R * REACH; fade0 = R * (REACH - 0.1);
+    pushR = G * 0.5; pushK = G * 0.24;
 
     glow();
 
@@ -317,6 +331,15 @@ function createRenderer(canvas) {
     warm = approach(warm, s.mode === "agent" ? 1 : 0, 2.5, s);
     cool = approach(cool, s.mode === "user" ? 1 : 0, 2.5, s);
     rest = approach(rest, s.live ? 0.5 : 1, 2, s);
+    // The cursor, in backing pixels. A fresh push starts where the cursor is
+    // rather than sweeping in from where the last one ended.
+    const on = !!(s.pointer && s.pointer.in && !s.still && !s.reduced);
+    if (on) {
+      const tx = s.pointer.x * W, ty = s.pointer.y * H;
+      if (push < 0.02) { mx = tx; my = ty; }
+      else { mx = approach(mx, tx, 16, s); my = approach(my, ty, 16, s); }
+    }
+    push = approach(push, on ? 1 : 0, on ? 6 : 2.4, s);
     if (s.reduced) {
       rot = 0.6; sweep = 1.25;
     } else if (s.still) {
@@ -350,6 +373,7 @@ export default function DustOrb({
   still = false,
   clock = 10,
   modeAge = 0.6,
+  interactive = false,
 }) {
   const reduced = !!useReducedMotion();
   const boxRef = useRef(null);
@@ -357,7 +381,7 @@ export default function DustOrb({
 
   // Everything the loop reads, current on every render.
   const props = useRef({});
-  props.current = { mode, live, getAgentLevel, getUserLevel, still, clock, modeAge, reduced };
+  props.current = { mode, live, getAgentLevel, getUserLevel, still, clock, modeAge, reduced, interactive };
   // When the mode last changed, on the loop's own clock (seconds since mount).
   const modeRef = useRef({ mode, since: 0 });
   const api = useRef(null);   // { redraw } from the effect below
@@ -376,6 +400,23 @@ export default function DustOrb({
     let raf = 0, alive = true, visible = true, onScreen = true;
     let last = 0, skip = false;
     let costSum = 0, costN = 0;
+    // Where the cursor is over the canvas, as fractions of its box (0 to 1 inside it).
+    const ptr = { x: 0, y: 0, in: false };
+    const onMove = (e) => {
+      if (!props.current.interactive) return;
+      const b = canvas.getBoundingClientRect();
+      if (b.width < 1) return;
+      ptr.x = (e.clientX - b.left) / b.width;
+      ptr.y = (e.clientY - b.top) / b.height;
+      ptr.in = ptr.x >= 0 && ptr.x <= 1 && ptr.y >= 0 && ptr.y <= 1;
+    };
+    const onOut = () => { ptr.in = false; };
+    window.addEventListener("pointermove", onMove, { passive: true });
+    // A finger lifting leaves no hover behind, so the push ends with the touch.
+    const onUp = (e) => { if (e.pointerType === "touch") onOut(); };
+    window.addEventListener("pointerup", onUp, { passive: true });
+    document.addEventListener("pointerleave", onOut);
+    window.addEventListener("blur", onOut);
 
     const dprFor = (s) => {
       const d = Math.min(window.devicePixelRatio || 1, 2);
@@ -412,7 +453,7 @@ export default function DustOrb({
       last = ts;
       if (side < 1) return;                       // hidden: draw nothing, never size a canvas to 0
       const clock = clockNow();
-      const s = { mode: p.mode, live: p.live, level: levelFor(p), clock, dt, modeAge: Math.max(0, clock - modeRef.current.since), still: false, reduced: p.reduced };
+      const s = { mode: p.mode, live: p.live, level: levelFor(p), clock, dt, modeAge: Math.max(0, clock - modeRef.current.since), still: false, reduced: p.reduced, pointer: p.interactive ? ptr : null };
       const c0 = performance.now();
       const want = r.frame(s, side, dprFor(side));
       costSum += performance.now() - c0;
@@ -467,6 +508,10 @@ export default function DustOrb({
       if (ro) ro.disconnect();
       if (io) io.disconnect();
       document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.removeEventListener("pointerleave", onOut);
+      window.removeEventListener("blur", onOut);
       api.current = null;
     };
   }, []);

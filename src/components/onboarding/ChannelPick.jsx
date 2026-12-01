@@ -145,7 +145,7 @@ const STILL = typeof document !== "undefined" && document.documentElement.classL
 function DoorOrb({ size }) {
   return (
     <span className="ob-ch-orb" style={{ "--s": `${size}px` }}>
-      <DustOrb mode="idle" still={STILL} />
+      <DustOrb mode="idle" still={STILL} interactive />
     </span>
   );
 }
@@ -170,7 +170,7 @@ export default function ChannelPick({ onPick, skipping, canTalk, onBackToForm, f
     : { initial: { opacity: 0, y: 24 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.8, ease: EASE_ARR, delay } });
 
   // ── Sizes by window ──
-  const orbSize = phone ? 84 : oneCol ? 130 : short ? 150 : 196;
+  const orbSize = phone ? 92 : oneCol ? 150 : short ? 172 : 236;
   const titleSize = oneCol ? "2.4rem" : short ? "clamp(2.2rem, 3.9vw, 3.3rem)" : "clamp(2.35rem, 4.6vw, 4.1rem)";
   const subStyle = oneCol
     ? { fontSize: "1.02rem", lineHeight: 1.55 }
