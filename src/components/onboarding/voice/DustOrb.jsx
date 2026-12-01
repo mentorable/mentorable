@@ -132,7 +132,7 @@ function createRenderer(canvas) {
   let wantCap = GLOBE;
   // The cursor: where it is (backing pixels, eased) and how hard it pushes (0 to 1, eased).
   let mx = 0, my = 0, push = 0;
-  let pushR = 0, pushK = 0;
+  let pushR = 0, pushK = 0, pushT = 0;
 
   // Per-frame values read by put(), set at the top of draw() (no closure per frame).
   let cx = 0, cy = 0, G = 0, lim = 0, fade0 = 0, scanY = 0;
@@ -173,7 +173,7 @@ function createRenderer(canvas) {
     blob(cx - G * 0.12, cy - G * 0.1, G * 0.5, "255, 255, 255", 0.45);
   }
 
-  function put(px, py, pz, rr, hue, alpha, size, scan) {
+  function put(px, py, pz, rr, hue, alpha, size, scan, jit) {
     // Rotate about the globe's own axis (y), lean back (x), roll (z), project.
     const x1 = px * cr - pz * sr, z1 = px * sr + pz * cr;
     const y2 = py * ct - z1 * st, z2 = py * st + z1 * ct;
@@ -192,14 +192,26 @@ function createRenderer(canvas) {
       persp *= 1 + near * conn * 0.04;
     }
     let sx = x3 * rr * G * persp, sy = y3 * rr * G * persp;
-    // The cursor: dust within reach of it is pushed straight away, hardest at the
-    // centre, and drifts back as the push eases off.
+    // The cursor: dust near it is pushed away and drifts back as the push eases
+    // off. The pocket is not a circle: its edge is a few slow waves round the
+    // cursor that keep turning, each dot reaches its own distance, and the push
+    // carries a slight swirl, so the hole wobbles and frays.
     if (push > 0.002) {
       const dx = cx + sx - mx, dy = cy + sy - my, d2 = dx * dx + dy * dy;
-      if (d2 < pushR * pushR) {
-        const d = Math.sqrt(d2) + 0.001, f = 1 - d / pushR, k = push * f * f * pushK / d;
-        sx += dx * k; sy += dy * k;
-        a *= 1 + 0.35 * push * f;
+      const far = pushR * 1.5;
+      if (d2 < far * far) {
+        const d = Math.sqrt(d2) + 0.001, ang = Math.atan2(dy, dx);
+        const edge = pushR * (0.74
+          + 0.24 * Math.sin(3 * ang + pushT * 1.3)
+          + 0.15 * Math.sin(5 * ang - pushT * 2.1 + 1.7)
+          + 0.1 * Math.sin(2 * ang + pushT * 0.6 + 4.2)
+          + (jit - 0.5) * 0.4);
+        if (d < edge) {
+          const f = 1 - d / edge, k = push * f * f * pushK * (0.65 + 0.7 * jit) / d;
+          const swirl = 0.45 * Math.sin(pushT * 0.8 + jit * 6.28);
+          sx += (dx - dy * swirl) * k; sy += (dy + dx * swirl) * k;
+          a *= 1 + 0.35 * push * f;
+        }
       }
     }
     // Fade with distance from the centre, and never past the reach.
@@ -232,7 +244,7 @@ function createRenderer(canvas) {
     const breathe = s.reduced ? 0 : Math.sin(clock * 1.1) * 0.012 * rest;
     G = R * (1 + breathe) * (1 - 0.2 * small - 0.08 * inward) * (1 + 0.05 * out);
     lim = R * REACH; fade0 = R * (REACH - 0.1);
-    pushR = G * 0.5; pushK = G * 0.24;
+    pushR = G * 0.55; pushK = G * 0.26; pushT = clock;
 
     glow();
 
@@ -286,12 +298,12 @@ function createRenderer(canvas) {
       }
       // Connecting: the dust wakes, drifts loose and gathers back into the globe.
       if (scan) r += conn * gather * (0.03 + 0.13 * D.h2[i] * D.h2[i]) * calm;
-      put(D.x[i], D.y[i], D.z[i], r, hue, a, sz, scan);
+      put(D.x[i], D.y[i], D.z[i], r, hue, a, sz, scan, D.h2[i]);
     }
     // A little volume, faint, so the globe has depth inside.
     const vEvery = Math.max(1, Math.round(stride));
     for (i = GLOBE; i < TOTAL; i += vEvery) {
-      put(D.x[i], D.y[i], D.z[i], D.r[i] * (1 + 0.06 * out), D.hue[i], 0.55, dot * 0.8, false);
+      put(D.x[i], D.y[i], D.z[i], D.r[i] * (1 + 0.06 * out), D.hue[i], 0.55, dot * 0.8, false, D.h2[i]);
     }
 
     // Draw back to front: faint buckets first. Dots are tiny squares; a rare glint is round.
