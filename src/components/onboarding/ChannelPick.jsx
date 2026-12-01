@@ -7,6 +7,7 @@ import { AMBER_LINE } from "../ui/tokens.js";
 import { hexToRgbString, readableOn } from "../../lib/theme.js";
 import { ArrowGlyph, Glyph } from "../ui/Icons.jsx";
 import { useIsMobile } from "../../hooks/useIsMobile.js";
+import DustOrb from "./voice/DustOrb.jsx";
 
 // ─── Talk, type or skip: "Two doors" ─────────────────────────────────────────
 // Two rooms side by side, each a glimpse of the conversation behind it. The
@@ -68,22 +69,6 @@ const CH_CSS = `
 .ob-ch-doors:has(.ob-ch-door:hover:not(:disabled)) .ob-ch-door:not(:hover) > span { opacity: 0.62; }
 .ob-ch-orb { position: relative; display: block; flex: none; width: var(--s); height: var(--s); transition: transform .18s ease-out; }
 .ob-ch-door:hover:not(:disabled) .ob-ch-orb { transform: scale(1.05); }
-.ob-ch-orb i { position: absolute; display: block; border-radius: 50%; }
-.ob-ch-orb-glow { inset: -42%; filter: blur(8px); opacity: 0.7; background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(232, 226, 252, 0.6) 40%, rgba(255, 255, 255, 0) 70%); animation: ob-ch-breathe 7s ease-in-out infinite; }
-.ob-ch-orb-ring { inset: -9%; border: 1px solid rgba(255, 255, 255, 0.95); background: radial-gradient(circle, rgba(255, 255, 255, 0) 70%, rgba(220, 214, 250, 0.3) 86%, rgba(255, 255, 255, 0.7) 100%); box-shadow: 0 6px 22px -12px rgba(140, 110, 210, 0.45); }
-.ob-ch-orb-core { inset: 0; overflow: hidden; background: #fdfcff; box-shadow: 0 12px 30px -12px rgba(140, 110, 210, 0.5); }
-.ob-ch-orb-spin { inset: 0; animation: ob-ch-spin 18s linear infinite; }
-.ob-ch-blob { filter: blur(calc(var(--s) * 0.09)); }
-.ob-ch-blob-pink { width: 80%; height: 80%; left: -8%; top: -16%; background: radial-gradient(circle, #f79bb3 0%, rgba(247, 155, 179, 0.55) 38%, rgba(247, 155, 179, 0) 70%); animation: ob-ch-pulse 6s ease-in-out infinite, ob-ch-wander1 11s ease-in-out infinite; }
-.ob-ch-blob-lilac { width: 84%; height: 84%; left: 40%; top: 10%; background: radial-gradient(circle, #ad9bf5 0%, rgba(173, 155, 245, 0.55) 38%, rgba(173, 155, 245, 0) 70%); animation: ob-ch-pulse 7.5s ease-in-out -2s infinite, ob-ch-wander2 13s ease-in-out infinite; }
-.ob-ch-blob-cyan { width: 84%; height: 84%; left: -14%; top: 38%; background: radial-gradient(circle, #8fdff2 0%, rgba(143, 223, 242, 0.55) 38%, rgba(143, 223, 242, 0) 70%); animation: ob-ch-pulse 8.5s ease-in-out -4s infinite, ob-ch-wander1 15s ease-in-out -5s infinite; }
-.ob-ch-orb-heart { inset: 0; background: radial-gradient(circle at 48% 52%, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.62) 24%, rgba(255, 255, 255, 0) 50%); }
-.ob-ch-orb-rim { inset: 0; box-shadow: inset 0 0 calc(var(--s) * 0.12) calc(var(--s) * 0.03) rgba(255, 255, 255, 0.85); }
-@keyframes ob-ch-breathe { 0%, 100% { scale: 1; } 50% { scale: 1.07; } }
-@keyframes ob-ch-spin { to { rotate: 360deg; } }
-@keyframes ob-ch-pulse { 0%, 100% { scale: 1; } 50% { scale: 1.14; } }
-@keyframes ob-ch-wander1 { 0%, 100% { translate: 0 0; } 50% { translate: 7% -6%; } }
-@keyframes ob-ch-wander2 { 0%, 100% { translate: 0 0; } 50% { translate: -8% 5%; } }
 .ob-ch-go { box-shadow: 0 6px 24px rgba(var(--ob-ch-a), 0.35); transition: transform .45s ${EASE}, box-shadow .45s ${EASE}; }
 .ob-ch-go svg { transition: transform .45s ${EASE}; }
 .ob-ch-door:hover:not(:disabled) .ob-ch-go { transform: scale(1.08); box-shadow: 0 14px 40px rgba(var(--ob-ch-a), 0.45); }
@@ -99,7 +84,6 @@ const CH_CSS = `
 .ob-ch-skip:disabled { text-decoration: none; cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   .ob-ch-root *, .ob-ch-root *::before, .ob-ch-root *::after { transition: none !important; }
-  .ob-ch-orb i { animation: none !important; }
   .ob-ch-door:hover:not(:disabled), .ob-ch-door:active:not(:disabled), .ob-ch-btn:hover:not(:disabled), .ob-ch-btn:active:not(:disabled),
   .ob-ch-door:hover:not(:disabled) .ob-ch-orb, .ob-ch-door:hover:not(:disabled) .ob-ch-go, .ob-ch-door:hover:not(:disabled) .ob-ch-go svg { transform: none; }
 }
@@ -134,11 +118,12 @@ function cutName(name, max = 40) {
   return (at > max * 0.5 ? head.slice(0, at) : s.slice(0, max)).replace(/[\s,.;:–-]+$/, "") + "…";
 }
 
-/** The line under the orb: the item the call is told to start with. */
+/** The line under the orb: the advisor's opening question about the item the
+ *  call is told to start with. */
 function startLine(firstItem) {
-  const name = cutName(firstItem);
+  const name = cutName(firstItem).replace(/[.?!]+$/, "");
   if (!name) return null;
-  return name.endsWith("…") || /[.?!]$/.test(name) ? `We'll start with ${name}` : `We'll start with ${name}.`;
+  return `What do you do in ${name}?`;
 }
 
 /** The bubble in the typing room: what the typed interview walks through. */
@@ -150,28 +135,17 @@ function coversLine(listed) {
   return `A few questions about ${names[0]}, ${names[1]} and ${names.length - 2} more you listed.`;
 }
 
-// ─── The small pastel orb on the talking door ────────────────────────────────
-// The mock's orb (sets/channel/a.html): a soft glow, one rim, and a white core
-// with three blurred blobs (pink, lilac, cyan) turning and pulsing, a bright
-// heart and an inner rim. Fixed art: the palette does not follow the accent.
-// It idles on its CSS keyframes only (the mock's per-word swell was timed to a
-// quoted opening line, which the app cannot know); the keyframes stop under
-// reduced motion and in still screenshots.
+// ─── The orb on the talking door ─────────────────────────────────────────────
+// The call's own "Globe of dust" (voice/DustOrb.jsx), idle, so the door shows
+// the same orb the student will talk to. It holds a settled frame in still
+// screenshots and freezes under reduced motion (DustOrb handles both).
 
-function DoorOrb({ size, phone }) {
+const STILL = typeof document !== "undefined" && document.documentElement.classList.contains("ob-still");
+
+function DoorOrb({ size }) {
   return (
     <span className="ob-ch-orb" style={{ "--s": `${size}px` }}>
-      <i className="ob-ch-orb-glow" style={phone ? { inset: "-22%" } : undefined} />
-      <i className="ob-ch-orb-ring" />
-      <i className="ob-ch-orb-core">
-        <i className="ob-ch-orb-spin">
-          <i className="ob-ch-blob ob-ch-blob-pink" />
-          <i className="ob-ch-blob ob-ch-blob-lilac" />
-          <i className="ob-ch-blob ob-ch-blob-cyan" />
-        </i>
-        <i className="ob-ch-orb-heart" />
-        <i className="ob-ch-orb-rim" />
-      </i>
+      <DustOrb mode="idle" still={STILL} />
     </span>
   );
 }
@@ -196,7 +170,7 @@ export default function ChannelPick({ onPick, skipping, canTalk, onBackToForm, f
     : { initial: { opacity: 0, y: 24 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.8, ease: EASE_ARR, delay } });
 
   // ── Sizes by window ──
-  const orbSize = phone ? 74 : oneCol ? 100 : short ? 104 : 138;
+  const orbSize = phone ? 84 : oneCol ? 130 : short ? 150 : 196;
   const titleSize = oneCol ? "2.4rem" : short ? "clamp(2.2rem, 3.9vw, 3.3rem)" : "clamp(2.35rem, 4.6vw, 4.1rem)";
   const subStyle = oneCol
     ? { fontSize: "1.02rem", lineHeight: 1.55 }
