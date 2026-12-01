@@ -123,7 +123,7 @@ function cutName(name, max = 40) {
 function startLine(firstItem) {
   const name = cutName(firstItem).replace(/[.?!]+$/, "");
   if (!name) return null;
-  return `What do you do in ${name}?`;
+  return `“What do you do in ${name}?”`;
 }
 
 /** The bubble in the typing room: what the typed interview walks through. */
@@ -294,7 +294,7 @@ export default function ChannelPick({ onPick, skipping, canTalk, onBackToForm, f
         <DoorOrb size={orbSize} />
         {said && (
           <span style={{
-            display: "block", marginTop: oneCol ? 24 : short ? 26 : 34, whiteSpace: "nowrap", textAlign: "center",
+            display: "block", marginTop: -Math.round(orbSize * 0.06), whiteSpace: "nowrap", textAlign: "center",
             fontFamily: SANS, fontWeight: 600, fontSize: "1.05rem", lineHeight: 1.3, color: TEXT_MID,
           }}>{said}</span>
         )}
