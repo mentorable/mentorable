@@ -52,8 +52,8 @@ const SKY_PAD = 12;   // Talon never flies closer than this to either side
 
 function Sky({ ink, isMobile, running = true }) {
   const size = isMobile ? 64 : 96;      // whole-number art: 2x and 3x the 32px sprite
-  const height = isMobile ? 80 : 200;   // a phone gets a short band: Talon, its end pose and the check
-  const top = isMobile ? 8 : 56;
+  const height = isMobile ? 88 : 200;   // a short band (a phone, or done): Talon, its end pose and the check
+  const top = isMobile ? 12 : 56;
   const trail = isMobile ? 84 : 150;
   return (
     <div style={{ position: "relative", height, overflow: "hidden", boxSizing: "border-box",
@@ -78,7 +78,7 @@ function Sky({ ink, isMobile, running = true }) {
                 WebkitMaskImage: `linear-gradient(90deg, transparent, ${TEXT})`,
                 maskImage: `linear-gradient(90deg, transparent, ${TEXT})` }} />}
               <Mascot agent={TALON} state={running ? "flying" : "delivering"} size={size} />
-              {!running && <EndStamp style={{ top: 2, right: -18 }} />}
+              {!running && <EndStamp style={{ top: 18, right: -30 }} />}
             </div>
           </div>
         </div>
@@ -111,7 +111,7 @@ export default function TalonAtWork({ lines, shots = EMPTY, onLeave, isMobile = 
     <AtWork agent="talon" name="Talon" lines={lines} shots={shots} running={running} isMobile={isMobile}
       scene={(on, compact) => <Sky ink={ink} isMobile={compact} running={on} />} sayings={TALON_LINES.searching}
       idle="Talon's searches and the pages it reads open here as it scouts."
-      doneText={doneLine(shots)} headingLevel={3}
+      doneText={doneLine(shots)} headingLevel={3} lookBack="Look back at what Talon found"
       footer="This usually takes a minute or two. You can leave this page: Talon keeps going, and what it finds lands on your board."
       secondary={onLeave ? { label: "Go to your board", onClick: onLeave } : null} />
   );

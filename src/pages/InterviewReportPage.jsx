@@ -328,7 +328,7 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
       {working && (
         <div style={{ maxWidth: 900, marginBottom: 20 }}>
           <PoiseAtWork lines={lines} shots={shots} running={running} isMobile={isMobile} onLeave={goHome}
-            onReport={seeReport} reportLabel="Show your report" />
+            onReport={seeReport} />
         </div>
       )}
 

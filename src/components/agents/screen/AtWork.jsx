@@ -17,10 +17,13 @@ import { PULSE_CLASS } from "../outreach/flowUi.jsx";
 //                  and the end beat stay)
 //   Now            the step in hand, in its own strip; "Done" once it ends
 //   the screen     AgentScreen: what the agent really looked at
-//   Done so far    each finished step as a stamp, in the order it finished;
-//                  folded behind "Steps <name> took (n)" once it is over
-//   the footer     while running, what leaving or carrying on means;
-//                  once done, the next thing to do (a primary action)
+//   Done so far    each finished step as a stamp, in the order it finished
+//   the footer     what leaving or carrying on means, and the way out
+//
+// Once done it becomes a summary: the short scene with the finished pose, the
+// outcome (a heading), the next step right under it, then "Look back at what
+// <name> read", a disclosure holding the window and the steps it took. The
+// window stays folded unless the student was using it when the run ended.
 //
 // Every label is the server's (the progress events, merged by mergeProgress).
 // The agent's flavour line is its first line only (what it is about to do),
@@ -179,53 +182,49 @@ export function SceneBand({ scene, agent, running = true, state = "thinking", do
             <Mascot agent={agent} state={running ? state : doneState} size={size} title="" />
           </div>
         </div>
-        {!running && <EndStamp style={compact ? { top: 4, right: -20 } : { top: 6, right: -18 }} />}
+        {/* Low and out to the right of the mascot's box, clear of a head or ears and of the band's top edge. */}
+        {!running && <EndStamp style={compact ? { top: 18, right: -30 } : { top: 14, right: -26 }} />}
       </div>
     </div>
   );
 }
 
-/** The finished steps. While running, under "Done so far"; once the run is
- *  over, folded behind "Steps (n)" so they do not stack into a tall column. */
-function Steps({ finished, running, ink, isMobile, name, level }) {
+/** The finished steps, in the order they finished, under a small heading:
+ *  "Done so far" while the agent works, "Steps <name> took" once it is done
+ *  (inside the look-back, beside the screen). */
+function Steps({ finished, running, ink, name, level }) {
   const Heading = `h${Math.min(6, level + 1)}`;
-  const [open, setOpen] = useState(false);
-  const listId = useId();
   if (!finished.length) return null;
-  const list = (
-    <ul id={listId} style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6, minWidth: 0,
-      gridTemplateColumns: "minmax(0, 1fr)" }}>
-      {finished.map((l) => <Stamp key={l.id} line={l} ink={ink} />)}
-    </ul>
-  );
-  if (running) {
-    return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
-        <Heading style={{ margin: 0, fontFamily: SANS, fontSize: "0.9rem", fontWeight: 800, color: TEXT_MUTED,
-          letterSpacing: "0.02em" }}>
-          Done so far
-        </Heading>
-        {list}
-      </div>
-    );
-  }
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
-      <button type="button" className={FOCUS_CLASS} aria-expanded={open} aria-controls={listId}
-        onClick={() => setOpen((v) => !v)}
-        style={{ alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: 8, minHeight: 44,
-          padding: "0 12px 0 8px", margin: "0 0 0 -8px", border: "none", background: "transparent", cursor: "pointer",
-          borderRadius: RADIUS.control, fontFamily: SANS, fontSize: "0.95rem", fontWeight: 800, color: TEXT_MID }}>
-        {/* Plus to open, minus to close: a chevron turned down read as a check beside the stamps. */}
-        <span aria-hidden="true" style={{ display: "inline-flex", color: ink.text }}>
-          <svg width="16" height="16" viewBox="0 0 6 6" shapeRendering="crispEdges" focusable="false">
-            <path d={open ? "M0 2h6v2H0z" : "M2 0h2v2h2v2H4v2H2V4H0V2h2z"} fill="currentColor" />
-          </svg>
-        </span>
-        Steps {name} took ({finished.length})
-      </button>
-      {open && list}
+      <Heading style={{ margin: 0, fontFamily: SANS, fontSize: "0.9rem", fontWeight: 800, color: TEXT_MUTED,
+        letterSpacing: "0.02em" }}>
+        {running ? "Done so far" : `Steps ${name} took (${finished.length})`}
+      </Heading>
+      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6, minWidth: 0,
+        gridTemplateColumns: "minmax(0, 1fr)" }}>
+        {finished.map((l) => <Stamp key={l.id} line={l} ink={ink} />)}
+      </ul>
     </div>
+  );
+}
+
+/** The look-back toggle: a 44px button with the plus (closed) or minus
+ *  (open) glyph. A chevron turned down read as a check beside the stamps. */
+function Disclosure({ open, controls, onToggle, ink, children }) {
+  return (
+    <button type="button" className={FOCUS_CLASS} aria-expanded={open} aria-controls={controls} onClick={onToggle}
+      style={{ alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: 8, minHeight: 44,
+        padding: "0 12px 0 8px", margin: "0 0 0 -8px", border: "none", background: "transparent", cursor: "pointer",
+        borderRadius: RADIUS.control, fontFamily: SANS, fontSize: "1rem", fontWeight: 800, color: TEXT_MID,
+        textAlign: "left" }}>
+      <span aria-hidden="true" style={{ display: "inline-flex", flex: "none", color: ink.text }}>
+        <svg width="16" height="16" viewBox="0 0 6 6" shapeRendering="crispEdges" focusable="false">
+          <path d={open ? "M0 2h6v2H0z" : "M2 0h2v2h2v2H4v2H2V4H0V2h2z"} fill="currentColor" />
+        </svg>
+      </span>
+      {children}
+    </button>
   );
 }
 
@@ -249,6 +248,7 @@ function Steps({ finished, running, ink, isMobile, name, level }) {
  * endOn:        the tab kind the screen lands on once done ("review"), unless
  *               the student picked a tab
  * footer:       while running, a note on leaving or carrying on
+ * lookBack:     the look-back disclosure's words ("Look back at what Quill read")
  * primary, secondary: { label, onClick } buttons. The primary shows only once
  *               done, and takes focus then if focus was in here or nowhere;
  *               the secondary (a way out) always
@@ -256,7 +256,7 @@ function Steps({ finished, running, ink, isMobile, name, level }) {
 export default function AtWork({
   agent, name, lines, shots, running = true, isMobile = false, scene = null, sayings = EMPTY, idle,
   movingOn, doneText, startSaid = "", doneSaid, footer = null, primary = null, secondary = null, endOn = null,
-  headingLevel = 2,
+  headingLevel = 2, lookBack,
 }) {
   const ink = useAgentInk();
   const list = Array.isArray(lines) ? lines : EMPTY;
@@ -289,29 +289,48 @@ export default function AtWork({
   const holdRoom = running && tabs.length === 0 && !!showFlavour;
   const level = Math.min(6, Math.max(2, headingLevel));
   const Line = running ? "p" : `h${level}`;   // the outcome is a heading; a step in hand is not
-  const showScreen = running || tabs.length > 0;
+  const hasScreen = running || tabs.length > 0;
   const showPrimary = !running && primary;
 
-  // The run just ended: hand focus to the next thing to do, unless the
-  // student is somewhere else (a field, another control) on purpose.
+  // Was the student using the window while it ran (a tab picked, the panel
+  // scrolled, a key pressed in it)? Then the run ending does not fold it away
+  // or move focus out of it: they were reading.
+  const engaged = useRef(false);
+  const onUse = () => { if (running) engaged.current = true; };
+  const lookId = useId();
+  const [open, setOpen] = useState(false);
+
+  // The run just ended: the summary leads (the scene, the outcome, the next
+  // step), the window folds behind "Look back" unless the student was in it,
+  // and focus goes to the primary action, but never out of a field or out of
+  // the window they were reading.
   const rootRef = useRef(null);
   const actionsRef = useRef(null);
   const wasRunning = useRef(running);
   useEffect(() => {
     const ended = wasRunning.current && !running;
     wasRunning.current = running;
-    if (!ended || !showPrimary) return;
+    if (!ended) return;
+    if (engaged.current) { setOpen(true); return; }
+    if (!showPrimary) return;
     const at = typeof document !== "undefined" ? document.activeElement : null;
     const free = !at || at === document.body || rootRef.current?.contains(at);
-    // preventScroll: on a phone the button can be a screen or two below, and
-    // jumping there would pull the student away from the outcome above it.
-    // The status region says the run is done; the focus waits on the button.
-    if (free) actionsRef.current?.querySelector("button")?.focus?.({ preventScroll: true });
+    if (free) actionsRef.current?.querySelector("button")?.focus?.();
   }, [running, showPrimary]);
+
+  const actions = (showPrimary || secondary) && (
+    <div ref={actionsRef} style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+      {showPrimary && <Button kind="primary" onClick={primary.onClick}>{primary.label}</Button>}
+      {secondary && <Button kind="secondary" onClick={secondary.onClick}>{secondary.label}</Button>}
+    </div>
+  );
+  // The window and the steps. While running, always shown; once done, behind
+  // the look-back, kept mounted (only hidden) so the screen keeps its tab.
+  const shown = running || open;
 
   return (
     <div ref={rootRef} style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0, fontFamily: SANS }}>
-      {/* Once done the scene steps back to its short band at every width, so the outcome and the notes lead. */}
+      {/* Once done the scene steps back to its short band at every width, so the outcome leads. */}
       {typeof scene === "function" ? scene(running, isMobile || !running) : scene}
 
       <section aria-label={`What ${name} is doing`} style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
@@ -355,12 +374,23 @@ export default function AtWork({
           )}
         </div>
 
-        {showScreen && (
-          <AgentScreen shots={tabs} agent={agent} running={running} isMobile={isMobile} mascot={isMobile && !scene}
-            sceneMascot={!!scene} endOn={endOn} idle={idle} />
+        {/* Done: the next step sits right under the outcome. */}
+        {!running && actions}
+
+        {!running && (hasScreen || finished.length > 0) && (
+          <Disclosure open={open} controls={lookId} onToggle={() => setOpen((v) => !v)} ink={ink}>
+            {lookBack || `Look back at what ${name} did`}
+          </Disclosure>
         )}
 
-        <Steps finished={finished} running={running} ink={ink} isMobile={isMobile} name={name} level={level} />
+        <div id={lookId} hidden={!shown} onPointerDown={onUse} onKeyDown={onUse} onWheel={onUse}
+          style={{ display: shown ? "flex" : "none", flexDirection: "column", gap: 16, minWidth: 0 }}>
+          {hasScreen && (
+            <AgentScreen shots={tabs} agent={agent} running={running} isMobile={isMobile} mascot={isMobile && !scene}
+              sceneMascot={!!scene} endOn={endOn} idle={idle} />
+          )}
+          <Steps finished={finished} running={running} ink={ink} name={name} level={level} />
+        </div>
       </section>
 
       <p role="status" aria-live="polite" style={SR_ONLY}>
@@ -370,12 +400,7 @@ export default function AtWork({
       {running && footer && (
         <p style={{ margin: 0, fontSize: "0.95rem", fontWeight: 600, color: TEXT_MUTED, lineHeight: 1.55 }}>{footer}</p>
       )}
-      {(showPrimary || secondary) && (
-        <div ref={actionsRef} style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-          {showPrimary && <Button kind="primary" onClick={primary.onClick}>{primary.label}</Button>}
-          {secondary && <Button kind="secondary" onClick={secondary.onClick}>{secondary.label}</Button>}
-        </div>
-      )}
+      {running && actions}
     </div>
   );
 }

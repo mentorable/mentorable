@@ -25,7 +25,7 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function Marsh({ running, compact }) {
   return (
     <SceneBand scene={MARSH_SCENE} agent={POISE} running={running} state="idle" doneState="delivering"
-      compact={compact} size={compact ? 64 : 112} height={compact ? 88 : 168} left="50%" center flip />
+      compact={compact} size={compact ? 64 : 112} height={compact ? 96 : 168} left="50%" center flip />
   );
 }
 
@@ -44,7 +44,7 @@ export function doneLine(shots) {
   const notes = reviews.length ? (reviews[reviews.length - 1].notes || []).length : 0;
   const rows = (tabs.find((t) => t.kind === "scores" && t.status !== "failed")?.rows) || [];
   const best = rows.reduce((top, r) => (!top || r.score > top.score ? r : top), null);
-  const held = notes ? `your report has ${plural(notes, "note")} to practice from` : "";
+  const held = notes ? `your report has ${plural(notes, "note")} on your answers` : "";
   if (best) {
     return `Poise finished reading. You were strongest on ${midSentence(best.label)}`
       + (held ? `, and ${held}.` : ". Your report is ready.");
@@ -68,7 +68,7 @@ export default function PoiseAtWork({ lines, shots, running = true, onReport, re
     <AtWork agent="poise" name="Poise" lines={lines} shots={shots} running={running} isMobile={isMobile}
       scene={(on, compact) => <Marsh running={on} compact={compact} />} sayings={[POISE_LINES?.ending]}
       idle="Your interview opens here as Poise reads it, then Poise's notes and your practice scores."
-      doneText={doneLine(shots)} endOn="review"
+      doneText={doneLine(shots)} endOn="review" lookBack="Look back at what Poise read"
       footer="This usually takes a minute or two. You can leave this page: Poise keeps reading, and your report lands on Poise's home page."
       primary={onReport ? { label: reportLabel, onClick: onReport } : null}
       secondary={onLeave ? { label: leaveLabel, onClick: onLeave } : null} />

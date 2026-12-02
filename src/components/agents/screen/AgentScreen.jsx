@@ -396,7 +396,7 @@ function quoteRanges(text, quotes) {
 }
 
 /** The student's text with every quoted passage lightly marked, and the one asked for marked more. */
-function Marked({ text, quotes, active, ink, light = ink.softer }) {
+function Marked({ text, quotes, active, ink }) {
   const t = norm(text);
   const ranges = quoteRanges(t, quotes);
   if (!ranges.length) return t;
@@ -405,11 +405,23 @@ function Marked({ text, quotes, active, ink, light = ink.softer }) {
   for (const r of ranges) {
     if (r.start > at) parts.push(t.slice(at, r.start));
     const on = r.i === active;
+    // Every quoted passage is underlined; the one a note opened is filled and carries a "Note" tag,
+    // which is where focus lands (so the focus ring never looks like the highlight).
+    if (on) {
+      parts.push(
+        <span key={`tag-${r.start}`} data-tag={r.i} tabIndex={-1} className={FOCUS_CLASS}
+          style={{ display: "inline-block", margin: "0 4px 0 2px", padding: "0 7px", borderRadius: RADIUS.pill,
+            background: ink.button.bg, color: ink.button.fg, fontSize: "0.9rem", fontWeight: 800, lineHeight: 1.5,
+            verticalAlign: "1px" }}>
+          Note<span style={SR_ONLY}>: the passage it points at,</span>
+        </span>,
+      );
+    }
     parts.push(
-      <mark key={r.start} data-quote={r.i} tabIndex={-1} className={FOCUS_CLASS}
-        style={{ background: on ? ink.soft : light, color: TEXT, borderRadius: 4, padding: "1px 2px", borderBottom: `2px solid ${ink.ring}`,
-          boxShadow: on ? `0 0 0 2px ${ink.ring}` : "none" }}>
-        {on && <span style={SR_ONLY}>The passage the note points at: </span>}{t.slice(r.start, r.end)}
+      <mark key={r.start} data-quote={r.i}
+        style={{ background: on ? ink.soft : "transparent", color: TEXT, borderRadius: on ? 4 : 0, padding: on ? "1px 2px" : 0,
+          borderBottom: `2px solid ${ink.ring}` }}>
+        {t.slice(r.start, r.end)}
       </mark>,
     );
     at = r.end;
@@ -427,8 +439,10 @@ const RETRY = {
 /** Above the draft or transcript after a note's quote opened it: the note, and the way back to it. */
 function NoteCallout({ note, agent, ink, onBack }) {
   return (
-    <div style={{ display: "grid", gap: 6, margin: "0 0 16px", padding: "10px 12px", border: `1px solid ${ink.soft}`,
-      borderRadius: RADIUS.control, background: WHITE, maxWidth: WIDE, boxSizing: "border-box" }}>
+    // Sticky at the top of the screen's scroll, so the note and "Back to the note" stay in view beside the passage.
+    <div data-callout="" style={{ position: "sticky", top: -18, zIndex: 2, display: "grid", gap: 6, margin: "0 0 16px",
+      padding: "10px 12px", border: `1px solid ${ink.soft}`, borderRadius: RADIUS.control, background: WHITE, maxWidth: WIDE,
+      boxSizing: "border-box", outline: `8px solid ${WHITE}`, boxShadow: `0 14px 12px 4px ${WHITE}` }}>
       <p style={{ margin: 0, fontSize: "0.9rem", fontWeight: 800, color: ink.onSoft }}>The note on the marked passage</p>
       {agent === "poise" && note.question && (
         <p style={{ margin: 0, fontSize: "0.9rem", fontWeight: 600, color: TEXT_MUTED, lineHeight: 1.5, overflowWrap: "anywhere" }}>
@@ -529,7 +543,7 @@ function ReviewView({ shot, ink, name, agent, onShow, found }) {
       {shot.dropped > 0 && (
         <p style={{ margin: "16px 0 0", paddingTop: 10, borderTop: `1px solid ${BORDER}`, fontSize: "0.95rem", fontWeight: 600,
           color: TEXT_MUTED, lineHeight: 1.5 }}>
-          {name} only keeps notes it can pin to {agent === "poise" ? "something you said" : "your exact words"}.
+          {name} set aside {shot.dropped} {shot.dropped === 1 ? "note" : "notes"} it couldn't pin to {agent === "poise" ? "what you said" : "your words"}.
         </p>
       )}
     </div>
@@ -564,7 +578,7 @@ function TranscriptView({ shot, ink, name, isMobile, quotes, active, note, onBac
                 {you ? "You" : "Interviewer"}<span style={SR_ONLY}>:</span>
               </span>
               <span style={{ fontSize: "1rem", fontWeight: you ? 600 : 500, color: you ? TEXT : TEXT_MID, lineHeight: 1.55,
-                overflowWrap: "anywhere" }}>{you && quotes?.length ? <Marked text={l.text} quotes={quotes} active={active} ink={ink} light={ink.soft} /> : l.text}</span>
+                overflowWrap: "anywhere" }}>{you && quotes?.length ? <Marked text={l.text} quotes={quotes} active={active} ink={ink} /> : l.text}</span>
             </li>
           );
         })}
@@ -751,7 +765,8 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
   const reader = tabsMode && READERS.includes(agent);
   // On a phone (and for a reading agent everywhere), a finished screen grows to its content (up to GROW_MAX) instead of a scroll inside the page's scroll.
   // A reading agent's finished screen grows on every width: its notes are the thing to read.
-  const grow = !height && (isMobile || reader) && !running && shots.length > 0;
+  // Not while a note's passage is open: then the screen scrolls on its own, under the sticky note.
+  const grow = !height && (isMobile || reader) && !running && shots.length > 0 && !target;
   const dropped = shots.length && shots[0].seq > 1 ? shots[0].seq - 1 : 0;
 
   // The run finished while "Show the latest" had focus: the button goes, so focus
@@ -895,7 +910,15 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
     if (!target || !sourceShot || shown?.id !== sourceShot.id) return;
     later(() => {
       const el = panelRef.current?.querySelector(`[data-quote="${target.i}"]`);
-      if (el) { el.scrollIntoView({ block: "center" }); el.focus({ preventScroll: true }); }
+      const panel = panelRef.current;
+      if (!el || !panel) return;
+      // The passage just under the sticky note, inside the screen; then the screen itself in view on the page.
+      const callout = panel.querySelector("[data-callout]");
+      const top = el.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop;
+      panel.scrollTop = Math.max(0, top - (callout?.offsetHeight || 0) - 40);
+      panel.scrollIntoView({ block: "nearest" });
+      const tag = panel.querySelector(`[data-tag="${target.i}"]`);
+      (tag || el).focus({ preventScroll: true });
     });
   }, [target, shown?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // More below: a fade at the bottom edge says so.
@@ -1063,9 +1086,8 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
       {/* Address bar: not before anything has opened, and not for an agent reading the
           student's own words (there is no address; the tab says what it is). */}
       {reader && loading && (
-        <span aria-hidden="true" style={{ position: "relative", display: "block", height: 2, marginTop: -1, overflow: "hidden" }}>
-          <span className="as-bar" style={{ display: "block", width: "40%", height: "100%", background: ink.ring }} />
-        </span>
+        // The full width under the strip, breathing (still under reduced motion), never a sliding hairline.
+        <span aria-hidden="true" className="as-breathe" style={{ display: "block", height: 2, marginTop: -1, background: ink.ring }} />
       )}
       {shown && !reader && (
       <div style={{ position: "relative", display: "flex", alignItems: "center", gap: 6, padding: "8px 12px",

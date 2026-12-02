@@ -32,7 +32,7 @@ const STARTED = "Quill is reading your draft. This can take a minute or so.";
 function Desk({ running, compact }) {
   return compact ? (
     <SceneBand scene={NIGHT_SCENE} agent={QUILL} running={running} state={READING} doneState="delivering"
-      compact size={64} height={80} left="clamp(150px, 52%, 260px)" />
+      compact size={64} height={88} left="clamp(150px, 52%, 260px)" />
   ) : (
     <SceneBand scene={NIGHT_SCENE} agent={QUILL} running={running} state={READING} doneState="delivering"
       size={96} height={150} left="clamp(280px, 46%, 520px)" />
@@ -53,7 +53,7 @@ export default function QuillAtWork({ lines, shots, isMobile = false, running = 
     <AtWork agent="quill" name="Quill" lines={lines} shots={shots} running={running} isMobile={isMobile}
       scene={(on, compact) => <Desk running={on} compact={compact} />} sayings={QUILL_LINES.reviewing}
       idle="Your draft opens here as Quill reads it, then Quill's notes, each pinned to your words."
-      doneText={done} headingLevel={3}
+      doneText={done} headingLevel={3} lookBack="Look back at what Quill read"
       startSaid={STARTED} endOn="review"
       footer="This can take a minute or so. You can keep writing: Quill reads the words you had when you asked."
       primary={onSeeNotes ? { label: "Open the notes beside my draft", onClick: onSeeNotes } : null}
