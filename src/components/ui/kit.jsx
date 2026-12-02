@@ -264,14 +264,19 @@ function Mark({ kind, size }) {
 
 /** A page's mark sitting on a soft tile of the accent: the small badge each
  *  page uses for its marks (a College List group, a Quest milestone). */
-export function StampTile({ kind, size = 40, lit = true, title }) {
+export function StampTile({ kind, size = 40, lit = true, solid = false, title }) {
   const ink = useAgentInk();
+  // `solid`: a lit tile filled with the accent (the button's own fill and ink),
+  // for marks that must stand out from a pale card rather than sit in it.
+  const look = !lit
+    ? { background: "#efedf3", border: `1px solid ${BORDER}`, color: TEXT_MUTED }
+    : solid
+      ? { background: ink.button.bg, border: `1px solid ${ink.button.bg}`, color: ink.button.fg }
+      : { background: ink.softer, border: `1px solid ${ink.soft}`, color: ink.onSoft };
   return (
     <span role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true}
       style={{ flexShrink: 0, width: size, height: size, borderRadius: RADIUS.control, display: "inline-flex",
-        alignItems: "center", justifyContent: "center", boxSizing: "border-box",
-        background: lit ? ink.softer : "#efedf3", border: `1px solid ${lit ? ink.soft : BORDER}`,
-        color: lit ? ink.onSoft : TEXT_MUTED }}>
+        alignItems: "center", justifyContent: "center", boxSizing: "border-box", ...look }}>
       <Mark kind={kind} size={size} />
     </span>
   );

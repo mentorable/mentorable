@@ -188,7 +188,7 @@ function GroupStone({ group, lit = true, size = 44 }) {
     <motion.span key={lit ? "lit" : "dark"} style={{ display: "inline-flex", flexShrink: 0 }}
       initial={lighting && !reduce ? { scale: 0.6 } : false}
       animate={{ scale: 1 }} transition={{ type: "spring", damping: 9, stiffness: 320 }}>
-      <StampTile kind={STAMP[group]} size={size} lit={lit} />
+      <StampTile kind={STAMP[group]} size={size} lit={lit} solid />
     </motion.span>
   );
 }
