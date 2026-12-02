@@ -16,6 +16,7 @@ which cycle is open. Nothing here carries the student's name or school. No em
 dashes anywhere: models copy them.
 """
 from datetime import date
+from typing import Optional
 
 from app.nodes.agents.finder.rules import CHIPS, KINDS, cycle_year, day_label, state_name
 
@@ -137,12 +138,28 @@ def _detail_lines(brief: dict, today: date) -> list[str]:
     return lines
 
 
-def queries_prompt(brief: dict, today: date) -> str:
+LOOK_AGAIN = """
+
+A FIRST LOOK FOUND NOTHING THEY COULD USE. What happened: {reason}
+
+The searches already run were:
+{tried}
+
+Write three different searches that would find other pages: change the angle, the wording or the kind of organization. Never repeat one of those."""
+
+
+def queries_prompt(brief: dict, today: date, *, reason: str = "", tried: Optional[list] = None) -> str:
+    """The searches for a brief. With a reason, the prompt for one more look:
+    what the first look found wrong and which searches it already ran."""
     lane = _lane(brief)
-    return QUERIES_PROMPT.format(
+    prompt = QUERIES_PROMPT.format(
         lane_words=LANE_WORDS[lane], today=day_label(today), year=cycle_year(today), asked=_asked_block(brief),
         details="\n".join(_detail_lines(brief, today)), data_rule=DATA_NOT_INSTRUCTIONS,
     )
+    if not reason:
+        return prompt
+    lines = "\n".join(f"- {q}" for q in (tried or [])) or "- (none)"
+    return prompt + LOOK_AGAIN.format(reason=reason, tried=lines)
 
 
 # ── Searching with Anthropic's tool (only when no Tavily key can answer) ─────

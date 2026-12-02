@@ -18,6 +18,13 @@ One find, in the order the student watches it on the checklist:
 - fit: Haiku writes one line per listing on why it fits, tied to a named item
   in the student's record (or code writes a plain one), and rules.rank keeps 8.
 
+Those steps are the nodes of a LangGraph (graph.py), still fixed, not a model
+deciding what to do. Its one branch: when a look leaves nothing usable, it
+looks once more, with new searches written from the reason, inside the same
+search unit (SEARCHES_PER_FIND). This module keeps the helpers, the judge
+(_check_all over rules.check_listing; rules.rank), the recheck, and
+find_listings, which runs the graph.
+
 No database here. Every model reply is type-checked field by field. A failure
 shrinks the result rather than raising: None means no search could run at all
 (or no model could read the pages it found), and the caller refunds.
@@ -28,7 +35,6 @@ prompts as category words only. The brief, those, and the searches themselves
 student's full name is taken out of every search, and their record reaches the
 "why it fits" prompt without it.
 """
-import asyncio
 import dataclasses
 import logging
 import re
@@ -36,13 +42,11 @@ from datetime import date, datetime, timezone
 from typing import Optional
 from urllib.parse import urldefrag
 
-from app import search_pool
-from app.llm import ModelUnavailable, json_completion, openai_enabled, search_completion, tool_completion
-from app.models import FINDER_EXTRACT_MODEL, FINDER_FALLBACK_MODEL, FINDER_FIT_MODEL, FINDER_QUERIES_MODEL
+from app.llm import ModelUnavailable, json_completion, openai_enabled, tool_completion
+from app.models import FINDER_EXTRACT_MODEL, FINDER_FALLBACK_MODEL
 from app.nodes.agents.finder import prompts, rules
-from app.nodes.agents import screen
 from app.nodes.agents.outreach import pages
-from app.nodes.agents.outreach.research import Emit, _SearchLines, _strict, progress_line, research_record
+from app.nodes.agents.outreach.research import Emit, _strict
 from app.nodes.quest.common import clean_text
 from app.nodes.quest.resources import BLOCKED_DOMAINS
 
@@ -66,6 +70,10 @@ MIN_PAGE_CHARS = 200            # less is a script-only page or an error
 MAX_RAW_LISTINGS = 24
 PER_PAGE = 2                    # entries one page may give
 FALLBACK_SEARCHES = 3
+# The web searches one paid search unit covers in a find: the first look's
+# three, and the look again's three when the first finds nothing usable
+# (graph.py). The look again never runs past it.
+SEARCHES_PER_FIND = 2 * QUERY_COUNT
 MAX_DROPPED = 20
 MAX_RECORD_ITEMS = 40
 FIT_CHARS = 220
@@ -193,146 +201,6 @@ def _fallback_queries(brief: dict, today: date) -> list[str]:
     ]
 
 
-async def _write_queries(brief: dict, today: date, names: list[str]) -> list[str]:
-    got = await _ask(label="finder_queries", prompt=prompts.queries_prompt(brief, today), tool=prompts.QUERIES_TOOL,
-                     max_tokens=400, openai_model=FINDER_QUERIES_MODEL, expect="queries")
-    queries: list[str] = []
-    for value in (got or {}).get("queries", []):
-        query = _clean_query(value, names)
-        if len(query.split()) >= QUERY_MIN_WORDS and query.lower() not in {q.lower() for q in queries}:
-            queries.append(query)
-        if len(queries) == QUERY_COUNT:
-            break
-    for value in _fallback_queries(brief, today):
-        if len(queries) == QUERY_COUNT:
-            break
-        query = _clean_query(value, names)
-        if query and query.lower() not in {q.lower() for q in queries}:
-            queries.append(query)
-    return queries
-
-
-async def _tavily(queries: list[str], emit: Optional[Emit]) -> Optional[list[list[dict]]]:
-    """Each query's results, run at once. None when not one search went
-    through, so the caller can fall back."""
-    async def one(n: int, query: str) -> Optional[list[dict]]:
-        line = f"search-{n}"
-        await progress_line(emit, line, f"Searching: {clean_text(query, 55)}", "active")
-        await screen.search(emit, line, query)
-        try:
-            found = await search_pool.tavily.web_search(query, blocked=FINDER_BLOCKED)
-        except search_pool.SearchUnavailable:
-            await progress_line(emit, line, "That search did not go through", "failed")
-            await screen.search(emit, line, query, [], status="failed")
-            return None
-        await progress_line(emit, line, _found_label(found), "done")
-        await screen.search(emit, line, query, found, status="done")
-        return found
-
-    got = await asyncio.gather(*[one(n, q) for n, q in enumerate(queries, start=1)])
-    if all(g is None for g in got):
-        return None
-    return [g for g in got if g is not None]
-
-
-def _interleave(lists: list[list[dict]]) -> list[dict]:
-    """Each search's first result, then each one's second, and so on, so every
-    search's best pages are near the front."""
-    out: list[dict] = []
-    for i in range(max((len(x) for x in lists), default=0)):
-        out.extend(x[i] for x in lists if i < len(x))
-    return out
-
-
-async def _anthropic_search(queries: list[str], *, lane: str, today: date, emit: Optional[Emit],
-                            first: int) -> Optional[list[dict]]:
-    """Results from Anthropic's web search tool, kept only when the search
-    really returned them. None when it could not search."""
-    lines = _SearchLines(emit, first=first)
-    await lines.start()
-    try:
-        raw, found, stats = await search_completion(
-            model=FINDER_FALLBACK_MODEL, prompt=prompts.search_prompt(lane=lane, queries=queries, today=today),
-            submit_tool=prompts.SEARCH_TOOL, max_tokens=4000, label="finder_search",
-            max_searches=FALLBACK_SEARCHES, blocked_domains=FINDER_BLOCKED, on_event=lines.on_event)
-    except ModelUnavailable as exc:
-        logger.warning(f"[finder] Anthropic's web search is unavailable: {type(exc).__name__}")
-        await lines.finish()
-        return None
-    await lines.finish()
-    # "Nothing found" is honest only when a search ran and came back.
-    if not found and not (stats.get("searches", 0) > 0 and stats.get("errors", 0) == 0):
-        logger.warning(f"[finder] no search ran cleanly: {stats}")
-        return None
-    out: list[dict] = []
-    seen: set[str] = set()
-    submitted = raw.get("results") if isinstance(raw, dict) and isinstance(raw.get("results"), list) else []
-    for item in submitted:
-        url = item.get("url").strip() if isinstance(item, dict) and isinstance(item.get("url"), str) else ""
-        if url in found and url not in seen:
-            seen.add(url)
-            out.append({"title": clean_text(item.get("title"), 160), "url": url, "snippet": ""})
-    if not out:                         # the model submitted nothing usable: the search's own results
-        out = [{"title": "", "url": u, "snippet": ""} for u in sorted(found)]
-    return out
-
-
-async def _search(queries: list[str], *, lane: str, today: date, known: set[str], already: set[str],
-                  emit: Optional[Emit]) -> Optional[list[dict]]:
-    """Up to RESULTS_KEPT new results ({title, url, canonical, aggregator}),
-    or None when no search could run. A result already on the board goes into
-    `already` instead."""
-    results = None
-    first_line = 1
-    if search_pool.tavily.configured():
-        lists = await _tavily(queries, emit)
-        if lists is not None:
-            results = _interleave(lists)
-        else:
-            logger.warning("[finder] Tavily could not answer; using Anthropic's web search instead")
-            first_line = len(queries) + 1
-    if results is None:
-        results = await _anthropic_search(queries, lane=lane, today=today, emit=emit, first=first_line)
-        if results is None:
-            return None
-
-    kept: list[dict] = []
-    seen: set[str] = set()
-    for r in results:
-        checked = pages.checked_url(r.get("url"))
-        if checked is None or _blocked(checked[0]):
-            continue
-        canonical = rules.canonical_url(checked[0])
-        if canonical in known:
-            already.add(canonical)
-            continue
-        if canonical in seen:
-            continue
-        seen.add(canonical)
-        kept.append({"title": r.get("title") or "", "url": checked[0], "canonical": canonical,
-                     "aggregator": rules.is_aggregator(checked[0])})
-        if len(kept) == RESULTS_KEPT:
-            break
-    return kept
-
-
-# ── Reading the pages ────────────────────────────────────────────────────────
-
-def _reading_order(results: list[dict]) -> list[dict]:
-    """Each opportunity's own pages before list sites (only an own page can
-    give a verified listing), at most PAGES_PER_SITE from one site."""
-    ordered = [r for r in results if not r["aggregator"]] + [r for r in results if r["aggregator"]]
-    out: list[dict] = []
-    per_site: dict[str, int] = {}
-    for r in ordered:
-        site = pages.site_of(r["url"])
-        if per_site.get(site, 0) >= PAGES_PER_SITE:
-            continue
-        per_site[site] = per_site.get(site, 0) + 1
-        out.append(r)
-    return out
-
-
 def _usable(page: Optional[pages.Page]) -> Optional[pages.Page]:
     """The page, trimmed for reading, if it opened on an allowed https page
     with enough text to read; else None."""
@@ -342,53 +210,6 @@ def _usable(page: Optional[pages.Page]) -> Optional[pages.Page]:
     if checked is None or _blocked(checked[0]):
         return None
     return dataclasses.replace(page, final_url=checked[0], text=page.text[:CHECK_TEXT_CHARS], emails=set())
-
-
-async def _read(results: list[dict], *, known: set[str], already: set[str],
-                emit: Optional[Emit]) -> list[pages.Page]:
-    queue = _reading_order(results)
-    if not queue:
-        return []
-    await progress_line(emit, "read", f"Reading {_plural(min(len(queue), PAGES_READ), 'page')}", "active")
-    gate = asyncio.Semaphore(FETCH_AT_ONCE)
-
-    shots = iter(range(1, MAX_FETCHES + 1))
-
-    async def fetch(r: dict) -> Optional[pages.Page]:
-        async with gate:
-            shot = f"page-{next(shots)}"
-            await screen.page(emit, shot, r["url"], title=r.get("title") or "")
-            page = _usable(await pages.fetch_page(r["url"]))
-            if page is None:
-                await screen.page(emit, shot, r["url"], title=r.get("title") or "", status="failed")
-            else:
-                await screen.page(emit, shot, page.final_url, title=page.title or r.get("title") or "",
-                                  text=page.text, status="done")
-            return page
-
-    read: list[pages.Page] = []
-    seen: set[str] = set()
-    tried = 0
-    while queue and len(read) < PAGES_READ and tried < MAX_FETCHES:
-        wave = queue[:min(PAGES_READ - len(read), MAX_FETCHES - tried)]
-        queue = queue[len(wave):]
-        tried += len(wave)
-        for page in await asyncio.gather(*[fetch(r) for r in wave]):
-            if page is None:
-                continue
-            canonical = rules.canonical_url(page.final_url)
-            if canonical in known:              # it redirected to something already on the board
-                already.add(canonical)
-                continue
-            if canonical in seen or len(read) == PAGES_READ:
-                continue
-            seen.add(canonical)
-            read.append(page)
-    if read:
-        await progress_line(emit, "read", f"Read {_plural(len(read), 'page')}", "done")
-    else:
-        await progress_line(emit, "read", "Couldn't open any of those pages", "failed")
-    return read
 
 
 # ── Checking ─────────────────────────────────────────────────────────────────
@@ -468,56 +289,13 @@ def _check_all(raw: list, read: list[pages.Page], brief: dict, today: date,
     return kept, out[:MAX_DROPPED], already, checked
 
 
-# ── Why it fits ──────────────────────────────────────────────────────────────
-
-async def _explain(listings: list[dict], *, brief: dict, record_text: str, record_items: list) -> None:
-    """Sets fit_reason and record_ref on each listing. A reason stays only when
-    it names an item of the student's record (record_ref, spelled as the
-    record spells it) and says nothing about chances; every other listing gets
-    the plain line built here."""
-    want = clean_text(brief.get("want"), FALLBACK_WANT_CHARS)
-    fallback = clean_text(f"Matches what you asked for: {want}", FIT_CHARS) if want else "Matches what you asked for."
-    for listing in listings:
-        listing["fit_reason"], listing["record_ref"] = fallback, ""
-    items: dict[str, str] = {}
-    for value in record_items or []:
-        name = clean_text(value, 160)
-        if name:
-            items.setdefault(rules.plain(name), name)
-    if not listings or not items:
-        return
-    try:
-        raw = await tool_completion(
-            model=FINDER_FIT_MODEL, tool=prompts.FIT_TOOL, max_tokens=2700, label="finder_fit",
-            prompt=prompts.fit_prompt(brief=brief, record_text=research_record(record_text),
-                                      record_items=list(items.values())[:MAX_RECORD_ITEMS], listings=listings))
-    except ModelUnavailable as exc:
-        logger.warning(f"[finder_fit] {FINDER_FIT_MODEL} unavailable: {type(exc).__name__}")
-        return
-    fits = raw.get("fits") if isinstance(raw, dict) else None
-    if not isinstance(fits, list):
-        logger.warning("[finder_fit] no usable reply")
-        return
-    done: set[int] = set()
-    for fit in fits:
-        if not isinstance(fit, dict):
-            continue
-        n = fit.get("index")
-        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= len(listings) or n in done:
-            continue
-        ref = items.get(rules.plain(fit.get("record_item")))
-        reason = clean_text(fit.get("reason"), FIT_CHARS)
-        if not ref or not reason or not rules.no_odds(reason) or rules.plain(ref) not in rules.plain(reason):
-            continue
-        done.add(n)
-        listings[n - 1]["fit_reason"], listings[n - 1]["record_ref"] = reason, ref
-
-
 # ── A find ───────────────────────────────────────────────────────────────────
 
 async def find_listings(brief: dict, *, record_text: str, record_items: list[str], known_urls: set[str],
                         today: date, emit: Emit) -> Optional[dict]:
     """Real listings for a brief (service._brief's shape), checked and ranked.
+    Runs the find graph (graph.py): queries, search, read, check, fit, with
+    one more look when the first finds nothing usable.
 
     None when the search could not run at all (every pool key and Anthropic's
     search failed) or no model could read the pages: the caller refunds.
@@ -529,57 +307,14 @@ async def find_listings(brief: dict, *, record_text: str, record_items: list[str
     dismissed ones included, so nothing comes back. record_items: the names in
     their record (activity and award titles, course names, majors) a "why it
     fits" line may name."""
+    from app.nodes.agents.finder import graph       # graph.py imports this module's helpers
+
     brief = brief if isinstance(brief, dict) else {}
     lane = brief.get("lane") if brief.get("lane") in rules.LANES else "scholarship"
     known = {u for u in (known_urls or ()) if isinstance(u, str)}
     known |= {rules.canonical_url(u) for u in known}
-    already: set[str] = set()
-    started = datetime.now(timezone.utc)
-
-    await progress_line(emit, "queries", f"Writing {QUERY_COUNT} searches", "active")
-    queries = await _write_queries(brief, today, _student_names(record_text))
-    await progress_line(emit, "queries", f"Wrote {len(queries)} {'search' if len(queries) == 1 else 'searches'}",
-                        "done")
-
-    results = await _search(queries, lane=lane, today=today, known=known, already=already, emit=emit)
-    if results is None:
-        logger.warning(f"[finder] {lane} find: no search could run")
-        return None
-
-    read = await _read(results, known=known, already=already, emit=emit)
-    if not read:
-        logger.info(f"[finder] {lane} find: {len(results)} results, no page opened, {len(already)} already")
-        return {"listings": [], "dropped": [], "already": len(already)}
-
-    await progress_line(emit, "check", f"Checking what {_plural(len(read), 'page')} say", "active")
-    pages_for_prompt = [{"url": p.final_url, "title": p.title, "text": p.text[:PAGE_PROMPT_CHARS]} for p in read]
-    got = await _ask(label="finder_extract", prompt=prompts.extract_prompt(brief=brief, pages=pages_for_prompt,
-                                                                            today=today),
-                     tool=prompts.EXTRACT_TOOL, max_tokens=6000, openai_model=FINDER_EXTRACT_MODEL,
-                     expect="listings")
-    if got is None:
-        await progress_line(emit, "check", "Couldn't read those pages just now", "failed")
-        logger.warning(f"[finder] {lane} find: no model could read {len(read)} pages")
-        return None
-
-    kept, dropped, more, checked = await asyncio.to_thread(_check_all, got["listings"], read, brief, today, known)
-    already |= more
-    if checked:
-        await progress_line(emit, "check", f"Checked {_plural(checked, 'listing')}, kept {len(kept)}", "done")
-    else:
-        await progress_line(emit, "check", "Nothing on those pages could be checked", "failed")
-
-    if kept:
-        await progress_line(emit, "fit", "Explaining why each one fits you", "active")
-        await _explain(kept, brief=brief, record_text=record_text, record_items=record_items)
-        await progress_line(emit, "fit", "Explained why each one fits you", "done")
-
-    listings = rules.rank(kept, today)
-    seconds = (datetime.now(timezone.utc) - started).total_seconds()
-    logger.info(f"[finder] {lane} find: {len(queries)} searches, {len(results)} results, {len(read)} pages read, "
-                f"{checked} checked, {len(kept)} kept, {len(listings)} shown, {len(dropped)} dropped, "
-                f"{len(already)} already, {seconds:.1f}s")
-    return {"listings": listings, "dropped": dropped, "already": len(already)}
+    return await graph.run_find(brief=brief, lane=lane, record_text=record_text, record_items=record_items,
+                                known=known, today=today, emit=emit)
 
 
 # ── A recheck ────────────────────────────────────────────────────────────────
