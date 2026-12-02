@@ -3,6 +3,7 @@ import BeakerAtWork from "../../components/agents/outreach/BeakerAtWork.jsx";
 import TalonAtWork from "../../components/agents/finder/TalonAtWork.jsx";
 import ChatHandoffCard from "../../components/agents/ChatHandoffCard.jsx";
 import OpenDocSheet from "../../components/agents/essay/editor/OpenDocSheet.jsx";
+import AgentScreen from "../../components/agents/screen/AgentScreen.jsx";
 import { mergeProgress } from "../../components/agents/outreach/ProgressChecklist.jsx";
 import { mergeScreen } from "../../components/agents/screen/screenModel.js";
 import { Button, ChoiceChips, PageHeader, pageStyle } from "../../components/ui/kit.jsx";
@@ -75,6 +76,51 @@ const TALON = [
   [0, { type: "progress", id: "read", label: "Read 1 page", status: "done" }],
 ];
 
+const DRAFT = "The first sensor I built leaked.\n\nI had sealed it with hot glue and a sandwich bag, and when I pulled it out of the "
+  + "canal behind my grandmother's house, the board was a small green swamp. I kept the dead board on my desk for a year.\n\n"
+  + "By the fourth try the logger survived a week underwater. It recorded the canal warming two degrees in a single afternoon, "
+  + "and I realized I had been measuring something nobody in my town was watching.";
+
+const QUILL = [
+  [400, { type: "screen", id: "draft", kind: "doc", status: "active", source: "text", title: "Common App personal statement", text: "" }],
+  [1200, { type: "screen", id: "draft", kind: "doc", status: "done", source: "text", title: "Common App personal statement", text: DRAFT }],
+  [600, { type: "screen", id: "review", kind: "review", status: "active", notes: [] }],
+  [2400, { type: "screen", id: "review", kind: "review", status: "done", title: "What held up", dropped: 2, notes: [
+    { quote: "the board was a small green swamp", observation: "This is a picture only you could give. The reader sees the failure instead of being told about it.",
+      question: "What did you do in the hour after you pulled it out?" },
+    { quote: "I kept the dead board on my desk for a year.", observation: "This line carries a lot without saying why. The essay moves on before the reader learns what the board meant to you." },
+    { quote: "something nobody in my town was watching", observation: "The ending opens a new idea about your town. It is the first time the essay looks outward.",
+      question: "Who did you tell about the two degrees, and what did they say?" },
+  ] }],
+];
+
+const POISE = [
+  [400, { type: "screen", id: "transcript", kind: "transcript", status: "active", lines: [] }],
+  [1300, { type: "screen", id: "transcript", kind: "transcript", status: "done", title: "Your interview", lines: [
+    { speaker: "interviewer", text: "Thanks for joining. To start, tell me about something you've built or made that you're proud of." },
+    { speaker: "student", text: "Um, so last year I built a temperature logger for the canal behind my grandmother's house. The first one leaked, like, completely." },
+    { speaker: "interviewer", text: "What did you do after it leaked?" },
+    { speaker: "student", text: "I tried three more seals. The fourth one lasted a week and it showed the water warming two degrees in an afternoon, which nobody local was tracking." },
+    { speaker: "interviewer", text: "Why do you want to study engineering at our school?" },
+    { speaker: "student", text: "I guess because it's a really good school and I like engineering." },
+  ] }],
+  [600, { type: "screen", id: "review", kind: "review", status: "active", notes: [] }],
+  [2000, { type: "screen", id: "review", kind: "review", status: "done", title: "What held up", dropped: 1, notes: [
+    { quote: "The fourth one lasted a week and it showed the water warming two degrees in an afternoon",
+      observation: "A concrete result with a number in it. This is the strongest moment of the interview." },
+    { quote: "I guess because it's a really good school and I like engineering.",
+      observation: "This answer could come from any applicant to any school. Nothing in it is about you or about them.",
+      question: "What would you do there that you couldn't do at home with your loggers?" },
+  ] }],
+  [500, { type: "screen", id: "scores", kind: "scores", status: "active", rows: [] }],
+  [1500, { type: "screen", id: "scores", kind: "scores", status: "done", title: "Rubric", rows: [
+    { label: "Specific examples", score: 4, note: "The logger story had real detail." },
+    { label: "Why this school", score: 2, note: "The answer stayed general." },
+    { label: "Clarity", score: 3 },
+    { label: "Pace and filler words", score: 3, note: "A few \"like\" and \"um\" early on, fewer later." },
+  ] }],
+];
+
 function useReplay(script, run) {
   const [state, setState] = useState({ lines: [], shots: [], done: false });
   useEffect(() => {
@@ -99,7 +145,9 @@ const VIEWS = [
   { key: "beaker", label: "Beaker" },
   { key: "talon", label: "Talon" },
   { key: "chat", label: "In chat" },
-  { key: "quill", label: "Quill" },
+  { key: "quill", label: "Quill doc" },
+  { key: "quill-review", label: "Quill review" },
+  { key: "poise", label: "Poise" },
 ];
 
 export default function AgentScreenPreview() {
@@ -110,6 +158,8 @@ export default function AgentScreenPreview() {
   const [sheet, setSheet] = useState(false);
   const beaker = useReplay(BEAKER, `${view}-${run}`);
   const talon = useReplay(TALON, `${view}-${run}`);
+  const quill = useReplay(QUILL, `${view}-${run}`);
+  const poise = useReplay(POISE, `${view}-${run}`);
   const fakeGoogle = useRef(async () => {
     await new Promise((r) => setTimeout(r, 1300));
     return { source: "google", title: "Common App personal statement", url: "https://docs.google.com/document/d/1aBcDeFgHiJkLmNoPqRsTuVwXyZ0123/edit",
@@ -133,6 +183,8 @@ export default function AgentScreenPreview() {
               outcome: beaker.done ? { outcome: "draft", link: "/agents/outreach", name: "Dr. Maria Lee",
                 subject: "A high school student interested in your reef sensors" } : null }} />
           )}
+          {view === "quill-review" && <AgentScreen shots={quill.shots} agent="quill" running={!quill.done} isMobile={isMobile} />}
+          {view === "poise" && <AgentScreen shots={poise.shots} agent="poise" running={!poise.done} isMobile={isMobile} />}
           {view === "quill" && <Button kind="primary" onClick={() => setSheet(true)}>Open from Google Docs or Word</Button>}
         </div>
       </div>

@@ -30,7 +30,14 @@ and why. validate checks one reply and keeps it as a candidate unless every
 note it offered was dropped; pick takes the candidate that kept more notes (a
 tie goes to the retry), or answers "handoff" or "failed". State keys are
 declared on ReviewState. The trace list (a debugging side channel, not state)
-travels in config["configurable"].
+and the progress stream (`emit`, when the student is watching) travel in
+config["configurable"], so there is no checkpointer.
+
+The stream is the student's own page: checklist lines (`progress`) and, once a
+reply has been checked, the notes that held up (screen.review), with only a
+count of what was thrown out. The service has already put the draft on the
+screen (screen.doc). Once a hand-off is detected nothing more of the draft or
+the notes goes out, only a neutral line.
 
 No database here, and nothing is looked up. The draft, the notes and the
 model's replies are never logged: log lines carry counts and the labels of
@@ -39,13 +46,15 @@ what was dropped.
 import asyncio
 import logging
 from collections import Counter
-from typing import Any, Optional, TypedDict
+from typing import Any, Awaitable, Callable, Optional, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
 from app.llm import ModelUnavailable, tool_completion
 from app.models import OWL_REVIEW_MODEL
+from app.nodes.agents import screen
 from app.nodes.agents.essay import prompts, rules
+from app.nodes.quest.common import clean_text
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +67,26 @@ ATTEMPTS = 2                    # the call, and one retry with what was wrong
 HANDOFF = {"status": "handoff"}
 FAILED = {"status": "failed"}
 
+Emit = Callable[[dict], Awaitable[None]]
+LABEL_CHARS = 90
+REVIEW_SHOT = "review"          # the screen tab of the notes that held up (one tab, updated in place)
+FINISHED = "Finished reading"   # the one line a hand-off gets: nothing of the draft or the notes
+
+
+async def progress(emit: Optional[Emit], line_id: str, label: str, status: str) -> None:
+    """Send one checklist line. A broken stream never stops the review, and
+    nothing is logged but the error's type."""
+    if emit is None:
+        return
+    try:
+        await emit({"type": "progress", "id": line_id, "label": clean_text(label, LABEL_CHARS), "status": status})
+    except Exception as exc:
+        logger.warning(f"[essay_review] progress event failed: {type(exc).__name__}")
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
 
 def _reasons(dropped: list[dict]) -> Counter:
     """Why notes were thrown away, as {reason: count}. A note left out only
@@ -66,16 +95,21 @@ def _reasons(dropped: list[dict]) -> Counter:
                    if d["what"].startswith("note ") and d["reason"] != "over_the_cap")
 
 
+def _thrown_out(dropped: list[dict]) -> int:
+    return sum(_reasons(dropped).values())
+
+
 def needs_retry(checked: Optional[dict], offered: int, dropped: list[dict]) -> bool:
     """Ask again when the reply was unusable, or when the checks threw away
     more than half the notes it offered (which covers "left nothing")."""
     if checked is None:
         return True
-    return offered > 0 and sum(_reasons(dropped).values()) * 2 > offered
+    return offered > 0 and _thrown_out(dropped) * 2 > offered
 
 
 async def review_draft(*, kind: str, prompt_text: str, body: str, word_limit: int, school_name: str,
-                       record_text: str, record: dict, others: list[dict], trace: Optional[list] = None) -> dict:
+                       record_text: str, record: dict, others: list[dict], trace: Optional[list] = None,
+                       emit: Optional[Emit] = None) -> dict:
     """Read one draft. Returns
       {"status": "ok", "review": {...}}  the review as it is saved (rules.validate_review)
       {"status": "handoff"}              the writing says the student is in danger now
@@ -88,13 +122,14 @@ async def review_draft(*, kind: str, prompt_text: str, body: str, word_limit: in
     overlap check only. record_text must already be without the student's
     name. trace, when a list is passed, collects each attempt's raw reply and
     what the code dropped (for scripts/check_essay.py; the service never
-    passes it)."""
+    passes it). emit, when given, gets the checklist lines and the screen
+    (see the module docstring); it never changes the result."""
     try:
         state: ReviewState = {
             "kind": kind, "prompt_text": prompt_text, "body": body, "word_limit": word_limit,
             "school_name": school_name, "record_text": record_text, "record": record, "others": others,
         }
-        out = await REVIEW_GRAPH.ainvoke(state, config={"configurable": {"trace": trace}})
+        out = await REVIEW_GRAPH.ainvoke(state, config={"configurable": {"trace": trace, "emit": emit}})
         return out.get("result") or dict(FAILED)
     except Exception as exc:
         # The type only: an error raised around a prompt can carry the essay.
@@ -124,6 +159,7 @@ class ReviewState(TypedDict, total=False):
     dropped: list                 # what the checks threw away from the last reply, as labels
     offered: int                  # how many notes the last reply offered
     answers: list                 # each usable reply not emptied by the checks, in order
+    thrown: list                  # beside answers: how many notes the checks threw out of each
     handoff: bool                 # the draft or the model says the student is in danger now
     result: dict                  # what review_draft returns
 
@@ -132,47 +168,64 @@ def _trace(config) -> Optional[list]:
     return (config or {}).get("configurable", {}).get("trace")
 
 
+def _emit(config) -> Optional[Emit]:
+    return (config or {}).get("configurable", {}).get("emit")
+
+
+def _check_line(attempt: int) -> str:
+    return "check" if attempt <= 1 else f"check-{attempt}"
+
+
 async def crisis_check(state: ReviewState, config) -> dict:
     """The hand-off before any call. Otherwise the prompt, built once."""
     body = state.get("body")
     body = body[:rules.BODY_MAX] if isinstance(body, str) else ""
     prompt_text = state.get("prompt_text")
     prompt_text = prompt_text if isinstance(prompt_text, str) else ""
+    emit = _emit(config)
     if rules.crisis_now(body):
         logger.info("[essay_review] hand-off before any call")
+        await progress(emit, "read", FINISHED, "done")
         return {"body": body, "prompt_text": prompt_text, "handoff": True}
+    await progress(emit, "read", f"Read your draft, {_plural(rules.word_count(body), 'word')}", "done")
     prompt = prompts.review_prompt(kind=state["kind"], prompt_text=prompt_text, body=body,
                                    word_limit=state["word_limit"], school_name=state["school_name"],
                                    record_text=state["record_text"], record=state["record"],
                                    others=state["others"])
     return {"body": body, "prompt_text": prompt_text, "prompt": prompt, "correction": "", "attempt": 0,
-            "answers": [], "handoff": False, "unavailable": False}
+            "answers": [], "thrown": [], "handoff": False, "unavailable": False}
 
 
 def after_crisis_check(state: ReviewState, config) -> str:
     return "pick" if state.get("handoff") else "call"
 
 
-async def _ask(state: ReviewState, correction: str) -> dict:
+async def _ask(state: ReviewState, correction: str, config, line: str, active: str, done: str) -> dict:
     attempt = state.get("attempt", 0) + 1
+    emit = _emit(config)
+    await progress(emit, line, active, "active")
     try:
         raw = await tool_completion(model=OWL_REVIEW_MODEL, prompt=state["prompt"] + correction,
                                     tool=prompts.REVIEW_TOOL, max_tokens=REVIEW_MAX_TOKENS, label="essay_review")
     except ModelUnavailable as exc:
         logger.warning(f"[essay_review] model unavailable on attempt {attempt}: {type(exc).__name__}")
+        await progress(emit, line, "Quill couldn't be reached just now", "failed")
         return {"attempt": attempt, "correction": correction, "raw": None, "unavailable": True}
+    await progress(emit, line, done, "done")
     return {"attempt": attempt, "correction": correction, "raw": raw}
 
 
 async def call(state: ReviewState, config) -> dict:
-    return await _ask(state, "")
+    return await _ask(state, "", config, "notice", "Noticing what stands out, held up to the prompt",
+                      "Noted what stands out")
 
 
 async def retry(state: ReviewState, config) -> dict:
     """The one retry: the same call, told what was thrown away and why."""
     fix = prompts.correction(dict(_reasons(state.get("dropped") or [])),
                              unreadable=state.get("checked") is None)
-    return await _ask(state, fix)
+    return await _ask(state, fix, config, "again", "One more read, told what didn't hold up",
+                      "Read it once more")
 
 
 def after_call(state: ReviewState, config) -> str:
@@ -184,6 +237,9 @@ async def validate(state: ReviewState, config) -> dict:
     is dropped, with its label in `dropped`."""
     raw = state.get("raw")
     dropped: list[dict] = []
+    emit = _emit(config)
+    line = _check_line(state.get("attempt", 0))
+    await progress(emit, line, "Checking each note against your words", "active")
     # Off the event loop: the checks read the whole draft and every other
     # essay, and the backend has one worker.
     checked = await asyncio.to_thread(
@@ -193,6 +249,7 @@ async def validate(state: ReviewState, config) -> dict:
     )
     if checked is not None and checked.get("handoff"):
         logger.info("[essay_review] hand-off from the model's flag")
+        await progress(emit, line, FINISHED, "done")
         return {"handoff": True}
     attempt = state.get("attempt", 0)
     notes = raw.get("notes") if isinstance(raw, dict) else None
@@ -209,9 +266,18 @@ async def validate(state: ReviewState, config) -> dict:
     # things and could not say them within the rules, so it is never a
     # candidate, and never shown as "nothing to flag".
     answers = list(state.get("answers") or [])
+    thrown = list(state.get("thrown") or [])
+    out = _thrown_out(dropped)
     if checked is not None and not (offered > 0 and kept == 0):
         answers.append(checked)
-    return {"checked": checked, "dropped": dropped, "offered": offered, "answers": answers}
+        thrown.append(out)
+    if checked is None:
+        await progress(emit, line, "That read came back unreadable", "failed")
+    elif offered > 0 and kept == 0:
+        await progress(emit, line, f"None of the {_plural(offered, 'note')} held up", "failed")
+    else:
+        await progress(emit, line, f"{_plural(kept, 'note')} held up" + (f", {out} thrown out" if out else ""), "done")
+    return {"checked": checked, "dropped": dropped, "offered": offered, "answers": answers, "thrown": thrown}
 
 
 def after_validate(state: ReviewState, config) -> str:
@@ -228,11 +294,15 @@ async def pick(state: ReviewState, config) -> dict:
     if state.get("handoff"):
         return {"result": dict(HANDOFF)}
     best: Optional[dict] = None
-    for answer in state.get("answers") or []:
+    best_thrown = 0
+    thrown = state.get("thrown") or []
+    for i, answer in enumerate(state.get("answers") or []):
         if best is None or len(answer["notes"]) >= len(best["notes"]):
             best = answer
+            best_thrown = thrown[i] if i < len(thrown) else 0
     if best is None:
         return {"result": dict(FAILED)}
+    await screen.review(_emit(config), REVIEW_SHOT, best.get("notes") or [], dropped=best_thrown)
     return {"result": {"status": "ok", "review": best}}
 
 

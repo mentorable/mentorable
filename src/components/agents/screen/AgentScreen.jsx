@@ -11,8 +11,11 @@ import { addressOf, tabLabel, tabSentence, tabShort } from "./screenModel.js";
 // looking at while it works on its own. Each tab is one thing that happened
 // on the server (screen.py): a search with the results it got back, a page it
 // opened with the start of what it read, the facts it kept, the draft it
-// wrote, or the doc a student opened in Quill. Nothing here is staged: no tab
-// exists until its event arrives, and a page only shows text that was read.
+// wrote, or the doc a student opened in Quill. Quill and Poise read the
+// student's own words instead of the web: their draft or interview, the notes
+// pinned to quotes from it (and how many notes the checks threw out), and
+// Poise's rubric. Nothing here is staged: no tab exists until its event
+// arrives, and a page only shows text that was read.
 //
 // Following and pausing. While the agent works, the screen follows it to each
 // new tab. It pauses only when the student clearly means to look at something:
@@ -83,14 +86,23 @@ const later = (fn) => setTimeout(fn, 16);
 
 const WAIT_MS = 2500;           // after a scroll of the page, how long following waits
 const TOUCH_MS = 1500;          // after a touch on the tab strip, how long it holds still
-const STAMP = { search: "search", page: "page", notes: "check", compose: "letter", doc: "scroll" };
+const STAMP = { search: "search", page: "page", notes: "check", compose: "letter", doc: "scroll", review: "notebook",
+  transcript: "chat", scores: "star" };
 const MEASURE = "36rem";        // about 70 characters of body text
 const AGENT_NAMES = { beaker: "Beaker", talon: "Talon", quill: "Quill", poise: "Poise" };
 // What each agent's tabs can be, for its help line.
 const TAB_KINDS = {
   beaker: "a search it ran, a page it read, the facts it kept or the draft it wrote",
   talon: "a search it ran or a page it read",
+  quill: "your draft as it read it, or the notes it kept on it",
+  poise: "your interview as it read it back, the notes it kept, or the rubric it scored",
 };
+// What the empty screen says, for an agent that reads the student's words rather than the web.
+const IDLE = {
+  quill: "Your draft opens here as Quill reads it, then the notes it keeps.",
+  poise: "Your interview opens here as Poise reads it back, then its notes and scores.",
+};
+const own = (agent) => (agent === "poise" ? "interview" : "draft");
 
 /** Reveals `text` a few characters at a time when `animate`, else all at once. */
 function useTyped(text, { animate, maxMs = 2600 }) {
@@ -333,9 +345,13 @@ function ComposeView({ shot, ink, animate }) {
   );
 }
 
-function DocView({ shot, name, isMobile }) {
-  if (shot.status === "active") return <Waiting stamp="scroll">Opening your doc. {name} only reads it; nothing in it changes.</Waiting>;
-  if (shot.status === "failed") return <Waiting stamp="cross">{name} couldn't open that doc. What went wrong is just above.</Waiting>;
+function DocView({ shot, name, isMobile, agent }) {
+  const fromAgent = shot.source === "text" && !shot.url && !shot.fileName;     // the agent reading, not an import
+  const what = fromAgent ? `your ${own(agent)}` : "your doc";
+  if (shot.status === "active") return <Waiting stamp="scroll">Reading {what}. {name} only reads it; nothing in it changes.</Waiting>;
+  if (shot.status === "failed") {
+    return <Waiting stamp="cross">{fromAgent ? `${name} couldn't read ${what}. Nothing in it changed.` : `${name} couldn't open that doc. What went wrong is just above.`}</Waiting>;
+  }
   const paras = shot.text.split(/\n+/).map((p) => p.trim()).filter(Boolean);
   return (
     <div style={{ maxWidth: 640, margin: "0 auto", padding: isMobile ? "2px 0" : "8px clamp(0px, 3vw, 24px)", boxSizing: "border-box" }}>
@@ -348,6 +364,144 @@ function DocView({ shot, name, isMobile }) {
         <p key={i} style={{ margin: i ? "12px 0 0" : 0, fontSize: "1rem", fontWeight: 500, color: TEXT, lineHeight: 1.7,
           overflowWrap: "anywhere", maxWidth: MEASURE }}>{p}</p>
       ))}
+    </div>
+  );
+}
+
+/** Grey placeholder lines while the agent reads: they show the shape, never made-up text. */
+function Lines({ ink, widths = [0.6, 1, 0.94, 0.7] }) {
+  return (
+    <div aria-hidden="true" style={{ display: "grid", gap: 10, maxWidth: MEASURE }}>
+      {widths.map((w, i) => (
+        <span key={i} style={{ width: `${w * 100}%`, height: i ? 11 : 16, borderRadius: RADIUS.pill,
+          background: i ? SURFACE : ink.softer, border: i ? `1px solid ${BORDER}` : "none" }} />
+      ))}
+    </div>
+  );
+}
+
+function ReviewView({ shot, ink, name, agent }) {
+  const words = own(agent);
+  if (shot.status === "active") {
+    return (
+      <div style={{ display: "grid", gap: 18 }}>
+        <Waiting stamp="notebook">Reading your {words} closely. Every note has to point at words you {agent === "poise" ? "said" : "wrote"}.</Waiting>
+        <Lines ink={ink} />
+      </div>
+    );
+  }
+  if (shot.status === "failed") return <Waiting stamp="cross">{name} couldn't finish its notes on your {words}. Nothing in it changed.</Waiting>;
+  const quoteMark = { color: ink.text, fontWeight: 800 };
+  return (
+    <div style={{ maxWidth: MEASURE }}>
+      <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800, color: TEXT, lineHeight: 1.3 }}>{shot.title || "What held up"}</h3>
+      <p style={{ margin: "4px 0 14px", fontSize: "0.95rem", fontWeight: 500, color: TEXT_MUTED, lineHeight: 1.5 }}>
+        Each note points at your own words. {name} never rewrites them.
+      </p>
+      {shot.notes.length === 0 ? (
+        <Waiting stamp="notebook">No note held up this time.</Waiting>
+      ) : (
+        <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 18 }}>
+          {shot.notes.map((n, i) => (
+            <li key={i} style={{ display: "grid", gap: 8, minWidth: 0 }}>
+              <blockquote style={{ margin: 0, padding: "8px 12px", borderLeft: `3px solid ${ink.soft}`, background: ink.softer,
+                borderRadius: `0 ${RADIUS.control}px ${RADIUS.control}px 0`, fontSize: "1rem", fontWeight: 600, color: TEXT,
+                lineHeight: 1.55, overflowWrap: "anywhere" }}>
+                <span style={SR_ONLY}>You {agent === "poise" ? "said" : "wrote"}: </span>
+                <span aria-hidden="true" style={quoteMark}>“</span>{n.quote}<span aria-hidden="true" style={quoteMark}>”</span>
+              </blockquote>
+              <p style={{ margin: 0, fontSize: "1rem", fontWeight: 500, color: TEXT_MID, lineHeight: 1.6, overflowWrap: "anywhere" }}>
+                {n.observation}
+              </p>
+              {n.question && (
+                <p style={{ margin: 0, display: "flex", gap: 8, alignItems: "flex-start", fontSize: "1rem", fontWeight: 700,
+                  color: ink.text, lineHeight: 1.5, overflowWrap: "anywhere" }}>
+                  <span aria-hidden="true" style={{ display: "flex", paddingTop: 3, flexShrink: 0 }}><PixelStamp kind="question" size={16} /></span>
+                  <span><span style={SR_ONLY}>A question to think about: </span>{n.question}</span>
+                </p>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+      {shot.dropped > 0 && (
+        <p style={{ margin: "16px 0 0", paddingTop: 10, borderTop: `1px solid ${BORDER}`, display: "flex", gap: 8,
+          alignItems: "flex-start", fontSize: "0.95rem", fontWeight: 700, color: TEXT_MUTED, lineHeight: 1.5 }}>
+          <span aria-hidden="true" style={{ display: "flex", paddingTop: 2, flexShrink: 0 }}><PixelStamp kind="cross" size={16} /></span>
+          {name} threw out {shot.dropped} {shot.dropped === 1 ? "note that" : "notes that"} didn't hold up against your own words.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function TranscriptView({ shot, ink, name }) {
+  if (shot.status === "active") {
+    return (
+      <div style={{ display: "grid", gap: 18 }}>
+        <Waiting stamp="chat">Reading back your interview, line by line.</Waiting>
+        <Lines ink={ink} widths={[0.5, 0.9, 0.5, 0.8]} />
+      </div>
+    );
+  }
+  if (shot.status === "failed") return <Waiting stamp="cross">{name} couldn't read back your interview.</Waiting>;
+  if (!shot.lines.length) return <Waiting stamp="chat">There was nothing said to read back.</Waiting>;
+  return (
+    <div style={{ maxWidth: MEASURE }}>
+      <h3 style={{ margin: "0 0 10px", fontSize: "1.1rem", fontWeight: 800, color: TEXT, lineHeight: 1.3 }}>{shot.title || "Your interview"}</h3>
+      <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 4 }}>
+        {shot.lines.map((l, i) => {
+          const you = l.speaker === "student";
+          return (
+            <li key={i} style={{ display: "grid", gridTemplateColumns: "minmax(0, 6.5rem) minmax(0,1fr)", gap: 10, padding: "8px 10px",
+              borderRadius: RADIUS.control, background: you ? ink.softer : "transparent", alignItems: "baseline" }}>
+              <span style={{ fontSize: "0.9rem", fontWeight: 800, color: you ? ink.onSoft : TEXT_MUTED }}>
+                {you ? "You" : "Interviewer"}<span style={SR_ONLY}>:</span>
+              </span>
+              <span style={{ fontSize: "1rem", fontWeight: you ? 600 : 500, color: you ? TEXT : TEXT_MID, lineHeight: 1.55,
+                overflowWrap: "anywhere" }}>{l.text}</span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+function ScoresView({ shot, ink, name }) {
+  if (shot.status === "active") {
+    return (
+      <div style={{ display: "grid", gap: 18 }}>
+        <Waiting stamp="star">Scoring your answers against the rubric.</Waiting>
+        <Lines ink={ink} />
+      </div>
+    );
+  }
+  if (shot.status === "failed") return <Waiting stamp="cross">{name} couldn't score this one.</Waiting>;
+  if (!shot.rows.length) return <Waiting stamp="star">There was too little to score this time.</Waiting>;
+  return (
+    <div style={{ maxWidth: MEASURE }}>
+      <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800, color: TEXT, lineHeight: 1.3 }}>{shot.title || "Rubric"}</h3>
+      <p style={{ margin: "4px 0 14px", fontSize: "0.95rem", fontWeight: 500, color: TEXT_MUTED, lineHeight: 1.5 }}>
+        Each line is scored 1 to 5 from what you said in this practice. It's a mark for practice, not a prediction.
+      </p>
+      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 14 }}>
+        {shot.rows.map((r, i) => (
+          <li key={i} style={{ display: "grid", gap: 4, minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <span style={{ flex: "1 1 10rem", minWidth: 0, fontSize: "1rem", fontWeight: 800, color: TEXT, overflowWrap: "anywhere" }}>{r.label}</span>
+              <span aria-hidden="true" style={{ display: "inline-flex", gap: 4 }}>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <span key={n} style={{ width: 12, height: 12, background: n <= r.score ? ink.text : SURFACE,
+                    border: `1px solid ${n <= r.score ? ink.text : BORDER}` }} />
+                ))}
+              </span>
+              <span style={{ fontSize: "0.95rem", fontWeight: 800, color: ink.text, whiteSpace: "nowrap" }}>{r.score} of 5</span>
+            </div>
+            {r.note && <p style={{ margin: 0, fontSize: "0.95rem", fontWeight: 500, color: TEXT_MID, lineHeight: 1.55, overflowWrap: "anywhere" }}>{r.note}</p>}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -397,7 +551,7 @@ function useOverflow(ref, deps) {
 
 /**
  * shots:   the tabs, from mergeScreen
- * agent:   "beaker" | "talon" | "quill", for the name and the mascot
+ * agent:   "beaker" | "talon" | "quill" | "poise", for the name and the mascot
  * running: whether the agent is still working
  * idle:    what the empty screen says before the first tab opens
  * mode:    "tabs" (default), or "doc" for one document and no tab strip
@@ -763,7 +917,7 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
             gap: 12, textAlign: "center" }}>
             <Mascot agent={agent} state={running ? "thinking" : "idle"} size={64} title="" />
             <p style={{ margin: 0, maxWidth: "40ch", fontSize: "1rem", fontWeight: 600, color: TEXT_MUTED, lineHeight: 1.55 }}>
-              {idle || `${name}'s searches and the pages it reads open here as it goes.`}
+              {idle || IDLE[agent] || `${name}'s searches and the pages it reads open here as it goes.`}
             </p>
           </div>
         ) : (
@@ -773,7 +927,10 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
             {shown.kind === "page" && <PageView shot={shown} name={name} ink={ink} from={fromSearch} onJump={jump} />}
             {shown.kind === "notes" && <NotesView shot={shown} ink={ink} name={name} />}
             {shown.kind === "compose" && <ComposeView shot={shown} ink={ink} animate={animate} />}
-            {shown.kind === "doc" && <DocView shot={shown} name={name} isMobile={isMobile} />}
+            {shown.kind === "doc" && <DocView shot={shown} name={name} isMobile={isMobile} agent={agent} />}
+            {shown.kind === "review" && <ReviewView shot={shown} ink={ink} name={name} agent={agent} />}
+            {shown.kind === "transcript" && <TranscriptView shot={shown} ink={ink} name={name} />}
+            {shown.kind === "scores" && <ScoresView shot={shown} ink={ink} name={name} />}
           </div>
         )}
       </div>

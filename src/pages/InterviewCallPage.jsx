@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useConversation } from "@elevenlabs/react";
 import { agentsApi, interviewErrorMessage, needsSignIn } from "../lib/agentsApi.js";
 import { POISE_LINES } from "../lib/agents/registry.js";
 import { takeCall } from "../lib/interview.js";
 import { MascotSays } from "../components/agents/SpeechBubble.jsx";
 import CallStage, { CallRoomStrip, HandoffPanel, MicHelp } from "../components/agents/interview/CallStage.jsx";
+import PoiseAtWork from "../components/agents/interview/PoiseAtWork.jsx";
+import { mergeProgress } from "../components/agents/outreach/ProgressChecklist.jsx";
+import { mergeScreen } from "../components/agents/screen/screenModel.js";
 import {
   CAPTIONS_MAX, FINISH_EVERY_MS, FINISH_FOR_MS, HOME_PATH, MAX_SECONDS, POISE, WARN_SECONDS, holdNote, micCheck,
   modeLabel, reportPath, sleep, targetLine, whoOf,
@@ -35,14 +38,17 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 //
 // After the call the server finishes the mock: it fetches the transcript
 // from the voice service itself (this page never sends what was said), reads
-// it, writes the notes, and deletes the voice service's copy. That can take a
-// while, so the page asks every few seconds for two minutes, then says where
-// the report will be. A hand-off is shown alone and calmly; nothing of the
-// interview is kept on screen with it.
+// it, writes the notes, and deletes the voice service's copy. The finish
+// streams what Poise does as it does it (fetching, reading the transcript,
+// the notes that held up, the scores), shown by PoiseAtWork in place of the
+// stage once the first event arrives. While the server says "pending" the
+// page asks again every few seconds for two minutes, then says where the
+// report will be. A hand-off is shown alone and calmly; nothing of the
+// interview, the checklist or Poise's screen is kept with it.
 
 const REAL_API = {
   takeCall, micCheck,
-  finish: (id) => agentsApi.interviewFinish(id),
+  finish: (id, onEvent) => agentsApi.interviewFinish(id, onEvent),
 };
 
 // How long a dropped connection must stay dropped before the page treats
@@ -66,6 +72,8 @@ export default function InterviewCallPage({ navigate, mockId, api = REAL_API, us
   const [mock, setMock] = useState(null);             // the row the start returned, for the heading
   const [result, setResult] = useState(null);         // { message, gaveBack, reason }
   const [failure, setFailure] = useState(null);       // { text, signIn }
+  const [lines, setLines] = useState([]);             // Poise's checklist while it reads (mergeProgress)
+  const [shots, setShots] = useState([]);             // Poise's screen while it reads (mergeScreen)
 
   const held = useRef(undefined);      // the call, taken once; null when nothing was held
   const alive = useRef(true);
@@ -104,6 +112,12 @@ export default function InterviewCallPage({ navigate, mockId, api = REAL_API, us
 
   // ── Finishing ─────────────────────────────────────────────────────────────
 
+  const onEvent = useCallback((ev) => {
+    if (!alive.current) return;
+    setLines((prev) => mergeProgress(prev, ev));
+    setShots((prev) => mergeScreen(prev, ev));
+  }, []);
+
   /** Ask the server to finish the mock every few seconds while it says
    *  "pending", up to two minutes, then show what it decided. */
   const runFinish = async () => {
@@ -114,7 +128,7 @@ export default function InterviewCallPage({ navigate, mockId, api = REAL_API, us
       while (alive.current) {
         let res = null;
         let err = null;
-        try { res = await api.finish(mockId); } catch (e) { err = e; }
+        try { res = await api.finish(mockId, onEvent); } catch (e) { err = e; }
         if (!alive.current) return;
         if (err) {
           if (err?.code === "not_found") { setPhase("notfound"); return; }
@@ -136,6 +150,8 @@ export default function InterviewCallPage({ navigate, mockId, api = REAL_API, us
           if (state === "handoff") {
             // Nothing of the interview stays on screen, in memory or in the page.
             setCaptions([]);
+            setLines([]);
+            setShots([]);
             setMock(null);
             setResult({ message: res.message || "" });
             setPhase("handoff");
@@ -263,6 +279,8 @@ export default function InterviewCallPage({ navigate, mockId, api = REAL_API, us
 
   const pagePad = pageStyle({ isMobile, sidebar: SIDEBAR_WIDTH, ink });
   const onCall = ["start", "mic", "connecting", "live", "ending", "ended"].includes(phase);
+  // Once Poise's finish has sent something, its work replaces the stage.
+  const reading = (phase === "ending" || phase === "ended") && (lines.length > 0 || shots.length > 0);
   // The call is a wide, quiet room; the screens around it keep the reading width.
   const column = { maxWidth: onCall ? 900 : 760, margin: "0 auto", width: "100%" };
 
@@ -306,7 +324,11 @@ export default function InterviewCallPage({ navigate, mockId, api = REAL_API, us
         {["denied", "pending", "notfound", "error"].includes(phase) && <CallRoomStrip />}
         {phase === "refunded" && <CallRoomStrip heron={false} />}
 
-        {onCall && (
+        {onCall && reading && (
+          <PoiseAtWork lines={lines} shots={shots} running isMobile={isMobile} onLeave={goHome} />
+        )}
+
+        {onCall && !reading && (
           <CallStage phase={phase === "start" ? "mic" : phase === "ended" ? "ending" : phase} seconds={seconds}
             maxSeconds={limits.max} warnSeconds={limits.warn} speaking={phase === "live" && !!voice.isSpeaking}
             captions={captions} showCaptions={showCaptions} onToggleCaptions={() => setShowCaptions((v) => !v)}

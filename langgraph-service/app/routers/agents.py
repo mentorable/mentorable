@@ -19,12 +19,14 @@ one of its own, in case a run ever gets stuck past that. Anything refused
 before the work starts (a bad body, nothing left to spend) is a plain HTTP
 error instead of a stream.
 
-Quill's calls are plain JSON, a review included: it is one model call under
-the service's own deadline, with nothing to show while it runs. An unexpected
-error on one of its routes is logged without the error's message, because
-that message can carry a student's essay. Poise's are plain JSON too, and
-private the same way: there the message can carry what a student said in a
-mock interview.
+Quill's review streams the same way (its checklist, the draft and the notes
+that held up); a refusal is still a plain HTTP error, and a hand-off before
+any call is a stream of one final event. Quill's other calls are plain JSON. An unexpected error on any of its
+routes, streamed or not, is logged without the error's message, because that
+message can carry a student's essay. Poise's finish and feedback retry
+stream too (fetching, reading, notes, scores), its other calls are plain
+JSON, and all are private the same way: there the message can carry what a
+student said in a mock interview.
 """
 import asyncio
 import json
@@ -116,13 +118,20 @@ async def _run(user_id: str, label: str, call: Callable[[], Awaitable], *, priva
         raise _server_error()
 
 
+def _where(exc: BaseException) -> str:
+    """An error by its type and where it was raised, never its message (which
+    can quote an essay or a transcript)."""
+    return f"{type(exc).__name__}\n" + "".join(traceback.format_tb(exc.__traceback__))
+
+
 def _frame(event: dict) -> str:
     return "data: " + json.dumps(event) + "\n\n"
 
 
 async def _sse(user_id: str, label: str, work: Callable[[Callable], Awaitable[dict]], *,
                deadline: Optional[float] = None, timed_out: Optional[str] = None, event: str = "outreach",
-               props: Optional[dict] = None) -> StreamingResponse:
+               props: Optional[dict] = None, private: bool = False,
+               track: Optional[Callable[[dict], Optional[dict]]] = None) -> StreamingResponse:
     """Run `work(emit)` as a background task and stream what it emits.
 
     Until its first event the request can still fail as plain HTTP: a refusal
@@ -132,7 +141,12 @@ async def _sse(user_id: str, label: str, work: Callable[[Callable], Awaitable[di
     deadline is the service's own run deadline (Beaker's when not given; read
     at call time), timed_out the message if the stream's later one fires, and
     event the agent's PostHog prefix ("outreach_shortlist", "finder_find"),
-    sent with `props` and the result."""
+    sent with `props` and the result.
+
+    private: log an unexpected error by its type and where it was raised,
+    never its message (as `_run`'s private). track: given the final event,
+    the PostHog props to send, or None to send no event at all (a hand-off);
+    when not given, `props` and the result are sent as above."""
     run_deadline = svc.RUN_DEADLINE if deadline is None else deadline
     late = TIMED_OUT if timed_out is None else timed_out
     queue: asyncio.Queue = asyncio.Queue()
@@ -154,16 +168,27 @@ async def _sse(user_id: str, label: str, work: Callable[[Callable], Awaitable[di
             if not started.is_set():
                 raise
             final = {"type": "error", "error": exc.code, "message": exc.message, "refunded": False}
-        except Exception:
+        except Exception as exc:
             if not started.is_set():
                 raise
-            logger.exception(f"[agents] {label} failed for {user_id} after it started")
+            if private:
+                logger.error(f"[agents] {label} failed for {user_id} after it started: {_where(exc)}")
+            else:
+                logger.exception(f"[agents] {label} failed for {user_id} after it started")
             final = {"type": "error", "error": "server_error", "message": SERVER_ERROR, "refunded": False}
         queue.put_nowait(final)
         queue.put_nowait(_END)
         kind = final.get("type") if isinstance(final, dict) else None
-        _track(user_id, f"{event}_{label}",
-               **{**(props or {}), "result": kind if kind != "error" else final.get("error")})
+        if track is not None:
+            try:
+                sent = track(final)
+            except Exception:
+                sent = None
+            if sent is not None:
+                _track(user_id, f"{event}_{label}", **sent)
+        else:
+            _track(user_id, f"{event}_{label}",
+                   **{**(props or {}), "result": kind if kind != "error" else final.get("error")})
         return final
 
     task = asyncio.get_running_loop().create_task(job())
@@ -181,7 +206,10 @@ async def _sse(user_id: str, label: str, work: Callable[[Callable], Awaitable[di
         exc = task.exception()
         if isinstance(exc, AgentError):
             raise _refusal(exc)
-        logger.error(f"[agents] {label} failed for {user_id}: {type(exc).__name__}: {exc}")
+        if private:
+            logger.error(f"[agents] {label} failed for {user_id}: {_where(exc)}")
+        else:
+            logger.error(f"[agents] {label} failed for {user_id}: {type(exc).__name__}: {exc}")
         raise _server_error()
 
     async def stream():
@@ -294,12 +322,24 @@ async def essay_save_version(essay_id: str, user_id: str = Depends(verify_jwt)):
     return await _run(user_id, "essay_version", lambda: essay.save_version(user_id, essay_id), private=True)
 
 
+def _review_event(final: dict) -> Optional[dict]:
+    """What PostHog hears of a review: that one landed, and how many notes.
+    Nothing for a hand-off (no record anywhere) or a review that did not land,
+    as before the review streamed."""
+    if not isinstance(final, dict) or final.get("type") != "review":
+        return None
+    return {"result": "review", "notes": len((final.get("review") or {}).get("notes") or [])}
+
+
 @router.post("/essay/essays/{essay_id}/review")
 async def essay_review(essay_id: str, user_id: str = Depends(verify_jwt)):
-    result = await _run(user_id, "essay_review", lambda: essay.review(user_id, essay_id), private=True)
-    if result.get("type") != "handoff":
-        _track(user_id, "essay_review", result="review", notes=len((result.get("review") or {}).get("notes") or []))
-    return result
+    """SSE. Quill's checklist and screen (the draft, then the notes that held
+    up), then the final event: exactly what essay.review returns. Every
+    refusal comes before the first event, so it is still a plain HTTP error;
+    a hand-off before any call sends no event but the final one."""
+    return await _sse(user_id, "review", lambda emit: essay.review(user_id, essay_id, emit),
+                      deadline=essay.REVIEW_RUN_DEADLINE, timed_out=essay.TIMED_OUT, event="essay",
+                      private=True, track=_review_event)
 
 
 @router.post("/essay/topics/find")
@@ -352,24 +392,42 @@ async def interview_start(raw: Request, user_id: str = Depends(verify_jwt)):
     return result
 
 
+# finish and feedback stream (_sse): Poise's checklist and screen while it
+# fetches, reads and writes its notes, then one final event that is exactly
+# the JSON these routes answered before ({"status", "mock", "message",
+# "gave_back"}, with no "type"), then [DONE]. A refusal (not found, not
+# retryable, busy) is still a plain HTTP error: nothing is sent before it. A
+# settled or pending mock sends its answer alone. The only analytics event is
+# interview_finished, sent from inside the work (it needs "_new", which never
+# leaves), so _sse's own is switched off.
+
+def _no_event(final) -> None:
+    return None
+
+
 @router.post("/interview/mocks/{mock_id}/finish")
 async def interview_finish(mock_id: str, user_id: str = Depends(verify_jwt)):
-    result = await _run(user_id, "interview_finish", lambda: interview.finish_mock(user_id, mock_id), private=True)
-    new = bool(result.pop("_new", False))
-    state = result.get("status")
-    if new and state in ("done", "no_feedback", "refunded"):
-        mock = result.get("mock") or {}
-        _track(user_id, "interview_finished", status=state, scored=bool(mock.get("scores")),
-               minutes=_minutes(mock))
-    return result
+    async def work(emit) -> dict:
+        result = await interview.finish_mock(user_id, mock_id, emit)
+        new = bool(result.pop("_new", False))
+        state = result.get("status")
+        if new and state in ("done", "no_feedback", "refunded"):
+            mock = result.get("mock") or {}
+            _track(user_id, "interview_finished", status=state, scored=bool(mock.get("scores")),
+                   minutes=_minutes(mock))
+        return result
+    return await _sse(user_id, "interview_finish", work, deadline=interview.FINISH_DEADLINE,
+                      timed_out=interview.TIMED_OUT, private=True, track=_no_event)
 
 
 @router.post("/interview/mocks/{mock_id}/feedback")
 async def interview_feedback(mock_id: str, user_id: str = Depends(verify_jwt)):
-    result = await _run(user_id, "interview_feedback", lambda: interview.retry_feedback(user_id, mock_id),
-                        private=True)
-    result.pop("_new", None)
-    return result
+    async def work(emit) -> dict:
+        result = await interview.retry_feedback(user_id, mock_id, emit)
+        result.pop("_new", None)
+        return result
+    return await _sse(user_id, "interview_feedback", work, deadline=interview.FINISH_DEADLINE,
+                      timed_out=interview.TIMED_OUT, private=True, track=_no_event)
 
 
 # ── Gmail ─────────────────────────────────────────────────────────────────────

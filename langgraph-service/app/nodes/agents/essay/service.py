@@ -76,7 +76,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from app.db.supabase import get_supabase
-from app.nodes.agents import usage
+from app.nodes.agents import screen, usage
 from app.nodes.agents.essay import review as reviewer, rules, talk as talker, topics as topic_finder
 from app.nodes.agents.names import research_record
 from app.nodes.agents.outreach.service import AgentError
@@ -90,6 +90,10 @@ AGENT = "essay"
 ESSAYS_MAX = 8                       # essays per student
 VERSIONS_MAX = 30                    # saved versions per essay
 REVIEW_DEADLINE = 90.0               # one review: the call, its checks and its one retry
+# The whole streamed review, for the router's stream deadline (which comes
+# STREAM_GRACE after this): the call's deadline plus the reads and writes
+# around it (the record, the snapshot, the stored row, the trim).
+REVIEW_RUN_DEADLINE = REVIEW_DEADLINE + 30.0
 TOPICS_DEADLINE = 60.0               # one read of the record for areas
 TALK_DEADLINE = 30.0                 # one brainstorm turn; past it the talk just ends
 
@@ -797,7 +801,7 @@ def _insert_review(user_id: str, essay_id: str, version_id: str, fields: dict) -
 
 
 async def _judge(user_id: str, essay: dict, body: str, prompt_text: str, high: int, record_text: str,
-                 record: dict, others: list[dict]) -> tuple[str, Optional[dict]]:
+                 record: dict, others: list[dict], emit=None) -> tuple[str, Optional[dict]]:
     """The model call, under its deadline. ("ok", the review) or the reason it
     did not land: "handoff", "timed_out" or "review_failed"."""
     kind = essay.get("kind")
@@ -805,7 +809,7 @@ async def _judge(user_id: str, essay: dict, body: str, prompt_text: str, high: i
         result = await asyncio.wait_for(reviewer.review_draft(
             kind=kind, prompt_text=prompt_text, body=body, word_limit=high,
             school_name=_clip(essay.get("school_name"), SCHOOL_MAX) if kind == "supplement" else "",
-            record_text=record_text, record=record, others=others,
+            record_text=record_text, record=record, others=others, emit=emit,
         ), REVIEW_DEADLINE)
     except asyncio.TimeoutError:
         logger.warning(f"[essay] a review of {essay['id']} for {user_id} passed {REVIEW_DEADLINE:.0f} s; stopping it")
@@ -824,7 +828,7 @@ async def _judge(user_id: str, essay: dict, body: str, prompt_text: str, high: i
 
 async def _read_and_store(user_id: str, essay: dict, body: str, prompt_text: str, words: int,
                           bounds: tuple[Optional[int], int], record_text: str, record: dict,
-                          others: list[dict]) -> tuple[str, Optional[dict], Optional[dict]]:
+                          others: list[dict], emit=None) -> tuple[str, Optional[dict], Optional[dict]]:
     """Everything a spent review does: the snapshot, the call, the stored row.
     (outcome, the snapshot, the review row), where the row is there only for
     "ok". Never raises: whatever goes wrong comes back as an outcome, together
@@ -835,7 +839,7 @@ async def _read_and_store(user_id: str, essay: dict, body: str, prompt_text: str
         version, gone = await asyncio.to_thread(_insert_version, user_id, essay_id, body, "review")
         if not version:
             return ("no_essay" if gone else "server_error"), None, None
-        outcome, found = await _judge(user_id, essay, body, prompt_text, high, record_text, record, others)
+        outcome, found = await _judge(user_id, essay, body, prompt_text, high, record_text, record, others, emit)
         if outcome != "ok":
             return outcome, version, None
         fields = _review_fields(found, words=words, low=low, high=high, prompt_text=prompt_text,
@@ -851,14 +855,20 @@ async def _read_and_store(user_id: str, essay: dict, body: str, prompt_text: str
         return "server_error", version, None
 
 
-async def review(user_id: str, essay_id) -> dict:
+async def review(user_id: str, essay_id, emit=None) -> dict:
     """Have Quill read the draft as it is now (section 3.5). Returns
     {"type": "review", "review", "version", "usage"}, or {"type": "handoff",
     "message", "usage"} when the writing says the student is in danger now.
 
     Everything that can refuse comes before the review is spent. The hand-off
     is checked first of all, ahead of the refusals a short or unchanged draft
-    would get: a student who wrote that is not told to write 50 words."""
+    would get: a student who wrote that is not told to write 50 words.
+
+    emit, when given (the streamed route), gets the checklist and the screen:
+    nothing is sent until the review is spent, so every refusal, and the
+    hand-off before any call, reach the router before its stream starts. Then
+    the draft (screen.doc), review.py's lines and the notes that held up, and
+    a last line once the review is stored. It never changes what is returned."""
     _require_enabled()
     essay_id = _uuid(essay_id, "no_essay", NO_ESSAY)
     essay = await asyncio.to_thread(_essay_row, user_id, essay_id)
@@ -879,10 +889,10 @@ async def review(user_id: str, essay_id) -> dict:
     if await asyncio.to_thread(_already_read, user_id, essay_id, body, prompt_text):
         raise AgentError(409, "unchanged", UNCHANGED)
     with _busy(user_id):
-        return await _review(user_id, essay, body, prompt_text, words)
+        return await _review(user_id, essay, body, prompt_text, words, emit)
 
 
-async def _review(user_id: str, essay: dict, body: str, prompt_text: str, words: int) -> dict:
+async def _review(user_id: str, essay: dict, body: str, prompt_text: str, words: int, emit=None) -> dict:
     essay_id = essay["id"]
     started = time.monotonic()
     # Asked again now that this request holds the student's guard: a review
@@ -906,11 +916,16 @@ async def _review(user_id: str, essay: dict, body: str, prompt_text: str, words:
 
     # From here the review is spent. It ends stored (the return below) or
     # undone (the one _undo_review after it); nothing else gives the unit back.
+    # The first event starts the stream: the draft as Quill reads it, the
+    # snapshot the review is about (the student's own words, to their own page).
+    await reviewer.progress(emit, "read", "Reading your draft", "active")
+    await screen.doc(emit, "draft", title=_clip(essay.get("title"), TITLE_MAX) or "Your draft", text=body)
     outcome, version, saved = await _read_and_store(user_id, essay, body, prompt_text, words, bounds,
-                                                    record_text, record, others)
+                                                    record_text, record, others, emit)
     took = time.monotonic() - started
 
     if saved:
+        await reviewer.progress(emit, "done", "Left the notes beside your draft", "done")
         await asyncio.to_thread(_trim_versions, user_id, essay_id, version["id"])
         logger.info(f"[essay] review of {essay_id} for {user_id}: {words} words, {len(saved.get('notes') or [])} "
                     f"notes, {len(saved.get('cuts') or [])} cuts, {took:.1f} s")

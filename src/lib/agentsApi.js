@@ -5,12 +5,14 @@ import { supabase } from "./supabase.js";
 // The long ones (Beaker's shortlist and draft, Talon's find) stream
 // Server-Sent Events: progress lines for the checklist, then one final event,
 // then [DONE]. The server keeps working if the page goes away, so a try or a
-// find that was paid for always ends on the board or refunded. Quill's calls
-// are all plain JSON: a review is one request that answers when Quill has read
-// the draft (up to a minute and a half), with no stream to follow. Poise's
-// calls are plain JSON too: start hands back a one-time signed URL for the
-// voice call (a credential, kept in memory only; see src/lib/interview.js),
-// and finish is asked again until the server has read the call.
+// find that was paid for always ends on the board or refunded. Quill's review
+// streams too (its checklist, the draft and the notes that held up, while it
+// reads for up to a minute and a half); Quill's other calls are plain JSON. Poise's
+// finish and feedback retry stream the same way (fetching the call, reading
+// it, the notes that held up, the scores), and finish is asked again until
+// the server has read the call. Its start is plain JSON: it hands back a
+// one-time signed URL for the voice call (a credential, kept in memory only;
+// see src/lib/interview.js).
 
 const BASE = import.meta.env.VITE_LANGGRAPH_CHAT_URL;
 
@@ -167,6 +169,49 @@ async function stream(path, body, onEvent, { signal } = {}) {
   return final;
 }
 
+const QUILL_LOST = "The connection dropped while Quill was reading. If the review landed, it shows under Past reviews in a moment.";
+
+/** Quill's review, streamed. The last event is the answer; an error event
+ *  becomes the same AgentApiError a plain refusal would be, so the editor
+ *  handles both in one place. Anything else as the last event (the stream
+ *  cut off after a screen event) is a lost stream. */
+async function essayReviewStream(id, onEvent, opts) {
+  let final;
+  try {
+    final = await stream(`/agents/essay/essays/${encodeURIComponent(id)}/review`, {}, onEvent, opts);
+  } catch (e) {
+    if (e instanceof AgentApiError && e.code === "stream_lost") throw new AgentApiError(0, "stream_lost", QUILL_LOST);
+    throw e;
+  }
+  if (final?.type === "review" || final?.type === "handoff") return final;
+  if (final?.type === "error") {
+    throw new AgentApiError(0, String(final.error || "server_error"), String(final.message || "") || QUILL_LOST);
+  }
+  throw new AgentApiError(0, "stream_lost", QUILL_LOST);
+}
+
+const POISE_LOST = "The connection dropped while Poise was reading. Poise keeps going, so check this mock again in a minute.";
+
+/** Poise's finish or feedback retry, streamed. The last event is the answer
+ *  exactly as the plain JSON was ({status, mock, message, gave_back}, with no
+ *  "type"); an error event becomes the AgentApiError a plain refusal would
+ *  be; anything else last (the stream cut off after a screen or progress
+ *  event) is a lost stream. */
+async function interviewStream(path, onEvent, opts) {
+  let final;
+  try {
+    final = await stream(path, {}, onEvent, opts);
+  } catch (e) {
+    if (e instanceof AgentApiError && e.code === "stream_lost") throw new AgentApiError(0, "stream_lost", POISE_LOST);
+    throw e;
+  }
+  if (final?.type === "error") {
+    throw new AgentApiError(0, String(final.error || "server_error"), String(final.message || "") || POISE_LOST);
+  }
+  if (final && !final.type && typeof final.status === "string") return final;
+  throw new AgentApiError(0, "stream_lost", POISE_LOST);
+}
+
 export const agentsApi = {
   /** Tries, today's sends, the per-card limits, Gmail, and any open try. */
   status:           ()                 => call("/agents/outreach/status"),
@@ -201,9 +246,12 @@ export const agentsApi = {
   essayCreate:      (body)             => post("/agents/essay/essays", body),
   /** Saves the essay's current text as a version. -> { version }. */
   essaySnapshot:    (id)               => post(`/agents/essay/essays/${encodeURIComponent(id)}/versions`),
-  /** -> { type: "review", review, version, usage }, or { type: "handoff",
-   *  message, usage } when the writing called for help rather than notes. */
-  essayReview:      (id)               => post(`/agents/essay/essays/${encodeURIComponent(id)}/review`),
+  /** SSE: Quill's checklist and screen go to `onEvent` as they come. ->
+   *  { type: "review", review, version, usage }, or { type: "handoff",
+   *  message, usage } when the writing called for help rather than notes.
+   *  A review that did not land throws AgentApiError with the server's code,
+   *  as a refusal before the stream does. */
+  essayReview:      (id, onEvent, opts) => essayReviewStream(id, onEvent, opts),
   /** Areas from the student's record. -> { topics, usage }. */
   essayFindTopics:  ()                 => post("/agents/essay/topics/find"),
   /** One turn of the brainstorm. -> { done, message, fallback, handoff, topic, usage }. */
@@ -219,11 +267,14 @@ export const agentsApi = {
   /** -> { mock, signed_url, overrides, dynamic_variables, max_seconds,
    *  warn_seconds }. The signed URL is a credential: hold it in memory only. */
   interviewStart:    (body)            => post("/agents/interview/mocks", body),
-  /** Idempotent. -> { status: "pending" | "done" | "no_feedback" | "refunded"
-   *  | "handoff", mock, message, gave_back }. Ask again while "pending". */
-  interviewFinish:   (id)              => post(`/agents/interview/mocks/${encodeURIComponent(id)}/finish`),
-  /** Another try at the notes for a mock left without them. Same answer as finish. */
-  interviewFeedback: (id)              => post(`/agents/interview/mocks/${encodeURIComponent(id)}/feedback`),
+  /** SSE, idempotent: Poise's checklist and screen go to `onEvent` (optional)
+   *  as it fetches and reads the call. -> { status: "pending" | "done" |
+   *  "no_feedback" | "refunded" | "handoff", mock, message, gave_back }. Ask
+   *  again while "pending". A settled mock answers with no other events. */
+  interviewFinish:   (id, onEvent, opts) => interviewStream(`/agents/interview/mocks/${encodeURIComponent(id)}/finish`, onEvent, opts),
+  /** SSE. Another try at the notes for a mock left without them. Same answer
+   *  as finish; a refusal (not retryable, busy, no retries) is still plain HTTP. */
+  interviewFeedback: (id, onEvent, opts) => interviewStream(`/agents/interview/mocks/${encodeURIComponent(id)}/feedback`, onEvent, opts),
 };
 
 // ── Plain copy for every refusal ──────────────────────────────────────────────

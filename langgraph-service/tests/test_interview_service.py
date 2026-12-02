@@ -129,7 +129,7 @@ class FakeModel:
         self.answers = [GOOD]        # the last one repeats
         self.calls = []
 
-    async def __call__(self, mode, target, role, details, transcript, *, thin):
+    async def __call__(self, mode, target, role, details, transcript, *, thin, emit=None):
         self.calls.append({"mode": mode, "target": target, "role": role, "thin": thin, "turns": len(transcript)})
         await REAL_SLEEP(0)
         answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
@@ -523,6 +523,22 @@ def client(p):
         yield c
 
 
+def streamed(res) -> list[dict]:
+    """The events of an SSE answer, in order ([DONE] and pings left out)."""
+    import json
+    assert res.headers["content-type"].startswith("text/event-stream")
+    out = []
+    for block in res.text.split("\n\n"):
+        if block.startswith("data: ") and block != "data: [DONE]":
+            out.append(json.loads(block[6:]))
+    assert res.text.rstrip().endswith("data: [DONE]")
+    return out
+
+
+def final(res) -> dict:
+    return streamed(res)[-1]
+
+
 def test_the_routes_track_once_and_never_for_a_hand_off(p, client):
     res = client.post("/agents/interview/mocks", json={"mode": "college", "target": ""})
     assert res.status_code == 400 and res.json()["detail"]["error"] == "bad_target"
@@ -532,7 +548,7 @@ def test_the_routes_track_once_and_never_for_a_hand_off(p, client):
     assert p.events == [("interview_started", {"mode": "college"})]
 
     p.voice.ended(row(p.db, mock_id), call(6), seconds=480)
-    body = client.post(f"/agents/interview/mocks/{mock_id}/finish").json()
+    body = final(client.post(f"/agents/interview/mocks/{mock_id}/finish"))
     assert body["status"] == "done" and "_new" not in body
     assert p.events[-1] == ("interview_finished", {"status": "done", "scored": True, "minutes": 8})
     client.post(f"/agents/interview/mocks/{mock_id}/finish")
@@ -541,7 +557,7 @@ def test_the_routes_track_once_and_never_for_a_hand_off(p, client):
     age(p, row(p.db, mock_id), svc.LIVE_BUSY_S + 5)
     other = client.post("/agents/interview/mocks", json=COLLEGE).json()["mock"]["id"]
     p.voice.ended(row(p.db, other), call(5) + [{"who": "student", "text": CRISIS}])
-    body = client.post(f"/agents/interview/mocks/{other}/finish").json()
+    body = final(client.post(f"/agents/interview/mocks/{other}/finish"))
     assert body["status"] == "handoff" and body["mock"] is None
     assert [e for e, _ in p.events].count("interview_finished") == 1
 

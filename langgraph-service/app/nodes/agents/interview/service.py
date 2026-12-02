@@ -41,6 +41,18 @@ A mock, start to finish.
 A mock left "live" (the tab closed mid-call) is finished on the student's next
 visit: status() lists it in live_ids and the page calls finish for it.
 
+Poise's screen. finish_mock and retry_feedback take an optional `emit` (the
+router streams them as SSE) and send what Poise really does as it does it:
+checklist lines (fetching the interview, reading it, then feedback.py's
+writing notes, checking each note against the student's words, one more
+read, scoring, and done) and screen events: the transcript as stored
+(screen.transcript), the notes that held up (screen.review) and the rubric
+(screen.scores). Only the student's own page sees them. A mock that is
+settled, pending or refused sends nothing but its answer. The hand-off sends
+nothing of the transcript: the code's crisis screen runs before the
+transcript is shown, and past it the stream only says the interview was
+fetched. A mock given back keeps no transcript, so none is shown either.
+
 Give-backs. A mock goes back when the call never really happened: ElevenLabs
 has no conversation for it NO_CALL_GRACE_S after it started ("no_call"), or
 the student said fewer than REFUND_WORDS words ("too_short"). Each counts
@@ -82,8 +94,9 @@ from typing import Optional
 from app import costs
 from app.db.supabase import get_supabase
 from app.nodes.agents import usage
+from app.nodes.agents import screen
 from app.nodes.agents.interview import elevenlabs, prompts, rules
-from app.nodes.agents.interview.feedback import write_feedback
+from app.nodes.agents.interview.feedback import progress_line, write_feedback
 from app.nodes.agents.names import research_record
 from app.nodes.agents.outreach.service import AgentError
 from app.nodes.agents.registry import get_agent
@@ -105,6 +118,7 @@ LIVE_BUSY_S = 720                    # a live or scoring row younger than this b
 SCORING_STALE_S = 180                # a scoring claim older than this may be taken over
 FEEDBACK_TRIES_MAX = 2               # free retries of the feedback call per mock
 FEEDBACK_DEADLINE = 90.0             # one feedback run: the call, its checks and its one retry
+FINISH_DEADLINE = FEEDBACK_DEADLINE + 60.0  # a whole finish or retry: the fetch, the writes and the feedback
 
 TARGET_MAX = 120
 ROLE_MAX = 120
@@ -144,6 +158,7 @@ GAVE_BACK = "Your mock was given back."
 # refund failed), so a count that drops after a short call is never a surprise.
 KEPT = "It still counted as one of your mocks."
 SERVER_ERROR = "Something went wrong. Try again."
+TIMED_OUT = "Poise took too long on this one. Open the mock again in a minute to see where it landed."
 
 
 # ── Small helpers ─────────────────────────────────────────────────────────────
@@ -595,11 +610,12 @@ def _settled(row: dict) -> dict:
     return _answer(state, row)
 
 
-async def finish_mock(user_id: str, mock_id) -> dict:
+async def finish_mock(user_id: str, mock_id, emit=None) -> dict:
     """Finish a mock: fetch the call, screen it, store it, read it. Idempotent:
     a settled mock comes back as it is, and a mock another request is working
     on comes back "pending". Returns {"status", "mock", "message",
-    "gave_back"}."""
+    "gave_back"}. emit: the progress stream (only the request that claimed
+    the mock sends anything on it)."""
     _require_enabled()
     mock_id = _uuid(mock_id, "not_found", NOT_FOUND)
     row = await asyncio.to_thread(_mock_row, user_id, mock_id)
@@ -611,14 +627,14 @@ async def finish_mock(user_id: str, mock_id) -> dict:
     if not claimed:
         return _answer("pending", row)
     try:
-        return await _finish(user_id, claimed)
+        return await _finish(user_id, claimed, emit)
     except Exception as exc:
         # Unexpected: the claim goes stale and the next visit takes it over.
         logger.error(f"[interview] finishing mock {mock_id} of {user_id} broke: {type(exc).__name__}")
         return _answer("pending", claimed)
 
 
-async def _finish(user_id: str, row: dict) -> dict:
+async def _finish(user_id: str, row: dict, emit=None) -> dict:
     mock_id, stamp = row["id"], row["claimed_at"]
     started = time.monotonic()
 
@@ -630,31 +646,39 @@ async def _finish(user_id: str, row: dict) -> dict:
     stored = _transcript(row.get("transcript"))
     if stored and row.get("student_words") is not None:
         # Stored, and the copy on ElevenLabs deleted: straight on to the feedback.
-        return await _score(user_id, row, stored, started)
+        return await _score(user_id, row, stored, started, emit=emit)
 
+    await progress_line(emit, "fetch", "Fetching your interview", "active")
     try:
         remote = await elevenlabs.fetch_conversation(row["conversation_id"])
     except Exception as exc:
         logger.warning(f"[interview] could not fetch the call of mock {mock_id} for {user_id}: {type(exc).__name__}")
         await asyncio.to_thread(_release, user_id, mock_id, stamp)
+        await progress_line(emit, "fetch", "Couldn't fetch your interview yet", "failed")
         return _answer("pending", row)
 
     since = _since(row)
     if remote is None:
         if rules.refundable(False, since, 0) == "no_call":
+            await progress_line(emit, "fetch", "There was no call to fetch", "failed")
             return await _refund(user_id, row, "no_call", [], None, started)
         await asyncio.to_thread(_release, user_id, mock_id, stamp)
+        await progress_line(emit, "fetch", "Your interview isn't ready yet", "failed")
         return _answer("pending", row)
     if not isinstance(remote, dict) or remote.get("status") in RUNNING:
         await asyncio.to_thread(_release, user_id, mock_id, stamp)
+        await progress_line(emit, "fetch", "Your interview isn't ready yet", "failed")
         return _answer("pending", row)
     ours = _our_agent()
     if (ours and remote.get("agent_id") != ours) or (remote.get("mock_id") not in (None, mock_id)):
         # Not a conversation of this mock: nothing of it is read or kept.
         logger.error(f"[interview] mock {mock_id} of {user_id} points at a conversation that is not its own")
+        await progress_line(emit, "fetch", "Couldn't find this interview's call", "failed")
         done = await asyncio.to_thread(_write, user_id, mock_id, stamp, {
             "status": "no_feedback", "claimed_at": None, "transcript": [], "ended_at": _iso(_now())})
         return _answer("no_feedback", done or row, new=bool(done))
+    # Neutral on purpose: past here the hand-off sends nothing more.
+    await progress_line(emit, "fetch", "Fetched your interview", "done")
 
     transcript = _transcript(remote.get("turns"))
     words = rules.word_count(transcript)
@@ -667,13 +691,13 @@ async def _finish(user_id: str, row: dict) -> dict:
         costs.record_units("interview_voice", "elevenlabs_voice", duration, user_id=user_id)
 
     if rules.refundable(True, since, words) == "too_short":
-        return await _refund(user_id, row, "too_short", transcript, duration, started, words=words)
+        return await _refund(user_id, row, "too_short", transcript, duration, started, words=words, emit=emit)
 
     kept = await _store(user_id, row, transcript, words, duration)
     if not kept:
         await asyncio.to_thread(_release, user_id, mock_id, stamp)
         return _answer("pending", row)
-    return await _score(user_id, kept, transcript, started)
+    return await _score(user_id, kept, transcript, started, emit=emit)
 
 
 async def _store(user_id: str, row: dict, transcript: list[dict], words: int,
@@ -701,7 +725,7 @@ async def _forget_remote(conversation_id) -> None:
 
 
 async def _refund(user_id: str, row: dict, reason: str, transcript: list[dict], duration: Optional[int],
-                  started: float, *, words: int = 0) -> dict:
+                  started: float, *, words: int = 0, emit=None) -> dict:
     """The call never really happened. The reason is written first (under the
     claim), then the mock is given back through mock_back, then the row is
     settled: a refund made here is never made again, whatever fails after it.
@@ -738,7 +762,7 @@ async def _refund(user_id: str, row: dict, reason: str, transcript: list[dict], 
                                                                          "transcript": transcript})
         if not kept:
             return _answer("pending", marked)
-        return await _score(user_id, kept, transcript, started, extra=KEPT)
+        return await _score(user_id, kept, transcript, started, extra=KEPT, emit=emit)
     done = await asyncio.to_thread(_write, user_id, mock_id, stamp, {
         "status": "no_feedback", "refund_reason": None, "claimed_at": None})
     return _answer("no_feedback", done or marked, KEPT, new=bool(done))
@@ -758,12 +782,13 @@ async def _handoff(user_id: str, row: dict, *, remote: bool = True) -> dict:
     return {"status": "handoff", "mock": None, "message": rules.HANDOFF, "gave_back": False, "_new": False}
 
 
-async def _feedback(user_id: str, row: dict, transcript: list[dict], thin: bool) -> Optional[dict]:
+async def _feedback(user_id: str, row: dict, transcript: list[dict], thin: bool, emit=None) -> Optional[dict]:
     """The model call, under its deadline. Its answer, or None when it failed,
     timed out or came back in a shape that cannot be stored."""
     try:
         found = await asyncio.wait_for(write_feedback(
             row.get("mode"), row.get("target"), row.get("role"), row.get("details") or "", transcript, thin=thin,
+            emit=emit,
         ), FEEDBACK_DEADLINE)
     except asyncio.TimeoutError:
         logger.warning(f"[interview] feedback on mock {row['id']} for {user_id} passed {FEEDBACK_DEADLINE:.0f} s")
@@ -782,17 +807,34 @@ async def _feedback(user_id: str, row: dict, transcript: list[dict], thin: bool)
     return {"safety": False, "feedback": found["feedback"], "scores": scores}
 
 
+async def _reading(emit, transcript: list[dict], words: int, *, again: bool) -> None:
+    """The checklist's reading line, and the transcript on Poise's screen. A
+    transcript the code's crisis screen flags is never shown: the feedback
+    graph hands off before any call, and the stream says nothing more."""
+    if emit is None or any(rules.crisis_now(text) for _, text in rules.student_lines(transcript)):
+        return
+    await progress_line(emit, "read", "Reading your interview again" if again else "Reading your interview",
+                        "active")
+    lines = [{"speaker": t.get("who"), "text": t.get("text")} for t in transcript if isinstance(t, dict)]
+    await screen.transcript(emit, "transcript", lines, title="Your interview")
+    await progress_line(emit, "read", f"Read your interview: {words} of your words" if words != 1
+                        else "Read your interview: 1 of your words", "done")
+
+
 async def _score(user_id: str, row: dict, transcript: list[dict], started: float, *,
-                 extra: Optional[str] = None) -> dict:
+                 extra: Optional[str] = None, emit=None, again: bool = False) -> dict:
     """The feedback call and its row: "done", "no_feedback", or the hand-off.
     `extra` is added to the reply's message (KEPT, for a short call that still
-    counted)."""
+    counted). emit: the progress stream; again: a retry (the reading line
+    says so)."""
     mock_id, stamp = row["id"], row["claimed_at"]
     words = rules.word_count(transcript)
     thin = words < SCORE_WORDS
     # Not a word from the student (a short call that still counted): nothing
     # to read, so no call, and the tries are set to the cap so no Retry is offered.
-    found = await _feedback(user_id, row, transcript, thin) if words else None
+    if words:
+        await _reading(emit, transcript, words, again=again)
+    found = await _feedback(user_id, row, transcript, thin, emit) if words else None
     took = time.monotonic() - started
 
     if found and found.get("safety"):
@@ -804,6 +846,7 @@ async def _score(user_id: str, row: dict, transcript: list[dict], started: float
         logger.info(f"[interview] mock {mock_id} of {user_id}: no feedback (try {tries}), {took:.1f} s")
         if not done:
             return _answer("pending", row)
+        await progress_line(emit, "done", "Couldn't write notes this time", "failed")
         return _answer("no_feedback", done, " ".join(m for m in (FEEDBACK_FAILED, extra) if m), new=True)
 
     feedback = dict(found["feedback"])
@@ -815,6 +858,7 @@ async def _score(user_id: str, row: dict, transcript: list[dict], started: float
                 f"scored={found['scores'] is not None}, {took:.1f} s")
     if not done:
         return _answer("pending", row)
+    await progress_line(emit, "done", "Your report is ready", "done")
     return _answer("done", done, extra, new=True)
 
 
@@ -831,9 +875,10 @@ def _claim_retry(user_id: str, mock_id: str, tries: int) -> Optional[dict]:
     )
 
 
-async def retry_feedback(user_id: str, mock_id) -> dict:
+async def retry_feedback(user_id: str, mock_id, emit=None) -> dict:
     """Read a mock again whose feedback could not be written. Free, and capped
-    at FEEDBACK_TRIES_MAX per mock. Returns finish_mock's shape."""
+    at FEEDBACK_TRIES_MAX per mock. Returns finish_mock's shape. Every refusal
+    comes before anything is sent on `emit`."""
     _require_enabled()
     mock_id = _uuid(mock_id, "not_found", NOT_FOUND)
     row = await asyncio.to_thread(_mock_row, user_id, mock_id)
@@ -849,7 +894,7 @@ async def retry_feedback(user_id: str, mock_id) -> dict:
     if not claimed:
         raise AgentError(409, "busy", BUSY)
     try:
-        return await _score(user_id, claimed, transcript, time.monotonic())
+        return await _score(user_id, claimed, transcript, time.monotonic(), emit=emit, again=True)
     except Exception as exc:
         logger.error(f"[interview] retrying mock {mock_id} of {user_id} broke: {type(exc).__name__}")
         return _answer("pending", claimed)

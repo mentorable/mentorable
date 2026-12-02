@@ -36,7 +36,15 @@ away and why. validate checks one reply and keeps it as a candidate when
 anything is left of it (rules.validate_feedback returns None when every note
 and habit was dropped); pick keeps the better candidate (_better), or answers
 the hand-off or None. State keys are declared on FeedbackState. The trace
-list (a debugging side channel, not state) travels in config["configurable"].
+list (a debugging side channel, not state) and the progress stream (`emit`,
+for the student's checklist and Poise's screen) travel in
+config["configurable"], as Talon's do, so there is no checkpointer.
+
+What the stream carries: checklist lines (writing notes, checking each note
+against the student's words, one more read, scoring), the notes that held up
+(screen.review, with how many were thrown out) and the rubric
+(screen.scores). The hand-off sends nothing at all from here: no note, no
+score, no line saying why. A broken stream never stops the run.
 
 No database here, and nothing is looked up. The transcript, the notes and the
 model's replies are never logged: log lines carry counts, the labels of what
@@ -54,7 +62,9 @@ from langgraph.graph import END, START, StateGraph
 import app.llm as llm
 from app import costs
 from app.models import POISE_FEEDBACK_MODEL
+from app.nodes.agents import screen
 from app.nodes.agents.interview import prompts, rules
+from app.nodes.quest.common import clean_text
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +86,56 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 ATTEMPTS = 2                    # the call, and one retry with what was wrong
 
 SAFETY = {"safety": True, "feedback": None, "scores": None}
+
+LABEL_CHARS = 90
+# The rubric's words, as the report shows them (src/lib/interview.js RUBRIC).
+RUBRIC_LABELS = {"examples": "Specific examples", "structure": "Clear structure", "why": "Knows why",
+                 "conversation": "Conversation"}
+
+
+async def progress_line(emit, line_id: str, label: str, status: str) -> None:
+    """Send one checklist line. Never raises: a broken stream never stops the
+    work. (Talon's lives in outreach/research.py, which imports the search
+    modules; nothing of Poise's does.)"""
+    if emit is None:
+        return
+    try:
+        await emit({"type": "progress", "id": line_id, "label": clean_text(label, LABEL_CHARS), "status": status})
+    except Exception as exc:
+        logger.warning(f"[interview_feedback] progress event failed: {type(exc).__name__}")
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def review_notes(feedback: Optional[dict]) -> list[dict]:
+    """The checked notes as the screen shows them: each pinned to the
+    student's own quote, with the question it answered."""
+    out = []
+    if not isinstance(feedback, dict):
+        return out
+    for q in feedback.get("questions") or []:
+        if not isinstance(q, dict):
+            continue
+        for half in (q.get("worked"), q.get("try")):
+            if isinstance(half, dict) and half.get("quote") and half.get("text"):
+                out.append({"quote": half["quote"], "observation": half["text"], "question": q.get("question") or ""})
+    for h in feedback.get("habits") or []:
+        if isinstance(h, dict) and h.get("quote") and h.get("text"):
+            out.append({"quote": h["quote"], "observation": h["text"], "question": ""})
+    return out
+
+
+def score_rows(scores: Optional[dict]) -> list[dict]:
+    """The rubric as the screen shows it, in the report's order."""
+    rows = []
+    for key in rules.RUBRIC:
+        entry = (scores or {}).get(key)
+        if isinstance(entry, dict) and entry.get("score") is not None:
+            rows.append({"label": RUBRIC_LABELS.get(key, key), "score": entry.get("score"),
+                         "note": entry.get("reason") or ""})
+    return rows
 
 
 def _reasons(dropped: list[dict]) -> Counter:
@@ -151,7 +211,7 @@ def _better(a: Optional[tuple], b: Optional[tuple]) -> Optional[tuple]:
 
 
 async def write_feedback(mode, target, role, details, transcript, *, thin: bool,
-                         trace: Optional[list] = None) -> Optional[dict]:
+                         trace: Optional[list] = None, emit=None) -> Optional[dict]:
     """Notes and scores for one mock. Returns
       {"safety": False, "feedback": dict, "scores": dict | None}   checked, in the stored shapes
       {"safety": True, "feedback": None, "scores": None}           the student is in danger now
@@ -162,11 +222,12 @@ async def write_feedback(mode, target, role, details, transcript, *, thin: bool,
     thin: the student said under rules.SCORE_WORDS words; no rubric is asked
     for or kept. trace, when a list is passed, collects each attempt's raw
     reply and what the code dropped (for scripts/check_interview.py; the
-    service never passes it)."""
+    service never passes it). emit, when given, gets the checklist lines and
+    the screen events (see the module docstring)."""
     try:
         state: FeedbackState = {"mode": mode, "target": target, "role": role, "details": details,
                                 "transcript": transcript, "thin": bool(thin)}
-        out = await FEEDBACK_GRAPH.ainvoke(state, config={"configurable": {"trace": trace}})
+        out = await FEEDBACK_GRAPH.ainvoke(state, config={"configurable": {"trace": trace, "poise": {"emit": emit}}})
         return out.get("result")
     except Exception as exc:
         # The type only: an error raised around a prompt can carry the transcript.
@@ -201,6 +262,10 @@ def _trace(config) -> Optional[list]:
     return (config or {}).get("configurable", {}).get("trace")
 
 
+def _emit(config):
+    return ((config or {}).get("configurable", {}).get("poise") or {}).get("emit")
+
+
 async def crisis_check(state: FeedbackState, config) -> dict:
     """The hand-off before any call. Otherwise the prompt, built once."""
     if _crisis(state.get("transcript")):
@@ -227,14 +292,28 @@ async def _ask(state: FeedbackState, correction: str) -> dict:
 
 
 async def call(state: FeedbackState, config) -> dict:
-    return await _ask(state, "")
+    emit = _emit(config)
+    await progress_line(emit, "notes", "Writing notes on your answers", "active")
+    out = await _ask(state, "")
+    if out.get("unavailable"):
+        await progress_line(emit, "notes", "Couldn't reach the notes just now", "failed")
+    else:
+        await progress_line(emit, "notes", "Wrote notes on your answers", "done")
+    return out
 
 
 async def retry(state: FeedbackState, config) -> dict:
     """The one retry: the same call, told what was thrown away and why."""
+    emit = _emit(config)
+    await progress_line(emit, "notes-2", "Reading it once more, with what didn't hold up", "active")
     fix = prompts.correction(dict(_reasons(state.get("dropped") or [])),
                              unreadable=state.get("checked") is None)
-    return await _ask(state, fix)
+    out = await _ask(state, fix)
+    if out.get("unavailable"):
+        await progress_line(emit, "notes-2", "Couldn't read it again just now", "failed")
+    else:
+        await progress_line(emit, "notes-2", "Read it once more", "done")
+    return out
 
 
 def after_call(state: FeedbackState, config) -> str:
@@ -249,6 +328,9 @@ async def validate(state: FeedbackState, config) -> dict:
         logger.info("[interview_feedback] hand-off from the model's flag")
         return {"handoff": True}
     attempt = state.get("attempt", 0)
+    emit = _emit(config)
+    line = "check" if attempt <= 1 else f"check-{attempt}"
+    await progress_line(emit, line, "Checking each note against your words", "active")
     dropped: list[dict] = []
     checked = await asyncio.to_thread(rules.validate_feedback, raw, state.get("transcript"),
                                       thin=state.get("thin", False), dropped=dropped)
@@ -264,8 +346,17 @@ async def validate(state: FeedbackState, config) -> dict:
     if trace is not None:
         trace.append({"attempt": attempt, "raw": raw, "dropped": dropped, "usable": checked is not None})
     answers = list(state.get("answers") or [])
+    thrown = sum(_reasons(dropped).values())
     if checked is not None:
         answers.append(checked)
+        notes = review_notes(checked[0])
+        await screen.review(emit, "review" if attempt <= 1 else f"review-{attempt}", notes,
+                            title="Notes that held up", dropped=thrown)
+        kept = len(checked[0]["questions"]) + len(checked[0]["habits"])
+        label = f"Kept {_plural(kept, 'note')}" + (f", left out {thrown}" if thrown else "")
+        await progress_line(emit, line, label, "done")
+    else:
+        await progress_line(emit, line, "None of those notes held up", "failed")
     return {"checked": checked, "dropped": dropped, "answers": answers}
 
 
@@ -289,6 +380,15 @@ async def pick(state: FeedbackState, config) -> dict:
     if best is None:
         return {"result": None}
     feedback, scores = best
+    emit = _emit(config)
+    if scores is not None:
+        await progress_line(emit, "scores", "Scoring each part of the rubric", "active")
+        await screen.scores(emit, "scores", score_rows(scores), title="Practice scores")
+        await progress_line(emit, "scores", "Scored each part of the rubric", "done")
+    elif state.get("thin", False):
+        await progress_line(emit, "scores", "Too few words to score this time", "done")
+    else:
+        await progress_line(emit, "scores", "Couldn't keep the scores this time", "failed")
     return {"result": {"safety": False, "feedback": feedback, "scores": scores}}
 
 

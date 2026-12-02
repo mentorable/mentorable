@@ -6,6 +6,9 @@ import { POISE_LINES } from "../lib/agents/registry.js";
 import { deleteMock, getMock } from "../lib/interview.js";
 import { MascotSays } from "../components/agents/SpeechBubble.jsx";
 import { HandoffPanel } from "../components/agents/interview/CallStage.jsx";
+import PoiseAtWork from "../components/agents/interview/PoiseAtWork.jsx";
+import { mergeProgress } from "../components/agents/outreach/ProgressChecklist.jsx";
+import { mergeScreen } from "../components/agents/screen/screenModel.js";
 import { PoiseLine } from "../components/agents/interview/MarshScene.jsx";
 import NoteList from "../components/agents/interview/NoteList.jsx";
 import ScoreGrid from "../components/agents/interview/ScoreGrid.jsx";
@@ -36,12 +39,14 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 //
 // A mock whose notes could not be written shows its transcript and a "Try
 // again" while tries remain (free, two per mock). One that was given back
-// shows its transcript only.
+// shows its transcript only. A retry (or Check again on a mock still being
+// read) streams Poise's work, shown by PoiseAtWork in place of the report
+// until it answers; a hand-off clears it with everything else.
 
 const REAL_API = {
   requireUser, getMock, deleteMock, takeNote,
-  feedback: (id) => agentsApi.interviewFeedback(id),
-  finish: (id) => agentsApi.interviewFinish(id),
+  feedback: (id, onEvent) => agentsApi.interviewFeedback(id, onEvent),
+  finish: (id, onEvent) => agentsApi.interviewFinish(id, onEvent),
 };
 
 const h2 = { margin: 0, fontFamily: SANS, fontSize: "1.3rem", fontWeight: 800, color: TEXT, letterSpacing: "-0.01em", lineHeight: 1.3 };
@@ -62,6 +67,8 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(null);
+  const [lines, setLines] = useState([]);             // Poise's checklist during a retry (mergeProgress)
+  const [shots, setShots] = useState([]);             // Poise's screen during a retry (mergeScreen)
   const alive = useRef(true);
   const noted = useRef(false);
   const backTo = useRef(null);         // the quote that led into the transcript
@@ -114,11 +121,19 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
     el.focus({ preventScroll: true });
   };
 
+  const onEvent = useCallback((ev) => {
+    if (!alive.current) return;
+    setLines((prev) => mergeProgress(prev, ev));
+    setShots((prev) => mergeScreen(prev, ev));
+  }, []);
+
   /** Settle on what a finish or a retry answered. */
   const settle = async (res) => {
     if (res?.status === "handoff") {
       setMock(null);
       setHighlight(null);
+      setLines([]);
+      setShots([]);
       setHandoff(res.message || "");
       setPhase("handoff");
       return true;
@@ -141,9 +156,9 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
 
   const retry = async () => {
     if (retrying) return;
-    setRetrying(true); setRetryNote(null);
+    setRetrying(true); setRetryNote(null); setLines([]); setShots([]);
     try {
-      const res = await api.feedback(mockId);
+      const res = await api.feedback(mockId, onEvent);
       if (!alive.current) return;
       await settle(res);
       if (!alive.current) return;
@@ -166,9 +181,9 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
 
   const checkAgain = async () => {
     if (checking) return;
-    setChecking(true); setRetryNote(null);
+    setChecking(true); setRetryNote(null); setLines([]); setShots([]);
     try {
-      const res = await api.finish(mockId);
+      const res = await api.finish(mockId, onEvent);
       if (!alive.current) return;
       const moved = await settle(res);
       if (alive.current && !moved) setRetryNote({ text: "Poise is still reading. Try again in a minute.", tone: "warn", signIn: false });
@@ -255,7 +270,9 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
       onBack={backTo.current ? back : undefined} />
   );
 
-  const says = unfinished ? null
+  // Poise's work, once a retry or a check has sent something: it stands in for the report until the answer.
+  const working = (retrying || checking) && (lines.length > 0 || shots.length > 0);
+  const says = unfinished || working ? null
     : status === "refunded" ? (typeof POISE_LINES?.refunded === "function" ? POISE_LINES.refunded(mock.refund_reason) : null)
     : status === "no_feedback" ? (turns.length ? (canRetry ? POISE_LINES?.noFeedback : POISE_LINES?.noFeedbackFinal) : POISE_LINES?.kept)
     : POISE_LINES?.reportHello;
@@ -290,7 +307,13 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
         </div>
       )}
 
-      {unfinished && (
+      {working && (
+        <div style={{ maxWidth: 900, marginBottom: 20 }}>
+          <PoiseAtWork lines={lines} shots={shots} running isMobile={isMobile} onLeave={goHome} />
+        </div>
+      )}
+
+      {unfinished && !working && (
         <Card as="section" aria-labelledby="pi-rep-wait" style={{ maxWidth: 760, marginBottom: 20 }}>
           <h2 id="pi-rep-wait" style={h2}>Poise is still reading this one</h2>
           <p style={{ margin: "8px 0 0", fontFamily: SANS, fontSize: "1rem", fontWeight: 500, color: TEXT_MID, lineHeight: 1.6 }}>
@@ -300,7 +323,7 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
         </Card>
       )}
 
-      {canRetry && (
+      {canRetry && !working && (
         <div style={{ maxWidth: 760, marginBottom: 20 }}>
           <Button kind="primary" busy={retrying} onClick={retry}>
             {retrying ? "Poise is reading..." : "Try again"}
@@ -319,7 +342,7 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
         )}
       </div>
 
-      {status === "done" ? (
+      {working ? null : status === "done" ? (
         <>
           <ScoreGrid scores={mock.scores} mode={mock.mode} />
           <p style={{ display: "flex", alignItems: "flex-start", gap: 8, margin: "26px 0 18px", fontFamily: SANS, fontSize: "1rem",

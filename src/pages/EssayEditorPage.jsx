@@ -8,6 +8,8 @@ import {
   loadVersion, openNotes, saveEssay, saveResponses, wordBounds,
 } from "../lib/essay.js";
 import { MascotSays } from "../components/agents/SpeechBubble.jsx";
+import { mergeProgress } from "../components/agents/outreach/ProgressChecklist.jsx";
+import { mergeScreen } from "../components/agents/screen/screenModel.js";
 import AskStatus from "../components/agents/essay/editor/AskStatus.jsx";
 import DraftPaper from "../components/agents/essay/editor/DraftPaper.jsx";
 import OpenDocSheet from "../components/agents/essay/editor/OpenDocSheet.jsx";
@@ -60,14 +62,15 @@ const REAL_API = {
   requireUser, loadEssay, loadVersion, saveEssay, essayStamp, deleteEssay, deleteVersion, deleteReview, saveResponses,
   status: () => agentsApi.essayStatus(),
   snapshot: (id) => agentsApi.essaySnapshot(id),
-  review: (id) => agentsApi.essayReview(id),
+  /** Streams: Quill's checklist and screen go to onEvent as they come. */
+  review: (id, onEvent) => agentsApi.essayReview(id, onEvent),
   openGoogleDoc: (url) => agentsApi.essayOpenGoogleDoc(url),
 };
 
 // Refusals after which a review may have landed anyway (the answer was lost on
 // the way back, an earlier ask is still being read, or another tab asked): the
 // page reads the essay's reviews again before believing them.
-const UNSURE = new Set(["", "network", "busy", "unchanged", "server_error", "error"]);
+const UNSURE = new Set(["", "network", "stream_lost", "busy", "unchanged", "server_error", "error"]);
 // After "the connection dropped" or "already reading", Quill may still finish:
 // look again every so often for a couple of minutes.
 const WATCH_EVERY_MS = 10000;
@@ -153,6 +156,8 @@ export default function EssayEditorPage({ navigate, essayId, api = REAL_API }) {
   const [bodies, setBodies] = useState({});            // version id -> { state: "loading" | "ready" | "gone" | "error", body }
   const [view, setView] = useState(WRITE);             // WRITE, or { name: "review", id, note }
   const [reviewing, setReviewing] = useState(false);
+  const [reviewLines, setReviewLines] = useState([]);  // Quill's checklist while it reads (mergeProgress)
+  const [reviewShots, setReviewShots] = useState([]);  // Quill's screen while it reads (mergeScreen)
   const [askError, setAskError] = useState(null);      // { text, signIn }
   const [handoff, setHandoff] = useState(null);        // the server's hand-off message
   const [drawerOpen, setDrawerOpen] = useState(false); // the saved versions
@@ -618,6 +623,8 @@ export default function EssayEditorPage({ navigate, essayId, api = REAL_API }) {
   const askReview = async () => {
     if (reviewing || block) return;
     setReviewing(true);
+    setReviewLines([]);
+    setReviewShots([]);
     setAskError(null);
     setHandoff(null);
     clearInterval(watchTimer.current);
@@ -635,7 +642,11 @@ export default function EssayEditorPage({ navigate, essayId, api = REAL_API }) {
       }
       setAskError(null);
       askedBody = current().body;
-      const res = await api.review(essayId);
+      const res = await api.review(essayId, (ev) => {
+        if (!alive.current) return;
+        setReviewLines((prev) => mergeProgress(prev, ev));
+        setReviewShots((prev) => mergeScreen(prev, ev));
+      });
       if (!alive.current) return;
       applyUsage(res?.usage);
       if (res?.type === "handoff") {
@@ -662,7 +673,7 @@ export default function EssayEditorPage({ navigate, essayId, api = REAL_API }) {
         if (!alive.current) return;
         const fresh = found?.reviews.find((r) => !known.has(r.id));
         if (fresh) { arrive(fresh, askedBody); return; }
-        if (code === "network" || code === "busy") watchForReview(known);
+        if (code === "network" || code === "stream_lost" || code === "busy") watchForReview(known);
       }
       setAskError({ text: code === "unchanged" ? ALREADY_READ : essayErrorMessage(e), signIn: needsSignIn(e) });
     } finally {
@@ -1028,7 +1039,7 @@ export default function EssayEditorPage({ navigate, essayId, api = REAL_API }) {
           notesCount={newest ? openNotes(newest).length : 0} notesOpen={notesOpen} onNotes={() => setNotesOpen(true)}
           onAsk={askReview} onBlocked={() => { if (block) notify(block.text); }} askRef={askRef} />
         <AskStatus line={quillLine} speaks={quillSpeaks} block={block} budget={reviewsBudget} reviewing={reviewing}
-          error={askError} handoff={handoff} handoffRef={handoffRef} onDismissError={() => setAskError(null)}
+          lines={reviewLines} shots={reviewShots} isMobile={isMobile} error={askError} handoff={handoff} handoffRef={handoffRef} onDismissError={() => setAskError(null)}
           onSignIn={() => navigate?.("/auth")} onCloseHandoff={() => { focusAfter.current = "ask"; setHandoff(null); }} />
         <div style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
           <PromptPanel essay={live} locked={gone} onChange={(patch) => { edit(patch); saveNow(); }} />
