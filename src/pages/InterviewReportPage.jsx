@@ -121,7 +121,12 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
     try { el.scrollIntoView({ block: "start", behavior: scrollBehavior() }); } catch { /* old browsers */ }
     el.focus({ preventScroll: true });
   }, [finished]);
-  const seeReport = () => { toReport.current = true; setFinished(false); };
+  // The report is what the button shows; a "ready below" notice would only repeat it.
+  const seeReport = () => {
+    toReport.current = true;
+    setFinished(false);
+    setRetryNote((n) => (n?.tone === "info" ? null : n));
+  };
 
   const jump = (turn, quote) => {
     if (!Number.isInteger(turn)) return;
@@ -176,7 +181,8 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
       const res = await api.feedback(mockId, onEvent);
       if (!alive.current) return;
       await settle(res);
-      if (alive.current && res?.status !== "handoff") setFinished(true);
+      // Only a run that wrote the report keeps Poise's finished screen; one without notes goes back to the page.
+      if (alive.current && res?.status === "done") setFinished(true);
       if (!alive.current) return;
       if (res?.status === "no_feedback") {
         setRetryNote({ text: res.message || "Poise still couldn't write the notes.", tone: "warn", signIn: false });
@@ -202,7 +208,7 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
       const res = await api.finish(mockId, onEvent);
       if (!alive.current) return;
       const moved = await settle(res);
-      if (alive.current && moved && res?.status !== "handoff") setFinished(true);
+      if (alive.current && moved && res?.status === "done") setFinished(true);
       if (alive.current && !moved) setRetryNote({ text: "Poise is still reading. Try again in a minute.", tone: "warn", signIn: false });
     } catch (e) {
       if (alive.current) setRetryNote({ text: interviewErrorMessage(e), tone: "warn", signIn: needsSignIn(e) });
@@ -353,7 +359,7 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
         </div>
       )}
       <div aria-live="polite" style={{ maxWidth: 760 }}>
-        {retryNote && (
+        {retryNote && !(working && retryNote.tone === "info") && (
           <Notice tone={retryNote.tone} onDismiss={() => setRetryNote(null)} style={{ marginBottom: 20 }}
             action={retryNote.signIn ? <Button kind="secondary" onClick={() => navigate?.("/auth")}>Sign in again</Button> : null}>
             {retryNote.text}

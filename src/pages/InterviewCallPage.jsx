@@ -144,7 +144,8 @@ export default function InterviewCallPage({ navigate, mockId, api = REAL_API, us
             holdNote(mockId, res.message);
             // Watched Poise work: its finished screen stays, with "See your report".
             // Nothing streamed (a mock already read): straight to the report, as before.
-            if (sawWork.current) { setPhase("read"); return; }
+            // A report with notes only: one Poise couldn't write goes straight to the page that says so.
+            if (sawWork.current && state === "done") { setPhase("read"); return; }
             navigate?.(reportPath(mockId), { replace: true });
             return;
           }
