@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { requireUser } from "../lib/auth.js";
 import { agentsApi, interviewErrorMessage, needsSignIn } from "../lib/agentsApi.js";
 import { POISE_LINES } from "../lib/agents/registry.js";
@@ -95,6 +96,15 @@ export default function InterviewHomePage({ navigate, api = REAL_API }) {
   const [handoff, setHandoff] = useState(null);       // a hand-off found while finishing an old call
   const [toast, setToast] = useState(null);
   const [announce, setAnnounce] = useState("");
+  // A mock the chat advisor set up (suggest_mock): /agents/interview?mode=&target=&role=,
+  // the names start_mock's body uses. Read once; it only fills the setup sheet.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [prefill] = useState(() => {
+    const mode = searchParams.get("mode");
+    if (mode !== "college" && mode !== "internship") return null;
+    return { mode, target: searchParams.get("target") || "", role: mode === "internship" ? searchParams.get("role") || "" : "" };
+  });
+  const prefillOpened = useRef(false);
   const alive = useRef(true);
   const toastTimer = useRef(null);
   const finishing = useRef(false);
@@ -239,6 +249,16 @@ export default function InterviewHomePage({ navigate, api = REAL_API }) {
         if (alive.current) setColleges([]);
       });
   };
+
+  // Open the sheet filled in once the page knows a mock can start, then drop
+  // the setup from the address so a refresh or a back press does not reopen it.
+  useEffect(() => {
+    if (!prefill || prefillOpened.current || phase !== "ready" || !userId || statusState === "loading") return;
+    prefillOpened.current = true;
+    setSearchParams({}, { replace: true });
+    if (canStart) openSheet();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefill, phase, userId, statusState, canStart]);
 
   const signInAction = <Button kind="secondary" onClick={() => navigate?.("/auth")}>Sign in again</Button>;
 
@@ -408,7 +428,7 @@ export default function InterviewHomePage({ navigate, api = REAL_API }) {
         isMobile={isMobile} sidebar={SIDEBAR_WIDTH} />
 
       <SetupSheet open={sheetOpen} onClose={() => { if (!starting) setSheetOpen(false); }} onStart={start}
-        colleges={colleges} busy={starting} error={startError} />
+        colleges={colleges} busy={starting} error={startError} initial={prefill} />
     </div>
   );
 }

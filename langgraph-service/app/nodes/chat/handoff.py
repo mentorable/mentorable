@@ -1,33 +1,42 @@
 """
-The chat advisor handing work to another agent. Beaker (outreach) is the
-first: the advisor calls start_outreach, the chat graph routes to the beaker
-node, and Beaker runs exactly as it does from the Agents page (the same
-service, the same try and search budgets, the same refunds), streaming its
-checklist into the chat reply.
+The chat advisor handing work to another agent. The advisor calls a hand-off
+tool, the chat graph routes the turn to the handoff node, and the agent runs
+exactly as it does from the Agents page (the same service, the same budgets,
+the same refunds), streaming its checklist into the chat reply.
 
-What chat can and cannot do here:
-- Start an outreach: a shortlist for a goal, or research and a draft for a
-  named person. It lands on the student's outreach board.
-- Never send. Sending is the student's press on the review page, from their
-  own Gmail. No chat tool sends anything.
-- One hand-off per reply (state["handoffs"]), so one message cannot spend both
-  of a student's tries.
+The hand-offs, one table entry each (HANDOFFS, keyed by tool name):
+- start_outreach (Beaker): a shortlist for a goal, or research and a draft for
+  a named person. It lands on the student's outreach board. Never sends:
+  sending is the student's press on the review page, from their own Gmail.
+- start_finder (Talon): one find, searched and checked, onto the student's
+  Talon board. The advisor is told how many listings landed and their names,
+  never their text.
+- find_essay_topics (Quill): one read of the record for areas to write about,
+  onto Quill's ideas board. The advisor is told the area names only, and the
+  prompt says never to draft an essay off them.
+- suggest_mock (Poise): a link to Poise's setup sheet, filled in with the
+  interview's kind, school or organization and role. No service call and
+  nothing spent: the mock is started, and spent, by the student on that page.
 
-A run Beaker has started finishes even if the student leaves the chat
-mid-reply: it is a shielded task, as on the Agents page (routers/agents.py),
-so a closed tab never leaves a try half spent.
+One hand-off per reply across all agents (state["handoffs"]), so one message
+cannot spend two units. A paid run finishes even if the student leaves the
+chat mid-reply: it is a shielded task, as on the Agents page
+(routers/agents.py), so a closed tab never leaves a unit half spent.
 
 Writer events (app/main.py passes any {"event": ...} chunk through as SSE):
-  {"event": "agent_progress", "agent": "outreach", "progress": {...}}   a checklist line
-  {"event": "agent_screen", "agent": "outreach", "screen": {...}}       what Beaker is looking at (agents/screen.py)
-  {"event": "outreach_started", "outcome": ..., "link": ..., ...}       how it ended
+  {"event": "agent_progress", "agent": ..., "progress": {...}}   a checklist line
+  {"event": "agent_screen", "agent": ..., "screen": {...}}       what the agent is looking at (agents/screen.py)
+  {"event": "outreach_started", "outcome": ..., "link": ..., ...}   how a Beaker run ended (unchanged)
+  {"event": "agent_started", "agent": ..., "outcome": ..., "link": ..., ...}   how any other hand-off ended
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-from typing import Optional
+from dataclasses import dataclass
+from typing import Awaitable, Callable, Optional
+from urllib.parse import urlencode
 
 from langgraph.config import get_stream_writer
 
@@ -37,12 +46,37 @@ from app.state import StudentState
 
 logger = logging.getLogger(__name__)
 
-START_OUTREACH = "start_outreach"
 MAX_HANDOFFS = 1
+
+START_OUTREACH = "start_outreach"
+START_FINDER = "start_finder"
+FIND_ESSAY_TOPICS = "find_essay_topics"
+SUGGEST_MOCK = "suggest_mock"
+
 PURPOSES = ["research", "informational", "internship", "mentorship"]
 VOICES = ["formal", "warm", "direct", "humble"]
 BOARD = "/agents/outreach"
 NEW = "/agents/outreach/new"
+FINDER_BOARD = "/agents/finder"
+ESSAY_HOME = "/agents/essay"
+INTERVIEW_HOME = "/agents/interview"
+
+# Talon's brief, as finder/service.py _brief reads it (finder/rules.py holds
+# the same lists; spelled out here so the tool schema needs no import).
+FINDER_LANES = ["scholarship", "activity"]
+FINDER_CITIZENSHIP = ["citizen", "permanent_resident", "other", "unsure"]
+FINDER_BUDGETS = ["free", "under_500", "any"]
+FINDER_TRAVEL = ["local", "online", "anywhere"]
+FINDER_WHEN = ["summer", "school_year", "any"]
+FINDER_EFFORT = ["quick", "any"]
+FINDER_CHIPS = ["first_gen", "low_income", "military_family", "disability", "lgbtq", "hispanic_latino", "black",
+                "asian_pacific", "native", "mena", "faith"]
+NAMES_MAX = 8
+
+# Poise's setup, as interview/service.py _start_fields reads it.
+MOCK_MODES = ["college", "internship"]
+MOCK_TARGET_MAX = 120
+MOCK_ROLE_MAX = 120
 
 START_OUTREACH_TOOL = {
     "name": START_OUTREACH,
@@ -69,29 +103,117 @@ START_OUTREACH_TOOL = {
     },
 }
 
+START_FINDER_TOOL = {
+    "name": START_FINDER,
+    "description": (
+        "Hand this to Talon, the opportunity finder, which searches the web for real scholarships or activities "
+        "(summer programs, competitions, research and internship programs, volunteering), checks each one on the "
+        "provider's own page, and puts the ones that fit on the student's Talon board. Spends one of their Talon "
+        "finds. Use it only after the student has said yes to starting it. You get back how many it found and "
+        "their names; the details are on their board."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "lane": {"type": "string", "enum": FINDER_LANES, "description": "scholarship, or activity for anything else."},
+            "want": {"type": "string", "description": "What they are looking for, in their words, 8 to 300 characters."},
+            "interests": {"type": "array", "items": {"type": "string"},
+                          "description": "Up to 5 short interests in their own words, from what they said or their record."},
+            "state": {"type": "string", "description": "Their US state, if known. Otherwise empty."},
+            "grade": {"type": "integer", "description": "Their grade, 9 to 12, if known."},
+            "citizenship": {"type": "string", "enum": FINDER_CITIZENSHIP,
+                            "description": "Only if the student told you in this conversation. Otherwise unsure."},
+            "budget": {"type": "string", "enum": FINDER_BUDGETS, "description": "Activities only: what it may cost. any if they did not say."},
+            "travel": {"type": "string", "enum": FINDER_TRAVEL, "description": "Activities only: where. anywhere if they did not say."},
+            "when": {"type": "string", "enum": FINDER_WHEN, "description": "Activities only: when. any if they did not say."},
+            "effort": {"type": "string", "enum": FINDER_EFFORT,
+                       "description": "Scholarships only: quick for short applications. any if they did not say."},
+            "chips": {"type": "array", "items": {"type": "string", "enum": FINDER_CHIPS},
+                      "description": ("Eligibility groups to search for, only ones the student said apply to them and "
+                                      "asked to include. Never guess one. Usually empty.")},
+        },
+        "required": ["lane", "want"],
+    },
+}
 
-def handoff_tools() -> list[dict]:
-    """The hand-off tools on offer: Beaker's, while Beaker is switched on."""
-    try:
-        return [START_OUTREACH_TOOL] if get_agent("outreach").enabled else []
-    except KeyError:
-        return []
+FIND_ESSAY_TOPICS_TOOL = {
+    "name": FIND_ESSAY_TOPICS,
+    "description": (
+        "Hand this to Quill, the essay owl, which reads the student's record for a few areas of their life worth "
+        "writing about and puts them on Quill's ideas board, each with questions to think over. Spends one of their "
+        "Quill topic searches. Use it only after the student has said yes. You get back the area names. Quill "
+        "never writes essays, and neither do you: never draft or outline an essay from these."
+    ),
+    "input_schema": {"type": "object", "properties": {}},
+}
 
-
-def wants_handoff(state: StudentState) -> bool:
-    """The advisor's last turn asked for a hand-off this reply still has room for."""
-    if state.get("handoffs", 0) >= MAX_HANDOFFS:
-        return False
-    content = (state.get("messages") or [{}])[-1].get("content")
-    if not isinstance(content, list):
-        return False
-    return any(isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == START_OUTREACH
-               for b in content)
+SUGGEST_MOCK_TOOL = {
+    "name": SUGGEST_MOCK,
+    "description": (
+        "Show the student a card that opens Poise, the interview heron, with a practice interview set up: a college "
+        "interview for a school, or an internship interview for an organization and role. Free: nothing is spent "
+        "here. The student starts the mock themselves on that page, which uses one of their mocks then."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "mode": {"type": "string", "enum": MOCK_MODES, "description": "college or internship."},
+            "target": {"type": "string", "description": "The school or organization, if known. Otherwise empty."},
+            "role": {"type": "string", "description": "Internship only: the role or program, if known. Otherwise empty."},
+        },
+        "required": ["mode"],
+    },
+}
 
 
 def _text(value, limit: int) -> str:
     return " ".join(value.split())[:limit] if isinstance(value, str) else ""
 
+
+def _pick(value, allowed, default: str) -> str:
+    return value if isinstance(value, str) and value in allowed else default
+
+
+# Runs started from chat, kept until they finish (see the docstring).
+_RUNS: set[asyncio.Task] = set()
+
+
+async def _shielded(work) -> dict:
+    task = asyncio.ensure_future(work)
+    _RUNS.add(task)
+    task.add_done_callback(_RUNS.discard)
+    return await asyncio.shield(task)
+
+
+def _emitter(agent: str, writer):
+    """The service's emit, turned into the chat's writer events for this agent."""
+    async def emit(event: dict):
+        if isinstance(event, dict) and event.get("type") == "progress":
+            writer({"event": "agent_progress", "agent": agent, "progress": event})
+        elif isinstance(event, dict) and event.get("type") == "screen":
+            writer({"event": "agent_screen", "agent": agent, "screen": event})
+    return emit
+
+
+def _refused(agent: str, link: str, exc, writer) -> dict:
+    """An AgentError from the agent's service: said plainly to the advisor and on the card."""
+    writer({"event": "agent_started", "agent": agent, "outcome": "error", "link": link, "message": exc.message})
+    return {"success": False, "outcome": "refused", "error": exc.code, "message": exc.message}
+
+
+def _broke(agent: str, name: str, link: str, user_id: str, writer) -> dict:
+    logger.exception(f"[chat] {name} hand-off failed for {user_id}")
+    message = f"{name} could not finish this one."
+    writer({"event": "agent_started", "agent": agent, "outcome": "error", "link": link, "message": message})
+    return {"success": False, "outcome": "error", "message": message}
+
+
+def _capture(user_id: str, agent: str, outcome) -> None:
+    posthog_client.capture("agent_started_via_chat", distinct_id=user_id,
+                           properties={"agent": agent, "outcome": outcome})
+
+
+# ── Beaker ────────────────────────────────────────────────────────────────────
 
 def _body(args: dict) -> tuple[str, dict]:
     """("shortlist" or "draft", the request body Beaker's service takes)."""
@@ -108,19 +230,8 @@ def _body(args: dict) -> tuple[str, dict]:
     return "shortlist", {"goal": _text(args.get("goal"), 1000)}
 
 
-# Runs Beaker started from chat, kept until they finish (see the docstring).
-_RUNS: set[asyncio.Task] = set()
-
-
-async def _shielded(work) -> dict:
-    task = asyncio.ensure_future(work)
-    _RUNS.add(task)
-    task.add_done_callback(_RUNS.discard)
-    return await asyncio.shield(task)
-
-
 def _summary(final: dict) -> tuple[dict, Optional[dict]]:
-    """(the tool result the advisor reads, the event the page shows)."""
+    """Beaker's ending: (the tool result the advisor reads, the event the page shows)."""
     kind = final.get("type")
     if kind == "draft":
         contact = final.get("contact") or {}
@@ -157,12 +268,7 @@ async def start_outreach(user_id: str, args: dict, writer) -> dict:
         return {"success": False, "error": "bad_goal",
                 "message": "Give either the person's name, or a goal of at least a sentence saying who to reach and why."}
 
-    async def emit(event: dict):
-        if isinstance(event, dict) and event.get("type") == "progress":
-            writer({"event": "agent_progress", "agent": "outreach", "progress": event})
-        elif isinstance(event, dict) and event.get("type") == "screen":
-            writer({"event": "agent_screen", "agent": "outreach", "screen": event})
-
+    emit = _emitter("outreach", writer)
     run = beaker.shortlist(user_id, body, emit) if mode == "shortlist" else beaker.draft(user_id, body, emit)
     try:
         final = await _shielded(run)
@@ -183,27 +289,182 @@ async def start_outreach(user_id: str, args: dict, writer) -> dict:
     return result
 
 
-async def beaker(state: StudentState) -> StudentState:
-    """The chat graph's hand-off node: run start_outreach (once), and answer the
-    turn's other tool calls the way the tools node would."""
+# ── Talon ─────────────────────────────────────────────────────────────────────
+
+def _finder_body(args: dict) -> dict:
+    """The request body Talon's find takes. Only the keys service._brief
+    reads; it checks and clamps every one of them again."""
+    lane = _pick(args.get("lane"), FINDER_LANES, "scholarship")
+    interests = [_text(i, 60) for i in args.get("interests") or [] if isinstance(i, str)] \
+        if isinstance(args.get("interests"), list) else []
+    chips = [c for c in args.get("chips") or [] if c in FINDER_CHIPS] if isinstance(args.get("chips"), list) else []
+    grade = args.get("grade")
+    return {
+        "lane": lane, "want": _text(args.get("want"), 300), "interests": [i for i in interests if i][:5],
+        "state": _text(args.get("state"), 40), "citizenship": _pick(args.get("citizenship"), FINDER_CITIZENSHIP, "unsure"),
+        "grade": grade if isinstance(grade, int) and not isinstance(grade, bool) else None,
+        "budget": _pick(args.get("budget"), FINDER_BUDGETS, "any"),
+        "travel": _pick(args.get("travel"), FINDER_TRAVEL, "anywhere"),
+        "when": _pick(args.get("when"), FINDER_WHEN, "any"),
+        "effort": _pick(args.get("effort"), FINDER_EFFORT, "any"),
+        "chips": chips,
+    }
+
+
+def _finder_summary(final: dict) -> tuple[dict, dict]:
+    """Talon's ending: the count and the names of what landed, never the listings' text."""
+    if final.get("type") == "results":
+        items = [i for i in (final.get("items") or []) if isinstance(i, dict)]
+        names = [_text(i.get("title"), 120) for i in items if _text(i.get("title"), 120)][:NAMES_MAX]
+        lane = (final.get("search") or {}).get("lane")
+        return ({"success": True, "outcome": "results", "lane": lane, "count": len(items), "names": names,
+                 "note": ("These are on their Talon board, each checked against its own page. Tell them in a "
+                          "sentence or two what Talon found and that the card below opens the board. Do not list "
+                          "deadlines, amounts or eligibility from memory: the board has what each page said.")},
+                {"event": "agent_started", "agent": "finder", "outcome": "results", "link": FINDER_BOARD,
+                 "count": len(items), "names": names, "lane": lane})
+    message = final.get("message") or "Talon could not finish this one."
+    return ({"success": False, "outcome": "error", "error": final.get("error"), "message": message,
+             "find_given_back": bool(final.get("refunded"))},
+            {"event": "agent_started", "agent": "finder", "outcome": "error", "link": FINDER_BOARD,
+             "message": message})
+
+
+async def start_finder(user_id: str, args: dict, writer) -> dict:
+    """Run one Talon find for this student. Returns the tool result for the advisor."""
+    from app.nodes.agents.finder import service as talon
+    from app.nodes.agents.outreach.service import AgentError
+    body = _finder_body(args if isinstance(args, dict) else {})
+    try:
+        final = await _shielded(talon.find(user_id, body, _emitter("finder", writer)))
+    except AgentError as exc:                   # refused before any work: no finds left, busy, a bad brief
+        return _refused("finder", FINDER_BOARD, exc, writer)
+    except Exception:
+        return _broke("finder", "Talon", FINDER_BOARD, user_id, writer)
+    result, event = _finder_summary(final if isinstance(final, dict) else {})
+    writer(event)
+    _capture(user_id, "finder", result.get("outcome"))
+    return result
+
+
+# ── Quill ─────────────────────────────────────────────────────────────────────
+
+async def find_essay_topics(user_id: str, args: dict, writer) -> dict:
+    """One Quill read of the record for areas to write about. Returns the area
+    names for the advisor, never the evidence or the questions."""
+    from app.nodes.agents.essay import service as quill
+    from app.nodes.agents.outreach.service import AgentError
+    try:
+        final = await _shielded(quill.find_topics(user_id))
+    except AgentError as exc:                   # a thin record, none left, busy, or a run that did not land
+        return _refused("essay", ESSAY_HOME, exc, writer)
+    except Exception:
+        return _broke("essay", "Quill", ESSAY_HOME, user_id, writer)
+    topics = [t for t in ((final or {}).get("topics") or []) if isinstance(t, dict)]
+    names = [_text(t.get("area"), 80) for t in topics if _text(t.get("area"), 80)][:NAMES_MAX]
+    writer({"event": "agent_started", "agent": "essay", "outcome": "topics", "link": ESSAY_HOME,
+            "count": len(topics), "names": names})
+    _capture(user_id, "essay", "topics")
+    return {"success": True, "outcome": "topics", "count": len(topics), "areas": names,
+            "note": ("These areas are on their Quill ideas board, each with questions to think over. Tell them in a "
+                     "sentence or two and point to the card below. You may talk about which area feels most like "
+                     "them, but never draft, outline or write any part of an essay from these.")}
+
+
+# ── Poise ─────────────────────────────────────────────────────────────────────
+
+def _mock_link(args: dict) -> tuple[str, dict]:
+    """(the link to Poise's page with the setup filled in, the fields it carries).
+    The names match start_mock's body, so the page passes them straight on."""
+    mode = _pick(args.get("mode"), MOCK_MODES, "college")
+    fields = {"mode": mode, "target": _text(args.get("target"), MOCK_TARGET_MAX)}
+    if mode == "internship":
+        fields["role"] = _text(args.get("role"), MOCK_ROLE_MAX)
+    query = urlencode({k: v for k, v in fields.items() if v})
+    return f"{INTERVIEW_HOME}?{query}", fields
+
+
+async def suggest_mock(user_id: str, args: dict, writer) -> dict:
+    """A card that opens Poise set up for this interview. Calls no service and spends nothing."""
+    link, fields = _mock_link(args if isinstance(args, dict) else {})
+    writer({"event": "agent_started", "agent": "interview", "outcome": "suggested", "link": link, **fields})
+    _capture(user_id, "interview", "suggested")
+    return {"success": True, "outcome": "suggested", **fields,
+            "note": ("The card below opens Poise with this set up. Nothing was spent: starting the mock there uses "
+                     "one of their mocks. Never write answers for them to memorize.")}
+
+
+# ── The table ─────────────────────────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class Handoff:
+    agent: str                                           # its id in registry.py
+    name: str                                            # what the student calls it
+    tool: dict                                           # the tool the advisor is offered
+    run: Callable[[str, dict, Callable], Awaitable[dict]]
+
+
+HANDOFFS: dict[str, Handoff] = {
+    START_OUTREACH: Handoff("outreach", "Beaker", START_OUTREACH_TOOL, start_outreach),
+    START_FINDER: Handoff("finder", "Talon", START_FINDER_TOOL, start_finder),
+    FIND_ESSAY_TOPICS: Handoff("essay", "Quill", FIND_ESSAY_TOPICS_TOOL, find_essay_topics),
+    SUGGEST_MOCK: Handoff("interview", "Poise", SUGGEST_MOCK_TOOL, suggest_mock),
+}
+
+
+def _enabled(agent: str) -> bool:
+    try:
+        return get_agent(agent).enabled
+    except KeyError:
+        return False
+
+
+def handoff_tools() -> list[dict]:
+    """The hand-off tools on offer: one per agent that is switched on."""
+    return [h.tool for h in HANDOFFS.values() if _enabled(h.agent)]
+
+
+def one_per_reply() -> dict:
+    """The answer to a hand-off past the per-reply cap."""
+    return {"success": False, "error": "one_per_reply",
+            "message": "Only one agent can be started per message. Offer the other one in your next reply."}
+
+
+def wants_handoff(state: StudentState) -> bool:
+    """The advisor's last turn asked for a hand-off this reply still has room for."""
+    if state.get("handoffs", 0) >= MAX_HANDOFFS:
+        return False
+    content = (state.get("messages") or [{}])[-1].get("content")
+    if not isinstance(content, list):
+        return False
+    return any(isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in HANDOFFS
+               for b in content)
+
+
+async def handoff(state: StudentState) -> StudentState:
+    """The chat graph's hand-off node: run the first hand-off of the turn (once
+    per reply), and answer the turn's other tool calls the way the tools node
+    would."""
     from app.nodes.chat.advisor import run_tool
     writer = get_stream_writer()
     user_id = state["user_id"]
     last = (state.get("messages") or [{}])[-1]
-    writer({"tools_ran": True})          # a try may be spent from here: the chat message is not given back
+    writer({"tools_ran": True})          # a unit may be spent from here: the chat message is not given back
     results, handed = [], state.get("handoffs", 0)
     for block in last.get("content") or []:
         if not isinstance(block, dict) or block.get("type") != "tool_use":
             continue
+        entry = HANDOFFS.get(block.get("name"))
         if block.get("_bad_args"):
             result = {"success": False, "error": "The tool arguments were not valid JSON."}
-        elif block["name"] == START_OUTREACH:
+        elif entry is not None:
             if handed >= MAX_HANDOFFS:
-                result = {"success": False, "error": "one_per_reply",
-                          "message": "Beaker can start one outreach per message."}
+                result = one_per_reply()
+            elif not _enabled(entry.agent):
+                result = {"success": False, "error": "not_available", "message": f"{entry.name} is not available right now."}
             else:
                 handed += 1
-                result = await start_outreach(user_id, dict(block.get("input") or {}), writer)
+                result = await entry.run(user_id, dict(block.get("input") or {}), writer)
         else:
             result = await run_tool(user_id, block["name"], dict(block.get("input") or {}), writer)
         results.append({"type": "tool_result", "tool_use_id": block["id"], "content": json.dumps(result)})

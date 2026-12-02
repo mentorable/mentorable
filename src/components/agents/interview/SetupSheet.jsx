@@ -47,8 +47,11 @@ function errorOf(raw) {
  * College List, or null while it loads. busy: the start is in flight.
  * error: null, a message, or { message, tone, field, signIn, mic, action }
  * (`mic`: "denied" | "missing" | "unsupported", for the microphone help).
+ * initial: null, or { mode, target, role } to fill the sheet with when it
+ * opens (from the chat advisor's Poise card, via the page's address). Only
+ * fills: nothing starts until the student presses the button.
  */
-export default function SetupSheet({ open, onClose, onStart, colleges = null, busy = false, error = null }) {
+export default function SetupSheet({ open, onClose, onStart, colleges = null, busy = false, error = null, initial = null }) {
   const ink = useAgentInk();
   const uid = useId();
   const id = (k) => `${uid}-${k}`;
@@ -63,6 +66,7 @@ export default function SetupSheet({ open, onClose, onStart, colleges = null, bu
 
   const targetRef = useRef(null);
   const roleRef = useRef(null);
+  const filledFrom = useRef(null);                    // the `initial` already put in the fields
   const detailsRef = useRef(null);
   const errorRef = useRef(null);
 
@@ -86,6 +90,27 @@ export default function SetupSheet({ open, onClose, onStart, colleges = null, bu
     focusField(errorOf(error)?.field);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [error, open]);
+
+  // Fill the fields from `initial` once, after the College List has loaded so
+  // a school on it is picked there rather than typed.
+  useEffect(() => {
+    if (!open || !initial || filledFrom.current === initial || colleges === null) return;
+    filledFrom.current = initial;
+    const mode0 = initial.mode === "internship" ? "internship" : "college";
+    const target0 = squeeze(initial.target).slice(0, TARGET_MAX);
+    setMode(mode0);
+    if (mode0 === "internship") {
+      setOrg(target0);
+      setRole(squeeze(initial.role).slice(0, ROLE_MAX));
+      return;
+    }
+    if (!target0) return;
+    const onList = list.find((c) => squeeze(c.name).toLowerCase() === target0.toLowerCase());
+    if (onList) { setCollegeId(onList.id); return; }
+    setSchool(target0);
+    if (hasList) setCollegeId(OTHER);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initial, colleges]);
 
   const fail = (field, message) => {
     setLocal({ message, tone: "warn", field, signIn: false, mic: null });

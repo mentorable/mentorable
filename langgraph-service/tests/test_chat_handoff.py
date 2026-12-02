@@ -3,7 +3,9 @@ graph routes start_outreach to its own node, Beaker's own service runs with
 its own budgets, its checklist streams into the reply, the advisor reads back
 what happened (never the email), one hand-off per reply, a refusal said
 plainly, a run that finishes even when the student leaves, and no way to send
-from chat."""
+from chat. Then the same for Talon (start_finder), Quill (find_essay_topics)
+and Poise (suggest_mock, a free link that spends nothing), with one hand-off
+per reply across all four agents."""
 import asyncio
 import json
 from types import SimpleNamespace as NS
@@ -16,6 +18,12 @@ import app.nodes.chat.handoff as handoff  # noqa: E402
 from app.nodes.agents import registry  # noqa: E402
 from app.nodes.agents.outreach import service as beaker  # noqa: E402
 from app.nodes.chat import tools as chat_tools  # noqa: E402
+from app.nodes.chat import build_prompt  # noqa: E402
+from app.nodes.agents import usage  # noqa: E402
+from app.nodes.agents.essay import service as quill  # noqa: E402
+from app.nodes.agents.finder import service as talon  # noqa: E402
+from app.nodes.agents.interview import service as poise  # noqa: E402
+from app.graphs.chat import route_after_advisor  # noqa: E402
 
 FIXTURES = (faked,)      # the chat graph with a scripted model, shared with test_chat_graph.py
 
@@ -194,4 +202,203 @@ def test_chat_offers_the_hand_off_only_while_beaker_is_on_and_never_a_send():
 def test_the_hand_off_wording_carries_no_em_dashes():
     texts = [json.dumps(handoff.START_OUTREACH_TOOL)] + [handoff._summary(f)[0]["note"] for f in (
         {"type": "draft", "contact": CONTACT}, {"type": "shortlist", "candidates": []}, {"type": "question"})]
+    assert not [t for t in texts if "—" in t or "–" in t]
+
+
+# ── Talon, Quill and Poise ────────────────────────────────────────────────────
+
+LISTINGS = [{"id": "i1", "title": "Future Nurses Award", "summary": "The whole listing text", "amount_text": "$2,000"},
+            {"id": "i2", "title": "Gulf Coast STEM Scholarship", "summary": "More listing text"}]
+
+
+@pytest.fixture
+def agents(monkeypatch):
+    """Talon's and Quill's services, faked, and Poise's made to fail loudly if
+    anything calls it or spends a unit."""
+    world = NS(finds=[], topics=0, refuse=None, spent=[],
+               final={"type": "results", "search": {"id": "s1", "lane": "scholarship"}, "items": LISTINGS})
+
+    async def find(user_id, body, emit):
+        world.finds.append(body)
+        if world.refuse:
+            raise world.refuse
+        await emit({"type": "progress", "id": "search", "label": "Searching", "status": "done"})
+        await emit({"type": "screen", "id": "search-1", "kind": "search", "status": "done"})
+        return world.final
+
+    async def find_topics(user_id):
+        world.topics += 1
+        if world.refuse:
+            raise world.refuse
+        return {"topics": [{"id": "a1", "area": "Fixing bikes with my grandfather", "evidence": [{"text": "secret"}]}],
+                "usage": {}}
+
+    async def no_mock(*a, **k):
+        raise AssertionError("suggest_mock must never start a mock")
+
+    def spend(*a, **k):
+        world.spent.append(a)
+        return True
+
+    monkeypatch.setattr(talon, "find", find)
+    monkeypatch.setattr(quill, "find_topics", find_topics)
+    monkeypatch.setattr(poise, "start_mock", no_mock)
+    monkeypatch.setattr(usage, "spend", spend)
+    monkeypatch.setattr(usage, "bump", spend)
+    monkeypatch.setattr(handoff.posthog_client, "capture", lambda *a, **k: None)
+    return world
+
+
+def test_start_finder_runs_talon_and_tells_the_advisor_names_not_listings(faked, agents):
+    graph = faked.graph([
+        {"stop": "tool_use", "content": [tool_use("start_finder", {
+            "lane": "scholarship", "want": "Scholarships for future nurses in Florida", "state": "FL", "grade": 11,
+            "chips": ["first_gen", "made_up"], "budget": "free"})]},
+        {"stop": "end_turn", "texts": ["Talon found two."]},
+    ])
+    chunks = drive(graph, inputs())
+    body = agents.finds[0]
+    assert body["lane"] == "scholarship" and body["want"] == "Scholarships for future nurses in Florida"
+    assert body["chips"] == ["first_gen"] and body["grade"] == 11 and body["citizenship"] == "unsure"
+    assert [c["agent"] for c in chunks if c.get("event") in ("agent_progress", "agent_screen")] == ["finder", "finder"]
+    card = next(c for c in chunks if c.get("event") == "agent_started")
+    assert card["agent"] == "finder" and card["outcome"] == "results" and card["link"] == "/agents/finder"
+    assert card["count"] == 2 and card["names"] == ["Future Nurses Award", "Gulf Coast STEM Scholarship"]
+    assert not [c for c in chunks if c.get("event") == "outreach_started"]
+    told = results_sent(faked.model.calls[1])[0]
+    assert told["count"] == 2 and told["names"] == card["names"]
+    assert "listing text" not in json.dumps(told) and "$2,000" not in json.dumps(told)
+
+
+def test_a_talon_run_that_found_nothing_says_whether_the_find_came_back(faked, agents):
+    agents.final = {"type": "error", "error": "nothing_found", "message": "Nothing. Your find was given back.",
+                    "refunded": True}
+    graph = faked.graph([
+        {"stop": "tool_use", "content": [tool_use("start_finder", {"lane": "activity", "want": "Free coding camps"})]},
+        {"stop": "end_turn", "texts": ["No luck."]},
+    ])
+    chunks = drive(graph, inputs())
+    told = results_sent(faked.model.calls[1])[0]
+    assert told["success"] is False and told["find_given_back"] is True
+    assert next(c for c in chunks if c.get("event") == "agent_started")["outcome"] == "error"
+
+
+def test_a_refused_find_is_told_to_the_advisor_and_shown_on_the_page(faked, agents):
+    agents.refuse = beaker.AgentError(409, "no_finds", "You've used all 4 finds this demo allows.")
+    graph = faked.graph([
+        {"stop": "tool_use", "content": [tool_use("start_finder", {"lane": "scholarship", "want": "Nursing money"})]},
+        {"stop": "end_turn", "texts": ["You're out of finds."]},
+    ])
+    chunks = drive(graph, inputs())
+    assert results_sent(faked.model.calls[1])[0] == {
+        "success": False, "outcome": "refused", "error": "no_finds", "message": "You've used all 4 finds this demo allows."}
+    card = next(c for c in chunks if c.get("event") == "agent_started")
+    assert card == {"event": "agent_started", "agent": "finder", "outcome": "error", "link": "/agents/finder",
+                    "message": "You've used all 4 finds this demo allows."}
+
+
+def test_find_essay_topics_runs_quill_and_tells_the_advisor_area_names_only(faked, agents):
+    graph = faked.graph([
+        {"stop": "tool_use", "content": [tool_use("find_essay_topics")]},
+        {"stop": "end_turn", "texts": ["Quill found one area."]},
+    ])
+    chunks = drive(graph, inputs())
+    assert agents.topics == 1
+    card = next(c for c in chunks if c.get("event") == "agent_started")
+    assert card["agent"] == "essay" and card["outcome"] == "topics" and card["link"] == "/agents/essay"
+    told = results_sent(faked.model.calls[1])[0]
+    assert told["areas"] == ["Fixing bikes with my grandfather"] and "secret" not in json.dumps(told)
+    assert "never draft" in told["note"]
+
+
+def test_a_refused_topic_search_is_told_plainly(faked, agents):
+    agents.refuse = beaker.AgentError(409, "thin_record", "Quill doesn't have enough on your record yet.")
+    graph = faked.graph([
+        {"stop": "tool_use", "content": [tool_use("find_essay_topics")]},
+        {"stop": "end_turn", "texts": ["Let's brainstorm instead."]},
+    ])
+    chunks = drive(graph, inputs())
+    assert results_sent(faked.model.calls[1])[0]["outcome"] == "refused"
+    assert next(c for c in chunks if c.get("event") == "agent_started")["outcome"] == "error"
+
+
+def test_suggest_mock_is_a_free_link_with_the_setup_in_its_query(faked, agents):
+    graph = faked.graph([
+        {"stop": "tool_use", "content": [tool_use("suggest_mock", {"mode": "internship", "target": "NASA Ames",
+                                                                   "role": "Summer intern"})]},
+        {"stop": "end_turn", "texts": ["Here's Poise."]},
+    ])
+    chunks = drive(graph, inputs())
+    card = next(c for c in chunks if c.get("event") == "agent_started")
+    assert card["agent"] == "interview" and card["outcome"] == "suggested"
+    assert card["link"] == "/agents/interview?mode=internship&target=NASA+Ames&role=Summer+intern"
+    assert agents.spent == [] and agents.finds == [] and agents.topics == 0
+    told = results_sent(faked.model.calls[1])[0]
+    assert told["success"] is True and told["mode"] == "internship"
+
+
+def test_a_college_mock_carries_no_role(faked, agents):
+    graph = faked.graph([
+        {"stop": "tool_use", "content": [tool_use("suggest_mock", {"mode": "college", "target": "Rice",
+                                                                   "role": "ignored"})]},
+        {"stop": "end_turn", "texts": ["Here's Poise."]},
+    ])
+    chunks = drive(graph, inputs())
+    card = next(c for c in chunks if c.get("event") == "agent_started")
+    assert card["link"] == "/agents/interview?mode=college&target=Rice" and "role" not in card
+
+
+def test_one_hand_off_per_reply_across_agents(faked, agents, service):
+    graph = faked.graph([
+        {"stop": "tool_use", "content": [
+            tool_use("start_finder", {"lane": "scholarship", "want": "Nursing scholarships"}, id="a"),
+            tool_use("find_essay_topics", id="b")]},
+        {"stop": "tool_use", "content": [tool_use("start_outreach", {"person_name": "Maria Lee",
+                                                                     "purpose": "research"}, id="c")]},
+        {"stop": "tool_use", "content": [tool_use("suggest_mock", {"mode": "college"}, id="d")]},
+        {"stop": "end_turn", "texts": ["Done."]},
+    ])
+    chunks = drive(graph, inputs())
+    assert len(agents.finds) == 1 and agents.topics == 0 and service.runs == []
+    assert results_sent(faked.model.calls[1])[1]["error"] == "one_per_reply"
+    assert results_sent(faked.model.calls[2])[0]["error"] == "one_per_reply"
+    assert results_sent(faked.model.calls[3])[0]["error"] == "one_per_reply"
+    assert [c["agent"] for c in chunks if c.get("event") == "agent_started"] == ["finder"]
+
+
+def test_the_routing_sends_every_hand_off_tool_to_the_handoff_node():
+    for name in ("start_outreach", "start_finder", "find_essay_topics", "suggest_mock"):
+        state = {"_stop_reason": "tool_use", "rounds": 0, "handoffs": 0,
+                 "messages": [{"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": name}]}]}
+        assert route_after_advisor(state) == "handoff"
+        assert route_after_advisor({**state, "handoffs": 1}) == "tools"
+    plain = {"_stop_reason": "tool_use", "rounds": 0, "handoffs": 0,
+             "messages": [{"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "view_quest"}]}]}
+    assert route_after_advisor(plain) == "tools"
+
+
+def test_chat_offers_each_hand_off_only_while_its_agent_is_on():
+    names = [t["name"] for t in chat_tools.tools_for({})]
+    assert {"start_outreach", "start_finder", "find_essay_topics", "suggest_mock"} <= set(names)
+    real = registry.AGENTS["finder"]
+    try:
+        registry.AGENTS["finder"] = registry.AgentSpec("finder", "Talon", False, {})
+        names = [t["name"] for t in chat_tools.tools_for({})]
+        assert "start_finder" not in names and "suggest_mock" in names
+    finally:
+        registry.AGENTS["finder"] = real
+
+
+def test_the_prompt_says_to_ask_before_spending_and_always_mentions_poise():
+    shared, student = build_prompt.build_system_blocks({}, {})
+    assert "start_finder" in shared and "find_essay_topics" in shared and "suggest_mock" in shared
+    assert "only after they say yes" in shared
+    assert "suggest_mock" in student and "Poise" in student
+    assert "—" not in shared + student
+
+
+def test_the_new_hand_off_wording_carries_no_em_dashes():
+    texts = [json.dumps(handoff.HANDOFFS[n].tool) for n in handoff.HANDOFFS]
+    texts += [handoff._finder_summary(f)[0].get("note", "") for f in (
+        {"type": "results", "items": LISTINGS}, {"type": "error"})]
     assert not [t for t in texts if "—" in t or "–" in t]

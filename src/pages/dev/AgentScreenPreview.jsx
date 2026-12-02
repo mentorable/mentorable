@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import BeakerAtWork from "../../components/agents/outreach/BeakerAtWork.jsx";
 import TalonAtWork from "../../components/agents/finder/TalonAtWork.jsx";
-import ChatHandoffCard from "../../components/agents/outreach/ChatHandoffCard.jsx";
+import ChatHandoffCard from "../../components/agents/ChatHandoffCard.jsx";
 import OpenDocSheet from "../../components/agents/essay/editor/OpenDocSheet.jsx";
 import { mergeProgress } from "../../components/agents/outreach/ProgressChecklist.jsx";
 import { mergeScreen } from "../../components/agents/screen/screenModel.js";
