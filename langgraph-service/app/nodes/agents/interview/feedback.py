@@ -22,6 +22,22 @@ and does work on this model.
 The hand-off comes before everything: rules.crisis_now on every student line
 before any call, and the model's own safety flag on every reply.
 
+As a LangGraph graph, the same shape as Quill's review (essay/review.py):
+
+    START -> crisis_check -> call -> validate -> pick -> END
+                  |            |       |   ^      ^
+                  |            |       v   |      |
+                  |            |      retry ------+   (once; unreachable model)
+                  |            +------------------+   (unreachable model)
+                  +-------------------------------+   (hand-off before any call)
+
+call and retry are the same structured call; retry first adds what was thrown
+away and why. validate checks one reply and keeps it as a candidate when
+anything is left of it (rules.validate_feedback returns None when every note
+and habit was dropped); pick keeps the better candidate (_better), or answers
+the hand-off or None. State keys are declared on FeedbackState. The trace
+list (a debugging side channel, not state) travels in config["configurable"].
+
 No database here, and nothing is looked up. The transcript, the notes and the
 model's replies are never logged: log lines carry counts, the labels of what
 was dropped, and an exception's type.
@@ -30,9 +46,10 @@ import asyncio
 import json
 import logging
 from collections import Counter
-from typing import Optional
+from typing import Any, Optional, TypedDict
 
 import anthropic
+from langgraph.graph import END, START, StateGraph
 
 import app.llm as llm
 from app import costs
@@ -147,51 +164,148 @@ async def write_feedback(mode, target, role, details, transcript, *, thin: bool,
     reply and what the code dropped (for scripts/check_interview.py; the
     service never passes it)."""
     try:
-        return await _write(mode, target, role, details, transcript, bool(thin), trace)
+        state: FeedbackState = {"mode": mode, "target": target, "role": role, "details": details,
+                                "transcript": transcript, "thin": bool(thin)}
+        out = await FEEDBACK_GRAPH.ainvoke(state, config={"configurable": {"trace": trace}})
+        return out.get("result")
     except Exception as exc:
         # The type only: an error raised around a prompt can carry the transcript.
         logger.error(f"[interview_feedback] failed: {type(exc).__name__}")
         return None
 
 
-async def _write(mode, target, role, details, transcript, thin: bool, trace: Optional[list]) -> Optional[dict]:
-    if _crisis(transcript):
+# ── The graph ────────────────────────────────────────────────────────────────
+
+class FeedbackState(TypedDict, total=False):
+    # What the caller passed.
+    mode: Any
+    target: Any
+    role: Any
+    details: Any
+    transcript: Any
+    thin: bool
+    # The run.
+    prompt: str                   # the user prompt, built once (the system prompt is prompts.FEEDBACK_SYSTEM)
+    correction: str               # what the retry added to the prompt ("" before it)
+    attempt: int                  # model calls made so far
+    raw: Any                      # the last parsed reply (None: unreadable)
+    unavailable: bool             # the call raised: stop asking
+    checked: Optional[tuple]      # rules.validate_feedback of the last reply: (feedback, scores) or None
+    dropped: list                 # what the checks threw away from the last reply, as labels
+    answers: list                 # each usable (feedback, scores), in order
+    handoff: bool                 # the transcript or the model says the student is in danger now
+    result: Optional[dict]        # what write_feedback returns
+
+
+def _trace(config) -> Optional[list]:
+    return (config or {}).get("configurable", {}).get("trace")
+
+
+async def crisis_check(state: FeedbackState, config) -> dict:
+    """The hand-off before any call. Otherwise the prompt, built once."""
+    if _crisis(state.get("transcript")):
         logger.info("[interview_feedback] hand-off before any call")
-        return dict(SAFETY)
+        return {"handoff": True}
+    prompt = prompts.feedback_user(state.get("mode"), state.get("target"), state.get("role"), state.get("details"),
+                                   state.get("transcript"), thin=state.get("thin", False))
+    return {"prompt": prompt, "correction": "", "attempt": 0, "answers": [], "handoff": False,
+            "unavailable": False}
 
-    system = prompts.FEEDBACK_SYSTEM
-    prompt = prompts.feedback_user(mode, target, role, details, transcript, thin=thin)
+
+def after_crisis_check(state: FeedbackState, config) -> str:
+    return "pick" if state.get("handoff") else "call"
+
+
+async def _ask(state: FeedbackState, correction: str) -> dict:
+    attempt = state.get("attempt", 0) + 1
+    try:
+        raw = await _call(prompts.FEEDBACK_SYSTEM, state["prompt"] + correction)
+    except Exception as exc:
+        logger.warning(f"[interview_feedback] call failed on attempt {attempt}: {type(exc).__name__}")
+        return {"attempt": attempt, "correction": correction, "raw": None, "unavailable": True}
+    return {"attempt": attempt, "correction": correction, "raw": raw}
+
+
+async def call(state: FeedbackState, config) -> dict:
+    return await _ask(state, "")
+
+
+async def retry(state: FeedbackState, config) -> dict:
+    """The one retry: the same call, told what was thrown away and why."""
+    fix = prompts.correction(dict(_reasons(state.get("dropped") or [])),
+                             unreadable=state.get("checked") is None)
+    return await _ask(state, fix)
+
+
+def after_call(state: FeedbackState, config) -> str:
+    return "pick" if state.get("unavailable") else "validate"
+
+
+async def validate(state: FeedbackState, config) -> dict:
+    """The model's safety flag first, then the checks in code. Nothing is
+    repaired: what breaks a rule is dropped, with its label in `dropped`."""
+    raw = state.get("raw")
+    if isinstance(raw, dict) and raw.get("safety") is True:
+        logger.info("[interview_feedback] hand-off from the model's flag")
+        return {"handoff": True}
+    attempt = state.get("attempt", 0)
+    dropped: list[dict] = []
+    checked = await asyncio.to_thread(rules.validate_feedback, raw, state.get("transcript"),
+                                      thin=state.get("thin", False), dropped=dropped)
+    offered_q = len(raw.get("questions") or []) if isinstance(raw, dict) and isinstance(
+        raw.get("questions"), list) else 0
+    logger.info(
+        f"[interview_feedback] attempt {attempt}: {offered_q} questions offered, "
+        f"{len(checked[0]['questions']) if checked else 0} kept, "
+        f"{len(checked[0]['habits']) if checked else 0} habits, "
+        f"scores {'kept' if checked and checked[1] else 'none'}, dropped: {dict(_reasons(dropped))}"
+        + ("" if checked else " (unusable reply)"))
+    trace = _trace(config)
+    if trace is not None:
+        trace.append({"attempt": attempt, "raw": raw, "dropped": dropped, "usable": checked is not None})
+    answers = list(state.get("answers") or [])
+    if checked is not None:
+        answers.append(checked)
+    return {"checked": checked, "dropped": dropped, "answers": answers}
+
+
+def after_validate(state: FeedbackState, config) -> str:
+    """Ask again when the reply was unusable, or when one that should have
+    been scored lost its rubric."""
+    if state.get("handoff") or state.get("attempt", 0) >= ATTEMPTS:
+        return "pick"
+    checked = state.get("checked")
+    lost_rubric = checked is not None and not state.get("thin", False) and checked[1] is None
+    return "retry" if checked is None or lost_rubric else "pick"
+
+
+async def pick(state: FeedbackState, config) -> dict:
+    """The hand-off; else the better answer (_better); else None."""
+    if state.get("handoff"):
+        return {"result": dict(SAFETY)}
     best: Optional[tuple] = None
-    correction = ""
-    for attempt in range(1, ATTEMPTS + 1):
-        try:
-            raw = await _call(system, prompt + correction)
-        except Exception as exc:
-            logger.warning(f"[interview_feedback] call failed on attempt {attempt}: {type(exc).__name__}")
-            break
-        if isinstance(raw, dict) and raw.get("safety") is True:
-            logger.info("[interview_feedback] hand-off from the model's flag")
-            return dict(SAFETY)
-        dropped: list[dict] = []
-        checked = await asyncio.to_thread(rules.validate_feedback, raw, transcript, thin=thin, dropped=dropped)
-        reasons = _reasons(dropped)
-        offered_q = len(raw.get("questions") or []) if isinstance(raw, dict) and isinstance(
-            raw.get("questions"), list) else 0
-        logger.info(
-            f"[interview_feedback] attempt {attempt}: {offered_q} questions offered, "
-            f"{len(checked[0]['questions']) if checked else 0} kept, "
-            f"{len(checked[0]['habits']) if checked else 0} habits, "
-            f"scores {'kept' if checked and checked[1] else 'none'}, dropped: {dict(reasons)}"
-            + ("" if checked else " (unusable reply)"))
-        if trace is not None:
-            trace.append({"attempt": attempt, "raw": raw, "dropped": dropped, "usable": checked is not None})
-        best = _better(best, checked)
-        lost_rubric = checked is not None and not thin and checked[1] is None
-        if checked is not None and not lost_rubric:
-            break
-        correction = prompts.correction(dict(reasons), unreadable=checked is None)
-
+    for answer in state.get("answers") or []:
+        best = _better(best, answer)
     if best is None:
-        return None
+        return {"result": None}
     feedback, scores = best
-    return {"safety": False, "feedback": feedback, "scores": scores}
+    return {"result": {"safety": False, "feedback": feedback, "scores": scores}}
+
+
+def _build_feedback_graph():
+    g = StateGraph(FeedbackState)
+    g.add_node("crisis_check", crisis_check)
+    g.add_node("call", call)
+    g.add_node("validate", validate)
+    g.add_node("retry", retry)
+    g.add_node("pick", pick)
+    g.add_edge(START, "crisis_check")
+    g.add_conditional_edges("crisis_check", after_crisis_check, ["call", "pick"])
+    g.add_conditional_edges("call", after_call, ["validate", "pick"])
+    g.add_conditional_edges("retry", after_call, ["validate", "pick"])
+    g.add_conditional_edges("validate", after_validate, ["retry", "pick"])
+    g.add_edge("pick", END)
+    return g.compile()
+
+
+FEEDBACK_GRAPH = _build_feedback_graph()

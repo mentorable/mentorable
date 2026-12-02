@@ -16,6 +16,22 @@ better, the review has failed and the caller gives it back.
 The hand-off comes before everything: rules.crisis_now on the draft before any
 call, and the model's own safety flag on every reply.
 
+As a LangGraph graph:
+
+    START -> crisis_check -> call -> validate -> pick -> END
+                  |            |       |   ^      ^
+                  |            |       v   |      |
+                  |            |      retry ------+   (once; unreachable model)
+                  |            +------------------+   (unreachable model)
+                  +-------------------------------+   (hand-off before any call)
+
+call and retry are the same model call; retry first adds what was thrown away
+and why. validate checks one reply and keeps it as a candidate unless every
+note it offered was dropped; pick takes the candidate that kept more notes (a
+tie goes to the retry), or answers "handoff" or "failed". State keys are
+declared on ReviewState. The trace list (a debugging side channel, not state)
+travels in config["configurable"].
+
 No database here, and nothing is looked up. The draft, the notes and the
 model's replies are never logged: log lines carry counts and the labels of
 what was dropped.
@@ -23,7 +39,9 @@ what was dropped.
 import asyncio
 import logging
 from collections import Counter
-from typing import Optional
+from typing import Any, Optional, TypedDict
+
+from langgraph.graph import END, START, StateGraph
 
 from app.llm import ModelUnavailable, tool_completion
 from app.models import OWL_REVIEW_MODEL
@@ -72,63 +90,166 @@ async def review_draft(*, kind: str, prompt_text: str, body: str, word_limit: in
     what the code dropped (for scripts/check_essay.py; the service never
     passes it)."""
     try:
-        return await _review(kind, prompt_text, body, word_limit, school_name, record_text, record, others, trace)
+        state: ReviewState = {
+            "kind": kind, "prompt_text": prompt_text, "body": body, "word_limit": word_limit,
+            "school_name": school_name, "record_text": record_text, "record": record, "others": others,
+        }
+        out = await REVIEW_GRAPH.ainvoke(state, config={"configurable": {"trace": trace}})
+        return out.get("result") or dict(FAILED)
     except Exception as exc:
         # The type only: an error raised around a prompt can carry the essay.
         logger.error(f"[essay_review] failed: {type(exc).__name__}")
         return dict(FAILED)
 
 
-async def _review(kind, prompt_text, body, word_limit, school_name, record_text, record, others,
-                  trace: Optional[list]) -> dict:
+# ── The graph ────────────────────────────────────────────────────────────────
+
+class ReviewState(TypedDict, total=False):
+    # What the caller passed (body and prompt_text made safe by crisis_check).
+    kind: str
+    prompt_text: str
+    body: str
+    word_limit: int
+    school_name: str
+    record_text: str
+    record: dict
+    others: list
+    # The run.
+    prompt: str                   # the review prompt, built once
+    correction: str               # what the retry added to the prompt ("" before it)
+    attempt: int                  # model calls made so far
+    raw: Any                      # the last reply, as the tool returned it
+    unavailable: bool             # the model could not be reached: stop asking
+    checked: Optional[dict]       # rules.validate_review of the last reply (None: unusable)
+    dropped: list                 # what the checks threw away from the last reply, as labels
+    offered: int                  # how many notes the last reply offered
+    answers: list                 # each usable reply not emptied by the checks, in order
+    handoff: bool                 # the draft or the model says the student is in danger now
+    result: dict                  # what review_draft returns
+
+
+def _trace(config) -> Optional[list]:
+    return (config or {}).get("configurable", {}).get("trace")
+
+
+async def crisis_check(state: ReviewState, config) -> dict:
+    """The hand-off before any call. Otherwise the prompt, built once."""
+    body = state.get("body")
     body = body[:rules.BODY_MAX] if isinstance(body, str) else ""
+    prompt_text = state.get("prompt_text")
     prompt_text = prompt_text if isinstance(prompt_text, str) else ""
     if rules.crisis_now(body):
         logger.info("[essay_review] hand-off before any call")
-        return dict(HANDOFF)
+        return {"body": body, "prompt_text": prompt_text, "handoff": True}
+    prompt = prompts.review_prompt(kind=state["kind"], prompt_text=prompt_text, body=body,
+                                   word_limit=state["word_limit"], school_name=state["school_name"],
+                                   record_text=state["record_text"], record=state["record"],
+                                   others=state["others"])
+    return {"body": body, "prompt_text": prompt_text, "prompt": prompt, "correction": "", "attempt": 0,
+            "answers": [], "handoff": False, "unavailable": False}
 
-    prompt = prompts.review_prompt(kind=kind, prompt_text=prompt_text, body=body, word_limit=word_limit,
-                                   school_name=school_name, record_text=record_text, record=record, others=others)
+
+def after_crisis_check(state: ReviewState, config) -> str:
+    return "pick" if state.get("handoff") else "call"
+
+
+async def _ask(state: ReviewState, correction: str) -> dict:
+    attempt = state.get("attempt", 0) + 1
+    try:
+        raw = await tool_completion(model=OWL_REVIEW_MODEL, prompt=state["prompt"] + correction,
+                                    tool=prompts.REVIEW_TOOL, max_tokens=REVIEW_MAX_TOKENS, label="essay_review")
+    except ModelUnavailable as exc:
+        logger.warning(f"[essay_review] model unavailable on attempt {attempt}: {type(exc).__name__}")
+        return {"attempt": attempt, "correction": correction, "raw": None, "unavailable": True}
+    return {"attempt": attempt, "correction": correction, "raw": raw}
+
+
+async def call(state: ReviewState, config) -> dict:
+    return await _ask(state, "")
+
+
+async def retry(state: ReviewState, config) -> dict:
+    """The one retry: the same call, told what was thrown away and why."""
+    fix = prompts.correction(dict(_reasons(state.get("dropped") or [])),
+                             unreadable=state.get("checked") is None)
+    return await _ask(state, fix)
+
+
+def after_call(state: ReviewState, config) -> str:
+    return "pick" if state.get("unavailable") else "validate"
+
+
+async def validate(state: ReviewState, config) -> dict:
+    """Check one reply in code. Nothing is repaired: a note that breaks a rule
+    is dropped, with its label in `dropped`."""
+    raw = state.get("raw")
+    dropped: list[dict] = []
+    # Off the event loop: the checks read the whole draft and every other
+    # essay, and the backend has one worker.
+    checked = await asyncio.to_thread(
+        rules.validate_review, raw, body=state["body"], prompt_text=state["prompt_text"], record=state["record"],
+        others=state["others"], kind=state["kind"], word_limit=state["word_limit"],
+        school_name=state["school_name"], dropped=dropped,
+    )
+    if checked is not None and checked.get("handoff"):
+        logger.info("[essay_review] hand-off from the model's flag")
+        return {"handoff": True}
+    attempt = state.get("attempt", 0)
+    notes = raw.get("notes") if isinstance(raw, dict) else None
+    offered = len(notes) if isinstance(notes, list) else 0
+    kept = len(checked["notes"]) if checked else 0
+    logger.info(f"[essay_review] attempt {attempt}: {offered} notes offered, {kept} kept, "
+                f"{len(checked['cuts']) if checked else 0} cuts, dropped: {dict(_reasons(dropped))}"
+                + ("" if checked else " (unusable reply)"))
+    trace = _trace(config)
+    if trace is not None:
+        trace.append({"attempt": attempt, "raw": raw, "dropped": dropped, "kept": kept,
+                      "usable": checked is not None})
+    # A reply whose every note was thrown away is not a clean review: it saw
+    # things and could not say them within the rules, so it is never a
+    # candidate, and never shown as "nothing to flag".
+    answers = list(state.get("answers") or [])
+    if checked is not None and not (offered > 0 and kept == 0):
+        answers.append(checked)
+    return {"checked": checked, "dropped": dropped, "offered": offered, "answers": answers}
+
+
+def after_validate(state: ReviewState, config) -> str:
+    if state.get("handoff") or state.get("attempt", 0) >= ATTEMPTS:
+        return "pick"
+    if needs_retry(state.get("checked"), state.get("offered", 0), state.get("dropped") or []):
+        return "retry"
+    return "pick"
+
+
+async def pick(state: ReviewState, config) -> dict:
+    """The hand-off; else the answer that kept more notes, a tie going to the
+    retry (which was told what went wrong); else a failure."""
+    if state.get("handoff"):
+        return {"result": dict(HANDOFF)}
     best: Optional[dict] = None
-    correction = ""
-    for attempt in range(1, ATTEMPTS + 1):
-        try:
-            raw = await tool_completion(model=OWL_REVIEW_MODEL, prompt=prompt + correction,
-                                        tool=prompts.REVIEW_TOOL, max_tokens=REVIEW_MAX_TOKENS, label="essay_review")
-        except ModelUnavailable as exc:
-            logger.warning(f"[essay_review] model unavailable on attempt {attempt}: {type(exc).__name__}")
-            break
-        dropped: list[dict] = []
-        # Off the event loop: the checks read the whole draft and every other
-        # essay, and the backend has one worker.
-        checked = await asyncio.to_thread(
-            rules.validate_review, raw, body=body, prompt_text=prompt_text, record=record, others=others,
-            kind=kind, word_limit=word_limit, school_name=school_name, dropped=dropped,
-        )
-        if checked is not None and checked.get("handoff"):
-            logger.info("[essay_review] hand-off from the model's flag")
-            return dict(HANDOFF)
-        notes = raw.get("notes") if isinstance(raw, dict) else None
-        offered = len(notes) if isinstance(notes, list) else 0
-        kept = len(checked["notes"]) if checked else 0
-        reasons = _reasons(dropped)
-        logger.info(f"[essay_review] attempt {attempt}: {offered} notes offered, {kept} kept, "
-                    f"{len(checked['cuts']) if checked else 0} cuts, dropped: {dict(reasons)}"
-                    + ("" if checked else " (unusable reply)"))
-        if trace is not None:
-            trace.append({"attempt": attempt, "raw": raw, "dropped": dropped, "kept": kept,
-                          "usable": checked is not None})
-        # A reply whose every note was thrown away is not a clean review: it
-        # saw things and could not say them within the rules, so it is never
-        # shown as "nothing to flag". Of the rest, the one that kept more
-        # notes wins, and the retry (which was told what went wrong) a tie.
-        emptied = offered > 0 and kept == 0
-        if checked is not None and not emptied and (best is None or kept >= len(best["notes"])):
-            best = checked
-        if not needs_retry(checked, offered, dropped):
-            break
-        correction = prompts.correction(dict(reasons), unreadable=checked is None)
-
+    for answer in state.get("answers") or []:
+        if best is None or len(answer["notes"]) >= len(best["notes"]):
+            best = answer
     if best is None:
-        return dict(FAILED)
-    return {"status": "ok", "review": best}
+        return {"result": dict(FAILED)}
+    return {"result": {"status": "ok", "review": best}}
+
+
+def _build_review_graph():
+    g = StateGraph(ReviewState)
+    g.add_node("crisis_check", crisis_check)
+    g.add_node("call", call)
+    g.add_node("validate", validate)
+    g.add_node("retry", retry)
+    g.add_node("pick", pick)
+    g.add_edge(START, "crisis_check")
+    g.add_conditional_edges("crisis_check", after_crisis_check, ["call", "pick"])
+    g.add_conditional_edges("call", after_call, ["validate", "pick"])
+    g.add_conditional_edges("retry", after_call, ["validate", "pick"])
+    g.add_conditional_edges("validate", after_validate, ["retry", "pick"])
+    g.add_edge("pick", END)
+    return g.compile()
+
+
+REVIEW_GRAPH = _build_review_graph()
