@@ -21,11 +21,11 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 // the hand-off panel and clears the lines and the screen.
 
 /** The marsh of the call, as a band, with Poise facing the room: standing
- *  while it reads, holding up its page once done. A short band on a phone. */
+ *  while it reads, holding up its page once done. A short band on a phone, and at every width once done. */
 function Marsh({ running, compact }) {
   return (
     <SceneBand scene={MARSH_SCENE} agent={POISE} running={running} state="idle" doneState="delivering"
-      compact={compact} size={compact ? 64 : 128} height={compact ? 80 : 150} left="50%" center flip />
+      compact={compact} size={compact ? 64 : 112} height={compact ? 88 : 168} left="50%" center flip />
   );
 }
 
@@ -46,7 +46,7 @@ export function doneLine(shots) {
   const best = rows.reduce((top, r) => (!top || r.score > top.score ? r : top), null);
   const held = notes ? `your report has ${plural(notes, "note")} to practice from` : "";
   if (best) {
-    return `Poise finished reading. Your strongest part was ${midSentence(best.label)}`
+    return `Poise finished reading. You were strongest on ${midSentence(best.label)}`
       + (held ? `, and ${held}.` : ". Your report is ready.");
   }
   if (held) return `Poise finished reading, and ${held}.`;
@@ -60,7 +60,7 @@ export function doneLine(shots) {
  * onReport: once done, the primary "See your report" (`reportLabel` overrides the words)
  * onLeave: back to Poise's home page (optional), with `leaveLabel` on the button
  *          ("Back to your interviews": the student is already on a Poise page)
- * isMobile: a phone leaves the marsh out from the start, as Talon's sky does
+ * isMobile: the short marsh band on a phone (it is short at every width once done)
  */
 export default function PoiseAtWork({ lines, shots, running = true, onReport, reportLabel = "See your report", onLeave,
   leaveLabel = "Back to your interviews", isMobile = false }) {

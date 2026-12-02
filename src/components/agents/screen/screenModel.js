@@ -179,7 +179,7 @@ export function tabSentence(shot, agentName = "The agent") {
     if (shot.status === "active") return `${who} is reading your ${own} closely.`;
     if (shot.status === "failed") return `${who} couldn't finish its notes on your ${own}.`;
     const kept = `${who} kept ${plural(shot.notes.length, "note")}, each pinned to your own words`;
-    return shot.dropped ? `${kept}, and left out ${shot.dropped} more that didn't point at them.` : `${kept}.`;
+    return `${kept}.`;
   }
   if (shot.kind === "transcript") {
     if (shot.status === "active") return `${who} is reading back your interview.`;

@@ -87,9 +87,6 @@ function Sky({ ink, isMobile, running = true }) {
   );
 }
 
-/** lines: the merged progress lines. shots: Talon's screen (mergeScreen).
- *  onLeave(): back to the board. isMobile: no sky (the screen holds Talon's
- *  work there). running: false once the find has answered. */
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The strip once done, from what the screen really holds: the searches
@@ -105,6 +102,9 @@ export function doneLine(shots) {
   return `Talon finished scouting: it ${did}.`;
 }
 
+/** lines: the merged progress lines. shots: Talon's screen (mergeScreen).
+ *  onLeave(): back to the board. isMobile: the short sky band on a phone
+ *  (short at every width once done). running: false once the find has answered. */
 export default function TalonAtWork({ lines, shots = EMPTY, onLeave, isMobile = false, running = true }) {
   const ink = useAgentInk();
   return (

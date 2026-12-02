@@ -25,9 +25,9 @@ import { addressOf, tabBusy, tabLabel, tabSentence, tabShort } from "./screenMod
 // screen just waits a moment before following to the next tab, so a page is
 // never swapped out mid-scroll. A pointer passing over it never pauses it. Pausing
 // moves nothing on screen (the status line at the bottom always has its
-// place), so a click always lands where it was aimed. "Follow along again" resumes,
+// place), so a click always lands where it was aimed. "Show the latest" resumes,
 // with a count of what opened meanwhile; once the run has finished the same
-// button reads "Show newest". The tabs are a real tablist (arrow keys from
+// button reads the same. The tabs are a real tablist (arrow keys from
 // whichever tab has focus, Home, End). A search result the agent went on to
 // read has a button that jumps to the tab where it read it.
 //
@@ -93,10 +93,10 @@ const WIDE = "44rem";           // notes, a transcript, scores: short blocks tha
 const AGENT_NAMES = { beaker: "Beaker", talon: "Talon", quill: "Quill", poise: "Poise" };
 // What each agent's tabs can be, for its help line.
 const TAB_KINDS = {
-  beaker: "a search it ran, a page it read, the facts it kept or the draft it wrote",
-  talon: "a search it ran or a page it read",
-  quill: "your draft as it read it, or the notes it kept on it",
-  poise: "your interview as it read it back, the notes it kept, or the scores it gave",
+  beaker: "the searches it ran, the pages it read, the facts it kept and the draft it wrote",
+  talon: "the searches it ran and the pages it read",
+  quill: "your draft as Quill read it and the notes it kept",
+  poise: "your interview as Poise read it, the notes it kept and the scores it gave",
 };
 // What the empty screen says, for an agent that reads the student's words rather than the web.
 const IDLE = {
@@ -252,7 +252,7 @@ function PageView({ shot, name, ink, from, onJump }) {
   if (shot.status === "active") {
     return (
       <div style={{ display: "grid", gap: 18 }}>
-        <Waiting stamp="page">Opening {shot.domain}. {name} reads the page itself, not just the search result.</Waiting>
+        <Waiting stamp="page">{name} reads the page itself, not just the search result.</Waiting>
         <div aria-hidden="true" style={{ display: "grid", gap: 10, maxWidth: MEASURE }}>
           <span style={{ width: "60%", height: 18, borderRadius: RADIUS.pill, background: ink.softer }} />
           {[1, 0.94, 0.97, 0.7].map((w, i) => (
@@ -352,16 +352,19 @@ function ComposeView({ shot, ink, animate }) {
   );
 }
 
-function DocView({ shot, name, isMobile, agent }) {
+function DocView({ shot, name, isMobile, agent, quotes, active, ink, note, onBack }) {
   const fromAgent = shot.source === "text" && !shot.url && !shot.fileName;     // the agent reading, not an import
   const what = fromAgent ? `your ${own(agent)}` : "your doc";
-  if (shot.status === "active") return <Waiting stamp="scroll">Reading {what}.</Waiting>;
+  if (shot.status === "active") {
+    return <Waiting stamp="scroll">{fromAgent ? `Word for word, exactly as you ${agent === "poise" ? "said" : "wrote"} it.` : `Opening ${what}.`}</Waiting>;
+  }
   if (shot.status === "failed") {
-    return <Waiting stamp="cross">{fromAgent ? `${name} couldn't read ${what}.` : `${name} couldn't open that doc. What went wrong is just above.`}</Waiting>;
+    return <Waiting stamp="cross">{fromAgent ? `${name} couldn't read ${what}. ${RETRY[agent] || ""}`.trim() : `${name} couldn't open that doc. What went wrong is just above.`}</Waiting>;
   }
   const paras = shot.text.split(/\n+/).map((p) => p.trim()).filter(Boolean);
   return (
     <div style={{ maxWidth: 640, margin: "0 auto", padding: isMobile ? "2px 0" : "8px clamp(0px, 3vw, 24px)", boxSizing: "border-box" }}>
+      {note && onBack && <NoteCallout note={note} agent={agent} ink={ink} onBack={onBack} />}
       {shot.title && (
         <h3 style={{ margin: "0 0 14px", fontSize: "1.3rem", fontWeight: 800, color: TEXT, lineHeight: 1.3, overflowWrap: "anywhere" }}>
           {shot.title}
@@ -369,8 +372,71 @@ function DocView({ shot, name, isMobile, agent }) {
       )}
       {paras.slice(0, 80).map((p, i) => (
         <p key={i} style={{ margin: i ? "12px 0 0" : 0, fontSize: "1rem", fontWeight: 500, color: TEXT, lineHeight: 1.7,
-          overflowWrap: "anywhere", maxWidth: MEASURE }}>{p}</p>
+          overflowWrap: "anywhere", maxWidth: MEASURE }}>{quotes?.length ? <Marked text={p} quotes={quotes} active={active} ink={ink} /> : p}</p>
       ))}
+    </div>
+  );
+}
+
+const norm = (t) => (t || "").replace(/\s+/g, " ").trim();
+
+/** Where each quote sits in `text` (already normalised): first match, case aside, no overlaps. */
+function quoteRanges(text, quotes) {
+  const low = text.toLowerCase();
+  const found = [];
+  (quotes || []).forEach((q, i) => {
+    const want = norm(q).toLowerCase();
+    const at = want ? low.indexOf(want) : -1;
+    if (at >= 0) found.push({ start: at, end: at + want.length, i });
+  });
+  found.sort((a, b) => a.start - b.start);
+  const out = [];
+  for (const r of found) if (!out.length || r.start >= out[out.length - 1].end) out.push(r);
+  return out;
+}
+
+/** The student's text with every quoted passage lightly marked, and the one asked for marked more. */
+function Marked({ text, quotes, active, ink, light = ink.softer }) {
+  const t = norm(text);
+  const ranges = quoteRanges(t, quotes);
+  if (!ranges.length) return t;
+  const parts = [];
+  let at = 0;
+  for (const r of ranges) {
+    if (r.start > at) parts.push(t.slice(at, r.start));
+    const on = r.i === active;
+    parts.push(
+      <mark key={r.start} data-quote={r.i} tabIndex={-1} className={FOCUS_CLASS}
+        style={{ background: on ? ink.soft : light, color: TEXT, borderRadius: 4, padding: "1px 2px", borderBottom: `2px solid ${ink.ring}`,
+          boxShadow: on ? `0 0 0 2px ${ink.ring}` : "none" }}>
+        {on && <span style={SR_ONLY}>The passage the note points at: </span>}{t.slice(r.start, r.end)}
+      </mark>,
+    );
+    at = r.end;
+  }
+  if (at < t.length) parts.push(t.slice(at));
+  return parts;
+}
+
+/** An honest next step after a reading agent's step failed. */
+const RETRY = {
+  quill: "You can ask Quill again from the editor when you're ready.",
+  poise: "You can try again from this interview's page.",
+};
+
+/** Above the draft or transcript after a note's quote opened it: the note, and the way back to it. */
+function NoteCallout({ note, agent, ink, onBack }) {
+  return (
+    <div style={{ display: "grid", gap: 6, margin: "0 0 16px", padding: "10px 12px", border: `1px solid ${ink.soft}`,
+      borderRadius: RADIUS.control, background: WHITE, maxWidth: WIDE, boxSizing: "border-box" }}>
+      <p style={{ margin: 0, fontSize: "0.9rem", fontWeight: 800, color: ink.onSoft }}>The note on the marked passage</p>
+      {agent === "poise" && note.question && (
+        <p style={{ margin: 0, fontSize: "0.9rem", fontWeight: 600, color: TEXT_MUTED, lineHeight: 1.5, overflowWrap: "anywhere" }}>
+          <span style={SR_ONLY}>The interviewer asked: </span><span aria-hidden="true">Asked: </span>“{note.question}”
+        </p>
+      )}
+      <p style={{ margin: 0, fontSize: "1rem", fontWeight: 500, color: TEXT_MID, lineHeight: 1.6, overflowWrap: "anywhere" }}>{note.observation}</p>
+      <Jump ink={ink} onClick={onBack} style={{ justifySelf: "start" }}>Back to the note</Jump>
     </div>
   );
 }
@@ -387,17 +453,17 @@ function Lines({ ink, widths = [0.6, 1, 0.94, 0.7] }) {
   );
 }
 
-function ReviewView({ shot, ink, name, agent }) {
+function ReviewView({ shot, ink, name, agent, onShow, found }) {
   const words = own(agent);
   if (shot.status === "active") {
     return (
       <div style={{ display: "grid", gap: 18 }}>
-        <Waiting stamp="notebook">Reading your {words} closely. Every note has to point at words you {agent === "poise" ? "said" : "wrote"}.</Waiting>
+        <Waiting stamp="notebook">Every note has to point at words you {agent === "poise" ? "said" : "wrote"}.</Waiting>
         <Lines ink={ink} />
       </div>
     );
   }
-  if (shot.status === "failed") return <Waiting stamp="cross">{name} couldn't finish its notes on your {words}.</Waiting>;
+  if (shot.status === "failed") return <Waiting stamp="cross">{name} couldn't finish its notes on your {words}. {RETRY[agent]}</Waiting>;
   const quoteMark = { color: ink.text, fontWeight: 800 };
   return (
     <div style={{ maxWidth: WIDE }}>
@@ -420,12 +486,32 @@ function ReviewView({ shot, ink, name, agent }) {
                   <span><span style={SR_ONLY}>The interviewer asked: </span><span aria-hidden="true">Asked: </span>“{n.question}”</span>
                 </p>
               )}
-              <blockquote style={{ margin: 0, padding: "8px 12px", border: `1px solid ${ink.soft}`, background: ink.softer,
-                borderRadius: RADIUS.control, fontSize: "1rem", fontWeight: 600, color: TEXT,
-                lineHeight: 1.55, overflowWrap: "anywhere" }}>
-                <span style={SR_ONLY}>You {agent === "poise" ? "said" : "wrote"}: </span>
-                <span aria-hidden="true" style={quoteMark}>“</span>{n.quote}<span aria-hidden="true" style={quoteMark}>”</span>
-              </blockquote>
+              {onShow && found?.[i] ? (
+                // The quote is the way to its passage: it opens the draft or transcript there.
+                <button type="button" onClick={() => onShow(i)} className={FOCUS_CLASS} data-note={i}
+                  style={{ display: "grid", gap: 4, width: "100%", minHeight: 44, margin: 0, padding: "8px 12px", textAlign: "left",
+                    border: `1px solid ${ink.soft}`, background: ink.softer, borderRadius: RADIUS.control, fontFamily: SANS,
+                    fontSize: "1rem", fontWeight: 600, color: TEXT, lineHeight: 1.55, overflowWrap: "anywhere", cursor: "pointer" }}>
+                  {/* The name ends with the visible words (WCAG 2.5.3): "You wrote: “…”. Show in your draft". */}
+                  <span>
+                    <span style={SR_ONLY}>You {agent === "poise" ? "said" : "wrote"}: </span>
+                    <span aria-hidden="true" style={quoteMark}>“</span>{n.quote}<span aria-hidden="true" style={quoteMark}>”</span>
+                    <span style={SR_ONLY}>. </span>
+                  </span>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.9rem", fontWeight: 800,
+                    color: ink.onSoft }}>
+                    {agent === "poise" ? "Show in the transcript" : "Show in your draft"}
+                    <span aria-hidden="true" style={{ display: "inline-flex" }}><PixelArrow size={12} /></span>
+                  </span>
+                </button>
+              ) : (
+                <blockquote style={{ margin: 0, padding: "8px 12px", border: `1px solid ${ink.soft}`, background: ink.softer,
+                  borderRadius: RADIUS.control, fontSize: "1rem", fontWeight: 600, color: TEXT,
+                  lineHeight: 1.55, overflowWrap: "anywhere" }}>
+                  <span style={SR_ONLY}>You {agent === "poise" ? "said" : "wrote"}: </span>
+                  <span aria-hidden="true" style={quoteMark}>“</span>{n.quote}<span aria-hidden="true" style={quoteMark}>”</span>
+                </blockquote>
+              )}
               <p style={{ margin: 0, fontSize: "1rem", fontWeight: 500, color: TEXT_MID, lineHeight: 1.6, overflowWrap: "anywhere" }}>
                 {n.observation}
               </p>
@@ -443,27 +529,27 @@ function ReviewView({ shot, ink, name, agent }) {
       {shot.dropped > 0 && (
         <p style={{ margin: "16px 0 0", paddingTop: 10, borderTop: `1px solid ${BORDER}`, fontSize: "0.95rem", fontWeight: 600,
           color: TEXT_MUTED, lineHeight: 1.5 }}>
-          {shot.dropped} more {shot.dropped === 1 ? "note" : "notes"} didn't point at {agent === "poise" ? "what you said" : "your words"},
-          so {name} left {shot.dropped === 1 ? "it" : "them"} out.
+          {name} only keeps notes it can pin to {agent === "poise" ? "something you said" : "your exact words"}.
         </p>
       )}
     </div>
   );
 }
 
-function TranscriptView({ shot, ink, name, isMobile }) {
+function TranscriptView({ shot, ink, name, isMobile, quotes, active, note, onBack }) {
   if (shot.status === "active") {
     return (
       <div style={{ display: "grid", gap: 18 }}>
-        <Waiting stamp="chat">Reading back your interview, line by line.</Waiting>
+        <Waiting stamp="chat">Line by line, exactly as it was said.</Waiting>
         <Lines ink={ink} widths={[0.5, 0.9, 0.5, 0.8]} />
       </div>
     );
   }
-  if (shot.status === "failed") return <Waiting stamp="cross">{name} couldn't read back your interview.</Waiting>;
+  if (shot.status === "failed") return <Waiting stamp="cross">{name} couldn't read back your interview. {RETRY.poise}</Waiting>;
   if (!shot.lines.length) return <Waiting stamp="chat">There was nothing said to read back.</Waiting>;
   return (
     <div style={{ maxWidth: WIDE }}>
+      {note && onBack && <NoteCallout note={note} agent="poise" ink={ink} onBack={onBack} />}
       <h3 style={{ margin: "0 0 10px", fontSize: "1.1rem", fontWeight: 800, color: TEXT, lineHeight: 1.3 }}>
         Your interview, as {name} read it
       </h3>
@@ -478,7 +564,7 @@ function TranscriptView({ shot, ink, name, isMobile }) {
                 {you ? "You" : "Interviewer"}<span style={SR_ONLY}>:</span>
               </span>
               <span style={{ fontSize: "1rem", fontWeight: you ? 600 : 500, color: you ? TEXT : TEXT_MID, lineHeight: 1.55,
-                overflowWrap: "anywhere" }}>{l.text}</span>
+                overflowWrap: "anywhere" }}>{you && quotes?.length ? <Marked text={l.text} quotes={quotes} active={active} ink={ink} light={ink.soft} /> : l.text}</span>
             </li>
           );
         })}
@@ -491,12 +577,12 @@ function ScoresView({ shot, ink, name, isMobile }) {
   if (shot.status === "active") {
     return (
       <div style={{ display: "grid", gap: 18 }}>
-        <Waiting stamp="target">Scoring your answers, each part from 1 to 5.</Waiting>
+        <Waiting stamp="target">Each part from 1 to 5, from what you said.</Waiting>
         <Lines ink={ink} />
       </div>
     );
   }
-  if (shot.status === "failed") return <Waiting stamp="cross">{name} couldn't score this one.</Waiting>;
+  if (shot.status === "failed") return <Waiting stamp="cross">{name} couldn't score this one. {RETRY.poise}</Waiting>;
   if (!shot.rows.length) return <Waiting stamp="target">There was too little to score this time.</Waiting>;
   return (
     <div style={{ maxWidth: WIDE }}>
@@ -530,14 +616,15 @@ function ScoresView({ shot, ink, name, isMobile }) {
 // ── The window ───────────────────────────────────────────────────────────────
 
 function TabIcon({ shot, ink }) {
-  if (shot.status === "active") return <span aria-hidden="true" style={{ display: "flex", color: ink.text }}><PixelStamp kind="sparkle" size={16} /></span>;
+  // Working: the tab's own glyph, breathing, so a tab never swaps its icon as it finishes.
+  if (shot.status === "active") return <span aria-hidden="true" className="as-breathe" style={{ display: "flex", color: ink.text }}><PixelStamp kind={STAMP[shot.kind]} size={16} /></span>;
   if (shot.status === "failed") return <span aria-hidden="true" style={{ display: "flex", color: TEXT_FAINT }}><PixelStamp kind="cross" size={16} /></span>;
   return <span aria-hidden="true" style={{ display: "flex" }}><PixelStamp kind={STAMP[shot.kind]} size={16} /></span>;
 }
 
 function StatePill({ state, ink, short }) {
   const on = state === "live";
-  const text = { live: short ? "Following" : "Following along", waiting: short ? "Waiting" : "Waiting for you",
+  const text = { live: short ? "Latest" : "Showing the latest", waiting: short ? "Waiting" : "Waiting for you",
     paused: short ? "Looking back" : "You're looking back",
     done: short ? "Done" : "Finished" }[state];
   return (
@@ -579,10 +666,12 @@ function useOverflow(ref, deps) {
  * mode:    "tabs" (default), or "doc" for one document and no tab strip
  * mascot:  show the agent in the title bar (where no mascot is on the page already)
  * sceneMascot: the page already shows the agent at work, so the empty screen shows no mascot of its own
+ * narrated: the page beside it already says what the agent is doing (AtWork's strip), so the
+ *          status line never repeats it; it speaks only when the student looks back
  * endOn:   a tab kind ("review") to land on when the run finishes, unless the student picked a tab
  */
 export default function AgentScreen({ shots, agent = "beaker", running = false, isMobile = false, height, idle, mode = "tabs",
-  mascot = false, sceneMascot = false, endOn = null, style }) {
+  mascot = false, sceneMascot = false, narrated = sceneMascot, endOn = null, style }) {
   const ink = useAgentInk();
   const name = AGENT_NAMES[agent] || "The agent";
   const [pick, setPick] = useState(null);
@@ -642,14 +731,30 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
     if (!shown || shown.kind !== "search" || shown.status !== "failed") return null;
     return shots.find((s) => s.seq > shown.seq && s.kind === "search")?.id || null;
   }, [shots, shown]);
+  // Notes point at passages: the review's quotes, and the draft or transcript they come from.
+  const reviewShot = READERS.includes(agent) ? [...shots].reverse().find((s) => s.kind === "review" && s.status === "done") : null;
+  const sourceKind = agent === "poise" ? "transcript" : "doc";
+  const sourceShot = reviewShot ? [...shots].reverse().find((s) => s.kind === sourceKind && s.status === "done"
+    && (s.kind !== "doc" || (s.source === "text" && !s.url && !s.fileName))) : null;
+  const quotes = useMemo(() => (reviewShot && sourceShot ? reviewShot.notes.map((n) => n.quote) : []), [reviewShot, sourceShot]);
+  const found = useMemo(() => {
+    if (!sourceShot) return [];
+    const texts = sourceShot.kind === "doc" ? sourceShot.text.split(/\n+/)
+      : sourceShot.lines.filter((l) => l.speaker === "student").map((l) => l.text);
+    const hit = new Set();
+    for (const t of texts) for (const r of quoteRanges(norm(t), quotes)) hit.add(r.i);
+    return quotes.map((_, i) => hit.has(i));
+  }, [sourceShot, quotes]);
+  const [target, setTarget] = useState(null);       // { i, at }: the passage a note asked to show
   const [edges, recheckEdges] = useOverflow(stripRef, [shots.length, shown?.status, tabsMode]);
   const viewHeight = height || (isMobile ? "min(460px, 62vh)" : 380);
   const reader = tabsMode && READERS.includes(agent);
-  // On a phone, a finished screen grows to its content (up to GROW_MAX) instead of a scroll inside the page's scroll.
-  const grow = !height && isMobile && !running && shots.length > 0;
+  // On a phone (and for a reading agent everywhere), a finished screen grows to its content (up to GROW_MAX) instead of a scroll inside the page's scroll.
+  // A reading agent's finished screen grows on every width: its notes are the thing to read.
+  const grow = !height && (isMobile || reader) && !running && shots.length > 0;
   const dropped = shots.length && shots[0].seq > 1 ? shots[0].seq - 1 : 0;
 
-  // The run finished while "Follow along again" had focus: the button goes, so focus
+  // The run finished while "Show the latest" had focus: the button goes, so focus
   // moves to the selected tab instead of dropping to the page.
   useEffect(() => {
     if (!running && backRef.current === document.activeElement) {
@@ -685,6 +790,15 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
   useEffect(() => {
     const panel = panelRef.current;
     if (panel && panel.scrollTop !== 0) { resetting.current = true; panel.scrollTop = 0; }
+    // Back from a passage to its note: land on that note's quote.
+    if (returnNote.current !== null && shown?.kind === "review") {
+      const i = returnNote.current;
+      returnNote.current = null;
+      later(() => {
+        const btn = panelRef.current?.querySelector(`[data-note="${i}"]`);
+        if (btn) { btn.scrollIntoView({ block: "nearest" }); btn.focus({ preventScroll: true }); }
+      });
+    }
     // Back from a page to its search: land on the result the student came from.
     if (returnTo.current && shown?.kind === "search") {
       const url = returnTo.current;
@@ -726,7 +840,7 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
   /** Stop following and stay on `id` (the tab in view, when none is given). */
   const pause = (id = shown?.id) => {
     if (!id) return;
-    if (following && running) setSaid(`You're looking back. Follow along again to catch up with ${name}.`);
+    if (following && running) setSaid(`You're looking back. Show the latest to catch up with ${name}.`);
     const seq = shots.find((s) => s.id === id)?.seq || 0;
     setSeenAt((was) => Math.max(following ? (newest?.seq || 0) : was, seq));
     setPick(id);
@@ -734,7 +848,8 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
   // Anything the student does on a live screen pauses it where they are.
   const holdHere = () => { if (running && following && shown) pause(shown.id); };
   const sectionRef = useRef(null);
-  const returnTo = useRef(null);           // the result to land on after "Back to the search"
+  const returnTo = useRef(null);
+  const returnNote = useRef(null);          // the note to land on after "Back to the note"           // the result to land on after "Back to the search"
   const jump = (id, fromUrl) => {
     pause(id);
     returnTo.current = fromUrl || null;
@@ -743,6 +858,7 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
   };
   // Only a real scroll of the page pauses it: one the screen made itself doesn't.
   const onPanelScroll = () => {
+    checkMore();
     if (resetting.current) { resetting.current = false; return; }
     lastScroll.current = Date.now();         // following waits a moment; it never pauses for a scroll
     if (liveId && liveId !== latestRef.current) catchUp();
@@ -765,6 +881,30 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
       else { const id = shownRef.current; if (id) tabRefs.current.get(id)?.focus({ preventScroll: true }); }
     });
   };
+  // A note's quote: open its draft or transcript (a pick, like choosing the tab), there.
+  const showPassage = (i) => { if (sourceShot) { jump(sourceShot.id); setTarget({ i, at: Date.now() }); } };
+  // "Back to the note": the notes tab again, focus on that note's quote.
+  const backToNote = () => {
+    if (!reviewShot || !target) return;
+    returnNote.current = target.i;
+    setTarget(null);
+    jump(reviewShot.id);
+  };
+  const targetNote = target && reviewShot ? reviewShot.notes[target.i] : null;
+  useEffect(() => {
+    if (!target || !sourceShot || shown?.id !== sourceShot.id) return;
+    later(() => {
+      const el = panelRef.current?.querySelector(`[data-quote="${target.i}"]`);
+      if (el) { el.scrollIntoView({ block: "center" }); el.focus({ preventScroll: true }); }
+    });
+  }, [target, shown?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // More below: a fade at the bottom edge says so.
+  const [more, setMore] = useState(false);
+  const checkMore = () => {
+    const el = panelRef.current;
+    setMore(!!el && el.scrollHeight - el.scrollTop - el.clientHeight > 8);
+  };
+  useEffect(() => { later(checkMore); }, [shown?.id, shown?.status, running, isMobile]); // eslint-disable-line react-hooks/exhaustive-deps
   // A mouse wheel over the tab strip scrolls it sideways (it has no scrollbar).
   const onStripWheel = (e) => {
     const el = stripRef.current;
@@ -772,13 +912,13 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
     el.scrollLeft += e.deltaY;
   };
   const backToLive = () => {
-    // Finished: "Show newest" stays on the newest tab (not the endOn tab), as a pick with nothing missed.
+    // Finished: "Show the latest" stays on the newest tab (not the endOn tab), as a pick with nothing missed.
     if (!running && latest) { setPick(latest.id); setSeenAt(latest.seq); }
     else setPick(null);
     lastTouch.current = 0;
     hovering.current = false;
     setTimeout(() => revealTab(true), 50);
-    setSaid(running ? `Following ${name} again.` : "Showing the newest tab.");
+    setSaid(running ? `Showing the latest from ${name} again.` : "Showing the latest tab.");
     setTimeout(() => { const id = shownRef.current; if (id) tabRefs.current.get(id)?.focus({ preventScroll: true }); }, 50);
   };
   const onKey = (e) => {
@@ -789,6 +929,7 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
     e.preventDefault();
     const target = shots[Math.max(0, Math.min(shots.length - 1, go))];
     if (!target) return;
+    setTarget(null);
     pause(target.id);
     tabRefs.current.get(target.id)?.focus();
   };
@@ -806,12 +947,14 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
   const status = state === "paused"
     ? `${name} is still working.${missed ? ` ${missed} new since you paused.` : ""}`
     : holding ? `Waiting while you read. ${waiting} new ${waiting === 1 ? "tab" : "tabs"} after this one.`
-    : state === "live" ? (isMobile && shots.length > 1 ? `${working} Tap a tab to stay.` : working)
+    : state === "live" ? (narrated ? "" : isMobile && shots.length > 1 ? `${working} Pick a tab to look back; it stays put.` : working)
       : !shots.length ? ""
         : picked && missed
           ? `${missed} new since you looked back${isMobile ? "." : `: ${missedNames.slice(0, 2).join(", ")}${missedNames.length > 2 ? "…" : "."}`}`
           : "";
-  const panelHeight = !shots.length && tabsMode && !height ? EMPTY_HEIGHT : grow ? "auto" : viewHeight;
+  // A tab with nothing to show yet stays short, so there is no tall empty box (and on a phone the page under it stays in view).
+  const panelHeight = height ? viewHeight : !shots.length && tabsMode ? EMPTY_HEIGHT : grow ? "auto"
+    : running && shown?.status === "active" ? 240 : viewHeight;
   const idleText = idle || IDLE[agent] || `${name}'s searches and the pages it reads open here as it goes.`;
   const fade = (side) => ({ position: "absolute", top: 0, bottom: 0, [side]: 40, width: 32, pointerEvents: "none",
     background: `linear-gradient(to ${side === "left" ? "right" : "left"}, ${SURFACE}, transparent)` });
@@ -824,13 +967,14 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
         background: SURFACE, borderBottom: `1px solid ${BORDER}`, minWidth: 0 }}>
         {mascot && <Mascot agent={agent} state={running ? "thinking" : "idle"} size={28} title="" />}
         <span style={{ fontSize: "1rem", fontWeight: 800, color: TEXT, whiteSpace: "nowrap", overflow: "hidden",
-          textOverflow: "ellipsis", minWidth: 0 }}>{isMobile ? name : `${name}'s screen`}</span>
-        {tabsMode && running && <StatePill state={pillState} ink={ink} short={isMobile} />}
+          textOverflow: "ellipsis", minWidth: 0 }}>{`${name}'s screen`}</span>
+        {/* On a phone beside a narrating page, the pill only says you're looking back: the page says the rest. */}
+        {tabsMode && running && !(isMobile && narrated && state !== "paused") && <StatePill state={pillState} ink={ink} short={isMobile} />}
         <span style={{ flex: "1 1 0", minWidth: 0 }} />
         {!isMobile && (state === "paused" || (state === "done" && picked && missed > 0)) && (
           <Button kind="secondary" ref={backRef} onClick={backToLive} style={{ padding: "8px 14px", flexShrink: 0 }}
-            aria-label={`${running ? "Follow along again" : "Show newest"}${missed ? `, ${missed} new ${missed === 1 ? "tab" : "tabs"}` : ""}`}>
-            {running ? "Follow along again" : "Show newest"}{missed ? ` (${missed})` : ""}
+            aria-label={`Show the latest${missed ? `, ${missed} new ${missed === 1 ? "tab" : "tabs"}` : ""}`}>
+            Show the latest{missed ? ` (${missed})` : ""}
           </Button>
         )}
         {tabsMode && (
@@ -845,15 +989,12 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
         <div id={`${baseId}-help`} style={{ padding: "12px 16px", background: ink.softer, borderBottom: `1px solid ${ink.soft}`,
           fontSize: "0.95rem", fontWeight: 600, color: TEXT, lineHeight: 1.55 }}>
           <p style={{ margin: 0, maxWidth: MEASURE }}>
-            This is what {name} {state === "done" ? "did" : "is really doing"} on its own. Each tab is {TAB_KINDS[agent] || "something it opened"}, and
-            nothing shows up here until it has happened.
+            This is {TAB_KINDS[agent] || "what it opened"}, each in its own tab, only once it has happened.
           </p>
           <p style={{ margin: "6px 0 0", maxWidth: MEASURE }}>
             {state === "done"
-              ? "It has finished, and every tab stays here: pick any of them to look back."
-              : isMobile
-                ? "While it works, the newest tab opens by itself. Tap a tab and the screen stays on it until you tap Follow along again. While you scroll a page, it waits for you."
-                : "While it works, the newest tab opens by itself. Pick a tab (the arrow keys move along them) and the screen stays right there until you press Follow along again. While you scroll a page, it waits for you before moving on."}
+              ? "Pick any tab to look back."
+              : "The latest tab opens by itself. Pick a tab to look back; it stays put until you choose Show the latest."}
           </p>
         </div>
       )}
@@ -878,9 +1019,9 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
               const label = tabLabel(s, name);
               return (
                 <button key={s.id} type="button" role="tab" id={`${baseId}-tab-${s.id}`} aria-selected={on}
-                  aria-controls={`${baseId}-panel`} tabIndex={on ? 0 : -1} title={label.length > 22 ? label : undefined}
+                  aria-controls={`${baseId}-panel`} aria-label={`${label}${tabBusy(s)}`} tabIndex={on ? 0 : -1} title={label.length > 22 ? label : undefined}
                   ref={(el) => { if (el) tabRefs.current.set(s.id, el); else tabRefs.current.delete(s.id); }}
-                  onClick={() => pause(s.id)} className={`as-tab ${FOCUS_CLASS}`}
+                  onClick={() => { setTarget(null); pause(s.id); }} className={`as-tab ${FOCUS_CLASS}`}
                   style={{ position: "relative", display: "flex", alignItems: "center", gap: 7, flexShrink: 0,
                     maxWidth: isMobile ? 160 : 220, minHeight: 44, padding: "0 12px", marginBottom: -1,
                     border: `1px solid ${on ? BORDER : "transparent"}`, borderBottom: `1px solid ${on ? WHITE : "transparent"}`,
@@ -892,7 +1033,6 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
                     ? { overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", lineHeight: 1.3,
                       textAlign: "left", whiteSpace: "normal", overflowWrap: "anywhere" }
                     : { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
-                  <span style={SR_ONLY}>{tabBusy(s)}</span>
                 </button>
               );
             })}
@@ -988,17 +1128,26 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
             {shown.kind === "page" && <PageView shot={shown} name={name} ink={ink} from={fromSearch} onJump={jump} />}
             {shown.kind === "notes" && <NotesView shot={shown} ink={ink} name={name} />}
             {shown.kind === "compose" && <ComposeView shot={shown} ink={ink} animate={animate} />}
-            {shown.kind === "doc" && <DocView shot={shown} name={name} isMobile={isMobile} agent={agent} />}
-            {shown.kind === "review" && <ReviewView shot={shown} ink={ink} name={name} agent={agent} />}
-            {shown.kind === "transcript" && <TranscriptView shot={shown} ink={ink} name={name} isMobile={isMobile} />}
+            {shown.kind === "doc" && <DocView shot={shown} name={name} isMobile={isMobile} agent={agent} ink={ink}
+              quotes={shown.id === sourceShot?.id ? quotes : null} active={target?.i}
+              note={shown.id === sourceShot?.id ? targetNote : null} onBack={backToNote} />}
+            {shown.kind === "review" && <ReviewView shot={shown} ink={ink} name={name} agent={agent}
+              onShow={shown.id === reviewShot?.id ? showPassage : null} found={found} />}
+            {shown.kind === "transcript" && <TranscriptView shot={shown} ink={ink} name={name} isMobile={isMobile}
+              quotes={shown.id === sourceShot?.id ? quotes : null} active={target?.i}
+              note={shown.id === sourceShot?.id ? targetNote : null} onBack={backToNote} />}
             {shown.kind === "scores" && <ScoresView shot={shown} ink={ink} name={name} isMobile={isMobile} />}
           </div>
+        )}
+        {shown && more && (
+          <div aria-hidden="true" style={{ position: "sticky", bottom: -18, height: 36, marginTop: -36, pointerEvents: "none",
+            background: `linear-gradient(to bottom, transparent, ${WHITE})` }} />
         )}
       </div>
 
       {/* The status line: there from the first tab while the agent works, so pausing or resuming
           never moves anything. Once it has finished it only speaks when there is something to say. */}
-      {tabsMode && shots.length > 0 && (running || !!status) && (
+      {tabsMode && shots.length > 0 && !!status && (
         <p style={{ margin: 0, height: isMobile ? 64 : 56, boxSizing: "border-box", display: "flex", alignItems: "center", gap: 8, padding: "6px 8px 6px 16px",
           borderTop: `1px solid ${BORDER}`, background: SURFACE, fontSize: "0.9rem", fontWeight: 700, color: TEXT_MID,
           lineHeight: 1.4 }}>
@@ -1006,8 +1155,8 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
             flex: 1 }}>{status}</span>
           {isMobile && (state === "paused" || (state === "done" && picked && missed > 0)) && (
             <Button kind="secondary" ref={backRef} onClick={backToLive} style={{ padding: "8px 12px", flexShrink: 0 }}
-              aria-label={`${running ? "Follow along again" : "Show newest"}${missed ? `, ${missed} new ${missed === 1 ? "tab" : "tabs"}` : ""}`}>
-              {running ? "Follow along again" : "Show newest"}{missed ? ` (${missed})` : ""}
+              aria-label={`Show the latest${missed ? `, ${missed} new ${missed === 1 ? "tab" : "tabs"}` : ""}`}>
+              Show the latest{missed ? ` (${missed})` : ""}
             </Button>
           )}
         </p>

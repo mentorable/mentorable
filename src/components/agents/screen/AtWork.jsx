@@ -12,8 +12,9 @@ import { PULSE_CLASS } from "../outreach/flowUi.jsx";
 // find, Quill's review, Poise's read of a mock), so they cannot drift apart:
 //
 //   the scene      the agent's own world (a slot): a full band on wide
-//                  screens, a short one on a phone, so the finished pose and
-//                  the end beat reach every width
+//                  screens while it works, a short one on a phone and, once
+//                  done, at every width (the outcome leads; the finished pose
+//                  and the end beat stay)
 //   Now            the step in hand, in its own strip; "Done" once it ends
 //   the screen     AgentScreen: what the agent really looked at
 //   Done so far    each finished step as a stamp, in the order it finished;
@@ -171,10 +172,14 @@ export function SceneBand({ scene, agent, running = true, state = "thinking", do
       <Decor px={compact ? 3 : 4} groundH={groundH} isMobile={compact} />
       <div style={{ position: "absolute", left, bottom: groundH - 4, width: size, height: size,
         transform: center ? "translateX(-50%)" : undefined }}>
-        <div className={running ? BOB_CLASS : undefined} style={{ transform: flip ? "scaleX(-1)" : undefined }}>
-          <Mascot agent={agent} state={running ? state : doneState} size={size} title="" />
+        {/* The flip and the bob on separate elements: both set transform, and
+            on one element the bob's keyframes would undo the flip while it runs. */}
+        <div style={{ transform: flip ? "scaleX(-1)" : undefined }}>
+          <div className={running ? BOB_CLASS : undefined}>
+            <Mascot agent={agent} state={running ? state : doneState} size={size} title="" />
+          </div>
         </div>
-        {!running && <EndStamp style={compact ? { top: -2, right: -22 } : { top: 2, right: -18 }} />}
+        {!running && <EndStamp style={compact ? { top: 4, right: -20 } : { top: 6, right: -18 }} />}
       </div>
     </div>
   );
@@ -189,7 +194,7 @@ function Steps({ finished, running, ink, isMobile, name, level }) {
   if (!finished.length) return null;
   const list = (
     <ul id={listId} style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6, minWidth: 0,
-      gridTemplateColumns: isMobile ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))" }}>
+      gridTemplateColumns: "minmax(0, 1fr)" }}>
       {finished.map((l) => <Stamp key={l.id} line={l} ink={ink} />)}
     </ul>
   );
@@ -211,10 +216,10 @@ function Steps({ finished, running, ink, isMobile, name, level }) {
         style={{ alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: 8, minHeight: 44,
           padding: "0 12px 0 8px", margin: "0 0 0 -8px", border: "none", background: "transparent", cursor: "pointer",
           borderRadius: RADIUS.control, fontFamily: SANS, fontSize: "0.95rem", fontWeight: 800, color: TEXT_MID }}>
-        <span aria-hidden="true" style={{ display: "inline-flex", color: ink.text, transition: "transform 0.15s",
-          transform: open ? "rotate(90deg)" : "none" }}>
+        {/* Plus to open, minus to close: a chevron turned down read as a check beside the stamps. */}
+        <span aria-hidden="true" style={{ display: "inline-flex", color: ink.text }}>
           <svg width="16" height="16" viewBox="0 0 6 6" shapeRendering="crispEdges" focusable="false">
-            <path d="M1 0h1v1H1zM2 1h1v1H2zM3 2h1v2H3zM2 4h1v1H2zM1 5h1v1H1z" fill="currentColor" />
+            <path d={open ? "M0 2h6v2H0z" : "M2 0h2v2h2v2H4v2H2V4H0V2h2z"} fill="currentColor" />
           </svg>
         </span>
         Steps {name} took ({finished.length})
@@ -235,7 +240,7 @@ function Steps({ finished, running, ink, isMobile, name, level }) {
  *               the first progress line arrives
  * scene:        a node, or a function (running, compact) => node, so the
  *               scene can change to its finished pose and draw its short
- *               phone band
+ *               band (on a phone, and at every width once done)
  * headingLevel: the outcome's heading level (2; 3 under a host's own h2)
  * idle:         what the empty screen says
  * movingOn:     the strip after a step that did not work
@@ -276,7 +281,7 @@ export default function AtWork({
     : now ? (now.label || "Working on it")
     : !last ? "Getting started"
     : last.status === "failed" ? (movingOn || `That step didn't work, so ${name} is moving on`)
-    : (last.label || "Getting started");   // between steps: the last thing done, until the next one starts
+    : `${name} is on to the next part`;   // between steps: never "Now" beside a finished step
 
   // While the flavour line shows, the strip and the line keep one height so
   // nothing below jumps when it goes. Once it is gone, so is the room for it.
@@ -298,12 +303,16 @@ export default function AtWork({
     if (!ended || !showPrimary) return;
     const at = typeof document !== "undefined" ? document.activeElement : null;
     const free = !at || at === document.body || rootRef.current?.contains(at);
-    if (free) actionsRef.current?.querySelector("button")?.focus?.();
+    // preventScroll: on a phone the button can be a screen or two below, and
+    // jumping there would pull the student away from the outcome above it.
+    // The status region says the run is done; the focus waits on the button.
+    if (free) actionsRef.current?.querySelector("button")?.focus?.({ preventScroll: true });
   }, [running, showPrimary]);
 
   return (
     <div ref={rootRef} style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0, fontFamily: SANS }}>
-      {typeof scene === "function" ? scene(running, isMobile) : scene}
+      {/* Once done the scene steps back to its short band at every width, so the outcome and the notes lead. */}
+      {typeof scene === "function" ? scene(running, isMobile || !running) : scene}
 
       <section aria-label={`What ${name} is doing`} style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
         <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0,
@@ -317,12 +326,13 @@ export default function AtWork({
             <div style={{ flex: 1, minWidth: 0 }}>
               <Line style={{ margin: 0, fontFamily: SANS, fontSize: "1.05rem", fontWeight: 700, lineHeight: 1.45,
                 color: TEXT, letterSpacing: "normal", overflowWrap: "anywhere" }}>
-                <span style={{ display: "inline-block", marginRight: 8, padding: "1px 8px", verticalAlign: 1,
+                <span aria-hidden="true" style={{ display: "inline-block", marginRight: 8, padding: "1px 8px", verticalAlign: 1,
                   background: ink.button.bg, color: ink.button.fg, fontSize: "0.9rem", fontWeight: 800, lineHeight: 1.4,
                   letterSpacing: "0.06em", textTransform: "uppercase", borderRadius: RADIUS.pill }}>
                   {running ? "Now" : "Done"}
                 </span>
-                <span style={SR_ONLY}>: </span>
+                {/* Spoken: "Now: <step>" while it works; once done, the heading is the sentence alone. */}
+                {running && <span style={SR_ONLY}>Now: </span>}
                 {nowLabel}
               </Line>
               {/* Work running side by side; with a screen it shows there as tabs instead. */}

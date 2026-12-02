@@ -12,10 +12,10 @@ import QuillAtWork from "./QuillAtWork.jsx";
 // The reason is never hidden. It is always the description of the button (the
 // element qe-ask-why), whatever else is on screen. While Quill reads, the
 // review streams: QuillAtWork shows its checklist and its screen (the draft as
-// it read it, then the notes that held up), and announces each step. When the
-// review lands while the student is busy writing, the page does not open it
-// over their words: QuillAtWork stays, finished, with "See the notes beside
-// your draft" (reviewDone), until they open it or close the panel.
+// it read it, then its notes), and announces each step. When the review
+// lands while the student is busy writing, the page does not open it over
+// their words: QuillAtWork stays, finished (reviewDone), with "Open the notes
+// beside my draft" to open it and "Back to writing" to put the panel away.
 //
 // A hand-off is not a review. When the writing says the student may be in
 // danger, the server sends a message instead of notes, and this shows it
