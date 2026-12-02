@@ -159,8 +159,10 @@ async def doc(emit, shot_id: str, *, title: str, text: str, status: str = "done"
                text=_own_words(text, DOC_CHARS, keep_lines=True))
 
 
-async def review(emit, shot_id: str, notes, *, title: str = "What held up", dropped: int = 0, status: str = "done") -> None:
-    """Notes pinned to a quoted passage of the student's words, and how many the checks threw out."""
+async def review(emit, shot_id: str, notes, *, title: str = "", dropped: int = 0, status: str = "done") -> None:
+    """Notes pinned to a quoted passage of the student's words, and how many the checks threw out.
+    The screen heads them with the agent's name ("Quill's notes", "Poise's notes"), so the
+    default title is empty: only an agent-neutral title would be worth sending."""
     kept = []
     for n in notes or []:
         if not isinstance(n, dict):
@@ -194,7 +196,7 @@ async def transcript(emit, shot_id: str, lines, *, title: str = "Your interview"
     await show(emit, shot_id, "transcript", status, title=clean_text(title or "", 60), lines=kept)
 
 
-async def scores(emit, shot_id: str, rows, *, title: str = "Rubric", status: str = "done") -> None:
+async def scores(emit, shot_id: str, rows, *, title: str = "Practice scores", status: str = "done") -> None:
     """A rubric: each row a label and a whole score from 1 to 5, with an optional note."""
     kept = []
     for r in rows or []:

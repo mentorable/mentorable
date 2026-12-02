@@ -137,12 +137,13 @@ export function tabLabel(shot, agentName = "The agent") {
   if (shot.kind === "notes") return "Facts kept";
   if (shot.kind === "compose") return "Draft email";
   if (shot.kind === "doc") {
-    if (backendDoc(shot)) return shot.title || `Your ${ownWords(agentName)}`;
+    if (backendDoc(shot)) return `Your ${ownWords(agentName)}`;
     return shot.title || (shot.source === "word" ? "Word file" : "Your doc");
   }
-  if (shot.kind === "review") return shot.title || "Notes";
-  if (shot.kind === "transcript") return shot.title || "Your interview";
-  if (shot.kind === "scores") return shot.title || "Rubric";
+  // Fixed labels, so a tab never changes its name as it finishes.
+  if (shot.kind === "review") return "Notes";
+  if (shot.kind === "transcript") return "Transcript";
+  if (shot.kind === "scores") return "Scores";
   return agentName;
 }
 
@@ -167,7 +168,7 @@ export function tabSentence(shot, agentName = "The agent") {
       const own = ownWords(agentName);
       if (shot.status === "active") return `${who} is reading your ${own}.`;
       if (shot.status === "failed") return `${who} couldn't read your ${own}.`;
-      return `${who} read your ${own}${shot.title ? `, "${shot.title}"` : ""}. Nothing in it changed.`;
+      return `${who} read your ${own}${shot.title ? `, "${shot.title}"` : ""}.`;
     }
     if (shot.status === "active") return `${who} is opening your doc.`;
     if (shot.status === "failed") return `${who} couldn't open that doc.`;
@@ -178,7 +179,7 @@ export function tabSentence(shot, agentName = "The agent") {
     if (shot.status === "active") return `${who} is reading your ${own} closely.`;
     if (shot.status === "failed") return `${who} couldn't finish its notes on your ${own}.`;
     const kept = `${who} kept ${plural(shot.notes.length, "note")}, each pinned to your own words`;
-    return shot.dropped ? `${kept}, and threw out ${shot.dropped} that didn't hold up.` : `${kept}.`;
+    return shot.dropped ? `${kept}, and left out ${shot.dropped} more that didn't point at them.` : `${kept}.`;
   }
   if (shot.kind === "transcript") {
     if (shot.status === "active") return `${who} is reading back your interview.`;
@@ -188,7 +189,7 @@ export function tabSentence(shot, agentName = "The agent") {
   if (shot.kind === "scores") {
     if (shot.status === "active") return `${who} is scoring your answers.`;
     if (shot.status === "failed") return `${who} couldn't score this one.`;
-    return `${who} scored ${plural(shot.rows.length, "rubric line")} from 1 to 5.`;
+    return `${who} scored ${plural(shot.rows.length, "part")} of your interview from 1 to 5.`;
   }
   return "";
 }
@@ -210,6 +211,17 @@ export function tabShort(shot, agentName = "The agent") {
   return shot.status === "failed" && shot.kind === "search" ? `${who}'s ${v}.` : `${who} ${v}.`;
 }
 
+/** What a working tab is doing, said after its name to a screen reader (", reading"). */
+export function tabBusy(shot) {
+  if (shot.status !== "active") return "";
+  if (shot.kind === "search") return ", searching";
+  if (shot.kind === "page") return ", opening";
+  if (shot.kind === "compose") return ", writing";
+  if (shot.kind === "scores") return ", scoring";
+  if (shot.kind === "doc" && !backendDoc(shot)) return ", opening";
+  return ", reading";
+}
+
 /** The address bar's text: a real URL, or a plain description where there is none. */
 export function addressOf(shot, agentName = "The agent") {
   if (shot.kind === "page") return { url: shot.url, text: shot.url.replace(/^https?:\/\/(www\.)?/, "") };
@@ -218,11 +230,12 @@ export function addressOf(shot, agentName = "The agent") {
   if (shot.kind === "compose") return { url: "", text: "Draft email, not sent" };
   if (shot.kind === "doc") {
     if (shot.url) return { url: shot.url, text: shot.title ? `Google Docs: ${shot.title}` : shot.url.replace(/^https?:\/\//, "") };
-    if (backendDoc(shot)) return { url: "", text: `Your ${ownWords(agentName)}${shot.title ? `: ${shot.title}` : ""}` };
+    if (backendDoc(shot)) return { url: "", text: "Read only, nothing in it changes" };
     return { url: "", text: shot.fileName ? `${shot.fileName}, on your computer` : "Your doc" };
   }
-  if (shot.kind === "review") return { url: "", text: `Your ${ownWords(agentName)}, with ${agentName}'s notes` };
-  if (shot.kind === "transcript") return { url: "", text: "Your interview" };
-  if (shot.kind === "scores") return { url: "", text: "Your interview, scored" };
+  // The tab names the thing; the address says where it sits, so the two never repeat.
+  if (shot.kind === "review") return { url: "", text: `Pinned to your ${ownWords(agentName)}` };
+  if (shot.kind === "transcript") return { url: "", text: "Your interview, word for word" };
+  if (shot.kind === "scores") return { url: "", text: "From 1 to 5, for this practice" };
   return { url: "", text: "" };
 }

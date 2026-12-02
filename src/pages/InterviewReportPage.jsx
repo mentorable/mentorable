@@ -69,10 +69,13 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
   const [deleteError, setDeleteError] = useState(null);
   const [lines, setLines] = useState([]);             // Poise's checklist during a retry (mergeProgress)
   const [shots, setShots] = useState([]);             // Poise's screen during a retry (mergeScreen)
+  const [finished, setFinished] = useState(false);    // a retry ended while watched: its screen stays until "See your report"
   const alive = useRef(true);
   const noted = useRef(false);
   const backTo = useRef(null);         // the quote that led into the transcript
   const handoffRef = useRef(null);
+  const reportRef = useRef(null);      // the report's top, where "See your report" lands
+  const toReport = useRef(false);
 
   const load = useCallback(async () => {
     setPhase("loading");
@@ -109,6 +112,17 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
 
   useEffect(() => { if (phase === "handoff") handoffRef.current?.focus(); }, [phase]);
 
+  // "See your report": once the finished screen has given way, take the student to the report it wrote.
+  useEffect(() => {
+    if (finished || !toReport.current) return;
+    toReport.current = false;
+    const el = reportRef.current;
+    if (!el) return;
+    try { el.scrollIntoView({ block: "start", behavior: scrollBehavior() }); } catch { /* old browsers */ }
+    el.focus({ preventScroll: true });
+  }, [finished]);
+  const seeReport = () => { toReport.current = true; setFinished(false); };
+
   const jump = (turn, quote) => {
     if (!Number.isInteger(turn)) return;
     backTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -134,6 +148,7 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
       setHighlight(null);
       setLines([]);
       setShots([]);
+      setFinished(false);
       setHandoff(res.message || "");
       setPhase("handoff");
       return true;
@@ -156,11 +171,12 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
 
   const retry = async () => {
     if (retrying) return;
-    setRetrying(true); setRetryNote(null); setLines([]); setShots([]);
+    setRetrying(true); setRetryNote(null); setLines([]); setShots([]); setFinished(false);
     try {
       const res = await api.feedback(mockId, onEvent);
       if (!alive.current) return;
       await settle(res);
+      if (alive.current && res?.status !== "handoff") setFinished(true);
       if (!alive.current) return;
       if (res?.status === "no_feedback") {
         setRetryNote({ text: res.message || "Poise still couldn't write the notes.", tone: "warn", signIn: false });
@@ -181,11 +197,12 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
 
   const checkAgain = async () => {
     if (checking) return;
-    setChecking(true); setRetryNote(null); setLines([]); setShots([]);
+    setChecking(true); setRetryNote(null); setLines([]); setShots([]); setFinished(false);
     try {
       const res = await api.finish(mockId, onEvent);
       if (!alive.current) return;
       const moved = await settle(res);
+      if (alive.current && moved && res?.status !== "handoff") setFinished(true);
       if (alive.current && !moved) setRetryNote({ text: "Poise is still reading. Try again in a minute.", tone: "warn", signIn: false });
     } catch (e) {
       if (alive.current) setRetryNote({ text: interviewErrorMessage(e), tone: "warn", signIn: needsSignIn(e) });
@@ -271,7 +288,8 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
   );
 
   // Poise's work, once a retry or a check has sent something: it stands in for the report until the answer.
-  const working = (retrying || checking) && (lines.length > 0 || shots.length > 0);
+  const running = retrying || checking;
+  const working = (running || finished) && (lines.length > 0 || shots.length > 0);
   const says = unfinished || working ? null
     : status === "refunded" ? (typeof POISE_LINES?.refunded === "function" ? POISE_LINES.refunded(mock.refund_reason) : null)
     : status === "no_feedback" ? (turns.length ? (canRetry ? POISE_LINES?.noFeedback : POISE_LINES?.noFeedbackFinal) : POISE_LINES?.kept)
@@ -309,7 +327,8 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
 
       {working && (
         <div style={{ maxWidth: 900, marginBottom: 20 }}>
-          <PoiseAtWork lines={lines} shots={shots} running isMobile={isMobile} onLeave={goHome} />
+          <PoiseAtWork lines={lines} shots={shots} running={running} isMobile={isMobile} onLeave={goHome}
+            onReport={seeReport} />
         </div>
       )}
 
@@ -342,6 +361,8 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
         )}
       </div>
 
+      {/* Where "See your report" lands: a heading for screen readers, focusable but never in the tab order. */}
+      {!working && <h2 ref={reportRef} tabIndex={-1} style={SR_ONLY}>Your report</h2>}
       {working ? null : status === "done" ? (
         <>
           <ScoreGrid scores={mock.scores} mode={mock.mode} />

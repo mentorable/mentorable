@@ -204,6 +204,10 @@ async def _ask(state: ReviewState, correction: str, config, line: str, active: s
     attempt = state.get("attempt", 0) + 1
     emit = _emit(config)
     await progress(emit, line, active, "active")
+    # The notes tab opens, empty and active, the moment Quill starts on them
+    # (one tab: a retry opens the same one again). pick closes it, done or
+    # failed; a hand-off from the model's flag sends nothing more.
+    await screen.review(emit, REVIEW_SHOT, [], title="Notes", status="active")
     try:
         raw = await tool_completion(model=OWL_REVIEW_MODEL, prompt=state["prompt"] + correction,
                                     tool=prompts.REVIEW_TOOL, max_tokens=REVIEW_MAX_TOKENS, label="essay_review")
@@ -216,7 +220,7 @@ async def _ask(state: ReviewState, correction: str, config, line: str, active: s
 
 
 async def call(state: ReviewState, config) -> dict:
-    return await _ask(state, "", config, "notice", "Noticing what stands out, held up to the prompt",
+    return await _ask(state, "", config, "notice", "Looking at what stands out against the prompt",
                       "Noted what stands out")
 
 
@@ -224,7 +228,7 @@ async def retry(state: ReviewState, config) -> dict:
     """The one retry: the same call, told what was thrown away and why."""
     fix = prompts.correction(dict(_reasons(state.get("dropped") or [])),
                              unreadable=state.get("checked") is None)
-    return await _ask(state, fix, config, "again", "One more read, told what didn't hold up",
+    return await _ask(state, fix, config, "again", "Reading it once more",
                       "Read it once more")
 
 
@@ -272,11 +276,13 @@ async def validate(state: ReviewState, config) -> dict:
         answers.append(checked)
         thrown.append(out)
     if checked is None:
-        await progress(emit, line, "That read came back unreadable", "failed")
+        await progress(emit, line, "Couldn't read that answer, so none were kept", "failed")
     elif offered > 0 and kept == 0:
-        await progress(emit, line, f"None of the {_plural(offered, 'note')} held up", "failed")
+        await progress(emit, line, "No note pointed at your words, so none were kept", "failed")
     else:
-        await progress(emit, line, f"{_plural(kept, 'note')} held up" + (f", {out} thrown out" if out else ""), "done")
+        # Plain words: what was kept. How many were left out is on the screen's notes tab only.
+        await progress(emit, line, f"Kept {_plural(kept, 'note')} that point at your words" if kept != 1
+                       else "Kept 1 note that points at your words", "done")
     return {"checked": checked, "dropped": dropped, "offered": offered, "answers": answers, "thrown": thrown}
 
 
@@ -301,6 +307,7 @@ async def pick(state: ReviewState, config) -> dict:
             best = answer
             best_thrown = thrown[i] if i < len(thrown) else 0
     if best is None:
+        await screen.review(_emit(config), REVIEW_SHOT, [], title="Notes", status="failed")
         return {"result": dict(FAILED)}
     await screen.review(_emit(config), REVIEW_SHOT, best.get("notes") or [], dropped=best_thrown)
     return {"result": {"status": "ok", "review": best}}

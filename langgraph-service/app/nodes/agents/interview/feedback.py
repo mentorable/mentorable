@@ -291,12 +291,32 @@ async def _ask(state: FeedbackState, correction: str) -> dict:
     return {"attempt": attempt, "correction": correction, "raw": raw}
 
 
+def _review_shot(attempt: int) -> str:
+    """The notes tab of one attempt: "review", then "review-2", so a retry
+    never overwrites what the student already watched."""
+    return "review" if attempt <= 1 else f"review-{attempt}"
+
+
+async def _open_notes(emit, attempt: int) -> None:
+    """The notes tab opens, empty and active, the moment the model starts on
+    them, so the screen is never a still page while the strip says work is
+    under way. Closed by validate (done or failed) or, when the call cannot be
+    made, here (failed). A hand-off from the model's flag sends nothing more."""
+    await screen.review(emit, _review_shot(attempt), [], title="Notes", status="active")
+
+
+async def _notes_failed(emit, attempt: int) -> None:
+    await screen.review(emit, _review_shot(attempt), [], title="Notes", status="failed")
+
+
 async def call(state: FeedbackState, config) -> dict:
     emit = _emit(config)
     await progress_line(emit, "notes", "Writing notes on your answers", "active")
+    await _open_notes(emit, state.get("attempt", 0) + 1)
     out = await _ask(state, "")
     if out.get("unavailable"):
-        await progress_line(emit, "notes", "Couldn't reach the notes just now", "failed")
+        await _notes_failed(emit, out["attempt"])
+        await progress_line(emit, "notes", "Couldn't write notes just now", "failed")
     else:
         await progress_line(emit, "notes", "Wrote notes on your answers", "done")
     return out
@@ -305,11 +325,13 @@ async def call(state: FeedbackState, config) -> dict:
 async def retry(state: FeedbackState, config) -> dict:
     """The one retry: the same call, told what was thrown away and why."""
     emit = _emit(config)
-    await progress_line(emit, "notes-2", "Reading it once more, with what didn't hold up", "active")
+    await progress_line(emit, "notes-2", "Reading it once more", "active")
+    await _open_notes(emit, state.get("attempt", 0) + 1)
     fix = prompts.correction(dict(_reasons(state.get("dropped") or [])),
                              unreadable=state.get("checked") is None)
     out = await _ask(state, fix)
     if out.get("unavailable"):
+        await _notes_failed(emit, out["attempt"])
         await progress_line(emit, "notes-2", "Couldn't read it again just now", "failed")
     else:
         await progress_line(emit, "notes-2", "Read it once more", "done")
@@ -350,13 +372,15 @@ async def validate(state: FeedbackState, config) -> dict:
     if checked is not None:
         answers.append(checked)
         notes = review_notes(checked[0])
-        await screen.review(emit, "review" if attempt <= 1 else f"review-{attempt}", notes,
-                            title="Notes that held up", dropped=thrown)
+        await screen.review(emit, _review_shot(attempt), notes, title="Notes that held up", dropped=thrown)
         kept = len(checked[0]["questions"]) + len(checked[0]["habits"])
-        label = f"Kept {_plural(kept, 'note')}" + (f", left out {thrown}" if thrown else "")
+        # Plain words: what was kept. How many were left out is on the screen's notes tab only.
+        label = (f"Kept {_plural(kept, 'note')} that point at your words" if kept != 1
+                 else "Kept 1 note that points at your words")
         await progress_line(emit, line, label, "done")
     else:
-        await progress_line(emit, line, "None of those notes held up", "failed")
+        await _notes_failed(emit, attempt)
+        await progress_line(emit, line, "No note pointed at your words, so none were kept", "failed")
     return {"checked": checked, "dropped": dropped, "answers": answers}
 
 
@@ -382,9 +406,10 @@ async def pick(state: FeedbackState, config) -> dict:
     feedback, scores = best
     emit = _emit(config)
     if scores is not None:
-        await progress_line(emit, "scores", "Scoring each part of the rubric", "active")
+        await progress_line(emit, "scores", "Scoring your answers", "active")
+        await screen.scores(emit, "scores", [], title="Practice scores", status="active")
         await screen.scores(emit, "scores", score_rows(scores), title="Practice scores")
-        await progress_line(emit, "scores", "Scored each part of the rubric", "done")
+        await progress_line(emit, "scores", "Scored your answers", "done")
     elif state.get("thin", False):
         await progress_line(emit, "scores", "Too few words to score this time", "done")
     else:

@@ -12,7 +12,10 @@ import QuillAtWork from "./QuillAtWork.jsx";
 // The reason is never hidden. It is always the description of the button (the
 // element qe-ask-why), whatever else is on screen. While Quill reads, the
 // review streams: QuillAtWork shows its checklist and its screen (the draft as
-// it read it, then the notes that held up), and announces each step.
+// it read it, then the notes that held up), and announces each step. When the
+// review lands while the student is busy writing, the page does not open it
+// over their words: QuillAtWork stays, finished, with "See the notes beside
+// your draft" (reviewDone), until they open it or close the panel.
 //
 // A hand-off is not a review. When the writing says the student may be in
 // danger, the server sends a message instead of notes, and this shows it
@@ -50,13 +53,15 @@ function Handoff({ message, panelRef, onClose }) {
  * text }: exactly why the button is off. budget: { left, limit } or null when
  * unknown. reviewing: a review is in flight; lines and shots are its stream
  * (the checklist, merged by mergeProgress, and the screen, by mergeScreen),
- * isMobile for its layout. error: { text, signIn } from the
+ * isMobile for its layout. reviewDone: { id, notes } of a review that landed
+ * while the student was busy, shown finished until onSeeNotes() opens it or
+ * onCloseDone() puts it away. error: { text, signIn } from the
  * last ask. handoff: the server's hand-off message, or null. handoffRef: the
  * hand-off's heading, for the page to focus.
  */
 export default function AskStatus({
-  line, speaks = false, block, budget, reviewing, lines, shots, isMobile = false, error, handoff, handoffRef,
-  onDismissError, onSignIn, onCloseHandoff,
+  line, speaks = false, block, budget, reviewing, lines, shots, isMobile = false, reviewDone = null, onSeeNotes,
+  onCloseDone, error, handoff, handoffRef, onDismissError, onSignIn, onCloseHandoff,
 }) {
   const spent = block?.code === "no_reviews";
   const left = budget ? QUILL_LINES.reviewsLeft(budget.left, budget.limit) : "";
@@ -69,6 +74,9 @@ export default function AskStatus({
         <Handoff message={handoff} panelRef={handoffRef} onClose={onCloseHandoff} />
       ) : reviewing ? (
         <QuillAtWork lines={lines} shots={shots} isMobile={isMobile} />
+      ) : reviewDone ? (
+        <QuillAtWork lines={lines} shots={shots} isMobile={isMobile} running={false} notes={reviewDone.notes}
+          onSeeNotes={onSeeNotes} onClose={onCloseDone} />
       ) : speaks && line ? (
         <MascotSays agent={QUILL} state="idle" size={64} layout="auto">{line}</MascotSays>
       ) : null}
@@ -80,14 +88,14 @@ export default function AskStatus({
         </Notice>
       )}
 
-      <div id="qe-ask-why" style={{ margin: handoff || reviewing || speaks || error ? "12px 0 0" : 0, fontFamily: SANS, lineHeight: 1.5 }}>
+      <div id="qe-ask-why" style={{ margin: handoff || reviewing || reviewDone || speaks || error ? "12px 0 0" : 0, fontFamily: SANS, lineHeight: 1.5 }}>
         {block && !reviewing && (
-          <p style={{ margin: 0, fontSize: "0.98rem", fontWeight: 700, color: spent ? AMBER_TEXT : TEXT_MID }}>
+          <p style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: spent ? AMBER_TEXT : TEXT_MID }}>
             {block.text}
           </p>
         )}
         {left && !spent && (
-          <p style={{ margin: block && !reviewing ? "2px 0 0" : 0, fontSize: "0.93rem", fontWeight: 700, color: TEXT_MUTED,
+          <p style={{ margin: block && !reviewing ? "2px 0 0" : 0, fontSize: "0.95rem", fontWeight: 700, color: TEXT_MUTED,
             fontVariantNumeric: "tabular-nums" }}>
             {left}
           </p>

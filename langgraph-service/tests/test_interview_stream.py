@@ -53,14 +53,23 @@ def recorder():
 
 
 def shape(events) -> list[str]:
-    """Each event as "id:status" (a line) or "screen:kind:id"."""
+    """Each event as "id:status" (a line) or "screen:kind:id" (a tab done),
+    "screen:kind:id:active" / ":failed" otherwise."""
     out = []
     for e in events:
         if e["type"] == "progress":
             out.append(f"{e['id']}:{e['status']}")
         else:
-            out.append(f"screen:{e['kind']}:{e['id']}")
+            tail = "" if e["status"] == "done" else f":{e['status']}"
+            out.append(f"screen:{e['kind']}:{e['id']}{tail}")
     return out
+
+
+def opened_empty(events, shot_id) -> dict:
+    """The active event that opened a tab: no content yet."""
+    e = next(e for e in events if e["type"] == "screen" and e["id"] == shot_id and e["status"] == "active")
+    assert e.get("notes", e.get("rows")) == []
+    return e
 
 
 # ── The feedback graph ────────────────────────────────────────────────────────
@@ -70,13 +79,16 @@ def test_one_call_sends_notes_check_review_and_scores_in_order(monkeypatch):
     events, emit = recorder()
     out = asyncio.run(feedback.write_feedback("college", "State U", None, "", TRANSCRIPT, thin=False, emit=emit))
     assert out["scores"] is not None
-    assert shape(events) == ["notes:active", "notes:done", "check:active", "screen:review:review", "check:done",
-                             "scores:active", "screen:scores:scores", "scores:done"]
-    review = events[3]
+    assert shape(events) == ["notes:active", "screen:review:review:active", "notes:done", "check:active",
+                             "screen:review:review", "check:done", "scores:active", "screen:scores:scores:active",
+                             "screen:scores:scores", "scores:done"]
+    opened_empty(events, "review")
+    opened_empty(events, "scores")
+    review = events[4]
     assert review["dropped"] == 0 and len(review["notes"]) == 3          # worked, try, habit
     assert {n["quote"] for n in review["notes"]} >= {"a soil science lab I could join"}
     assert review["notes"][0]["question"] == "Why this school?"
-    rows = events[6]["rows"]
+    rows = events[8]["rows"]
     assert [r["label"] for r in rows] == ["Specific examples", "Clear structure", "Knows why", "Conversation"]
     assert all(r["score"] == 3 and r["note"] for r in rows)
 
@@ -88,22 +100,29 @@ def test_a_retry_gets_its_own_lines_and_tab(monkeypatch):
     asyncio.run(feedback.write_feedback("college", "State U", None, "", TRANSCRIPT, thin=False, emit=emit))
     s = shape(events)
     assert s.index("notes-2:active") > s.index("check:done")
+    # The retry opens a tab of its own, active, right after its line, then fills it.
+    assert s[s.index("notes-2:active") + 1] == "screen:review:review-2:active"
     assert "screen:review:review" in s and "screen:review:review-2" in s and "check-2:done" in s
+
     assert s[-1] == "scores:done"
-    assert next(e for e in events if e.get("id") == "review")["dropped"] >= 1
+    done = [e for e in events if e["type"] == "screen" and e["id"] == "review" and e["status"] == "done"]
+    assert done[0]["dropped"] >= 1
 
 
 def test_thin_and_unreachable_runs_say_so(monkeypatch):
     monkeypatch.setattr(llm, "_anthropic", _client([_raw(scores=None)]))
     events, emit = recorder()
     asyncio.run(feedback.write_feedback("college", "State U", None, "", TRANSCRIPT, thin=True, emit=emit))
-    assert shape(events)[-1] == "scores:done" and "screen:scores:scores" not in shape(events)
+    assert shape(events)[-1] == "scores:done"
+    assert not any(x.startswith("screen:scores") for x in shape(events))     # thin: no scores tab at all
 
     monkeypatch.setattr(llm, "_anthropic", _client([RuntimeError("down")]))
     events, emit = recorder()
     assert asyncio.run(feedback.write_feedback("college", "State U", None, "", TRANSCRIPT, thin=False,
                                                emit=emit)) is None
-    assert shape(events) == ["notes:active", "notes:failed"]
+    # The tab opened when the call began, and is closed as failed: never left spinning.
+    assert shape(events) == ["notes:active", "screen:review:review:active", "screen:review:review:failed",
+                             "notes:failed"]
 
 
 def test_the_hand_off_sends_nothing_from_the_graph(monkeypatch):
@@ -117,7 +136,9 @@ def test_the_hand_off_sends_nothing_from_the_graph(monkeypatch):
     events, emit = recorder()
     out = asyncio.run(feedback.write_feedback("college", "State U", None, "", TRANSCRIPT, thin=False, emit=emit))
     assert out["safety"] is True
-    assert shape(events) == ["notes:active", "notes:done"]                # no check, review or scores
+    # The tab had opened (empty) before the reply came back; after the flag nothing more is sent.
+    assert shape(events) == ["notes:active", "screen:review:review:active", "notes:done"]
+    assert opened_empty(events, "review")
 
 
 # ── The service ───────────────────────────────────────────────────────────────
@@ -154,8 +175,9 @@ def test_a_finish_runs_the_real_graph_on_the_stream(p, monkeypatch):
     res = run(svc.finish_mock(U, mock["id"], emit))
     assert res["status"] == "done"
     assert shape(events) == ["fetch:active", "fetch:done", "read:active", "screen:transcript:transcript",
-                             "read:done", "notes:active", "notes:done", "check:active", "screen:review:review",
-                             "check:done", "scores:active", "screen:scores:scores", "scores:done", "done:done"]
+                             "read:done", "notes:active", "screen:review:review:active", "notes:done", "check:active",
+                             "screen:review:review", "check:done", "scores:active", "screen:scores:scores:active",
+                             "screen:scores:scores", "scores:done", "done:done"]
 
 
 def test_a_pending_finish_says_the_call_is_not_ready(p):

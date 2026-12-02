@@ -5,7 +5,7 @@ import { Button, SR_ONLY } from "../../ui/kit.jsx";
 import {
   BORDER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_FAINT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../../ui/tokens.js";
-import { addressOf, tabLabel, tabSentence, tabShort } from "./screenModel.js";
+import { addressOf, tabBusy, tabLabel, tabSentence, tabShort } from "./screenModel.js";
 
 // The agent's screen: a browser window that shows what the agent is really
 // looking at while it works on its own. Each tab is one thing that happened
@@ -25,7 +25,7 @@ import { addressOf, tabLabel, tabSentence, tabShort } from "./screenModel.js";
 // screen just waits a moment before following to the next tab, so a page is
 // never swapped out mid-scroll. A pointer passing over it never pauses it. Pausing
 // moves nothing on screen (the status line at the bottom always has its
-// place), so a click always lands where it was aimed. "Back to live" resumes,
+// place), so a click always lands where it was aimed. "Follow along again" resumes,
 // with a count of what opened meanwhile; once the run has finished the same
 // button reads "Show newest". The tabs are a real tablist (arrow keys from
 // whichever tab has focus, Home, End). A search result the agent went on to
@@ -60,7 +60,7 @@ const CSS = `
 .as-tabs { scrollbar-width: none; scroll-snap-type: x proximity; scroll-padding: 0 44px; }
 .as-tab { scroll-snap-align: start; }
 .as-tabs::-webkit-scrollbar { display: none; }
-.as-tab.${FOCUS_CLASS}:focus-visible, .as-view.${FOCUS_CLASS}:focus-visible { outline-offset: -3px; }
+.as-tab.${FOCUS_CLASS}:focus-visible, .as-view.${FOCUS_CLASS}:focus-visible, .as-arrow.${FOCUS_CLASS}:focus-visible { outline-offset: -3px; }
 .as-tab:hover { background: ${WHITE}; color: ${TEXT}; }
 .as-link { text-decoration: none; }
 .as-link:hover, .as-link:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
@@ -87,15 +87,16 @@ const later = (fn) => setTimeout(fn, 16);
 const WAIT_MS = 2500;           // after a scroll of the page, how long following waits
 const TOUCH_MS = 1500;          // after a touch on the tab strip, how long it holds still
 const STAMP = { search: "search", page: "page", notes: "check", compose: "letter", doc: "scroll", review: "notebook",
-  transcript: "chat", scores: "star" };
+  transcript: "chat", scores: "target" };
 const MEASURE = "36rem";        // about 70 characters of body text
+const WIDE = "44rem";           // notes, a transcript, scores: short blocks that can run wider
 const AGENT_NAMES = { beaker: "Beaker", talon: "Talon", quill: "Quill", poise: "Poise" };
 // What each agent's tabs can be, for its help line.
 const TAB_KINDS = {
   beaker: "a search it ran, a page it read, the facts it kept or the draft it wrote",
   talon: "a search it ran or a page it read",
   quill: "your draft as it read it, or the notes it kept on it",
-  poise: "your interview as it read it back, the notes it kept, or the rubric it scored",
+  poise: "your interview as it read it back, the notes it kept, or the scores it gave",
 };
 // What the empty screen says, for an agent that reads the student's words rather than the web.
 const IDLE = {
@@ -103,6 +104,12 @@ const IDLE = {
   poise: "Your interview opens here as Poise reads it back, then its notes and scores.",
 };
 const own = (agent) => (agent === "poise" ? "interview" : "draft");
+// Agents that read the student's own words, not the web: their screen has no address bar.
+const READERS = ["quill", "poise"];
+// The stamp beside the waiting line, before anything has opened.
+const AGENT_STAMP = { beaker: "letter", talon: "search", quill: "scroll", poise: "chat" };
+const EMPTY_HEIGHT = 180;
+const GROW_MAX = "min(1400px, 200vh)";       // the panel before the first tab: a calm line, not a big empty box
 
 /** Reveals `text` a few characters at a time when `animate`, else all at once. */
 function useTyped(text, { animate, maxMs = 2600 }) {
@@ -348,9 +355,9 @@ function ComposeView({ shot, ink, animate }) {
 function DocView({ shot, name, isMobile, agent }) {
   const fromAgent = shot.source === "text" && !shot.url && !shot.fileName;     // the agent reading, not an import
   const what = fromAgent ? `your ${own(agent)}` : "your doc";
-  if (shot.status === "active") return <Waiting stamp="scroll">Reading {what}. {name} only reads it; nothing in it changes.</Waiting>;
+  if (shot.status === "active") return <Waiting stamp="scroll">Reading {what}.</Waiting>;
   if (shot.status === "failed") {
-    return <Waiting stamp="cross">{fromAgent ? `${name} couldn't read ${what}. Nothing in it changed.` : `${name} couldn't open that doc. What went wrong is just above.`}</Waiting>;
+    return <Waiting stamp="cross">{fromAgent ? `${name} couldn't read ${what}.` : `${name} couldn't open that doc. What went wrong is just above.`}</Waiting>;
   }
   const paras = shot.text.split(/\n+/).map((p) => p.trim()).filter(Boolean);
   return (
@@ -390,22 +397,31 @@ function ReviewView({ shot, ink, name, agent }) {
       </div>
     );
   }
-  if (shot.status === "failed") return <Waiting stamp="cross">{name} couldn't finish its notes on your {words}. Nothing in it changed.</Waiting>;
+  if (shot.status === "failed") return <Waiting stamp="cross">{name} couldn't finish its notes on your {words}.</Waiting>;
   const quoteMark = { color: ink.text, fontWeight: 800 };
   return (
-    <div style={{ maxWidth: MEASURE }}>
-      <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800, color: TEXT, lineHeight: 1.3 }}>{shot.title || "What held up"}</h3>
+    <div style={{ maxWidth: WIDE }}>
+      <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800, color: TEXT, lineHeight: 1.3 }}>{name}'s notes</h3>
       <p style={{ margin: "4px 0 14px", fontSize: "0.95rem", fontWeight: 500, color: TEXT_MUTED, lineHeight: 1.5 }}>
-        Each note points at your own words. {name} never rewrites them.
+        {agent === "poise" ? "Each note points at something you said." : `Each note points at your own words. ${name} never rewrites them.`}
       </p>
       {shot.notes.length === 0 ? (
-        <Waiting stamp="notebook">No note held up this time.</Waiting>
+        <Waiting stamp="notebook">{name} kept no notes this time.</Waiting>
       ) : (
         <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 18 }}>
           {shot.notes.map((n, i) => (
             <li key={i} style={{ display: "grid", gap: 8, minWidth: 0 }}>
-              <blockquote style={{ margin: 0, padding: "8px 12px", borderLeft: `3px solid ${ink.soft}`, background: ink.softer,
-                borderRadius: `0 ${RADIUS.control}px ${RADIUS.control}px 0`, fontSize: "1rem", fontWeight: 600, color: TEXT,
+              {/* Poise: the interviewer's question the quote answers, copied by code from the
+                  transcript. Shown once for a run of notes on the same question. */}
+              {agent === "poise" && n.question && n.question !== shot.notes[i - 1]?.question && (
+                <p style={{ margin: 0, display: "flex", gap: 8, alignItems: "flex-start", fontSize: "0.9rem", fontWeight: 600,
+                  color: TEXT_MUTED, lineHeight: 1.5, overflowWrap: "anywhere" }}>
+                  <span aria-hidden="true" style={{ display: "flex", paddingTop: 2, flexShrink: 0 }}><PixelStamp kind="chat" size={16} /></span>
+                  <span><span style={SR_ONLY}>The interviewer asked: </span><span aria-hidden="true">Asked: </span>“{n.question}”</span>
+                </p>
+              )}
+              <blockquote style={{ margin: 0, padding: "8px 12px", border: `1px solid ${ink.soft}`, background: ink.softer,
+                borderRadius: RADIUS.control, fontSize: "1rem", fontWeight: 600, color: TEXT,
                 lineHeight: 1.55, overflowWrap: "anywhere" }}>
                 <span style={SR_ONLY}>You {agent === "poise" ? "said" : "wrote"}: </span>
                 <span aria-hidden="true" style={quoteMark}>“</span>{n.quote}<span aria-hidden="true" style={quoteMark}>”</span>
@@ -413,10 +429,10 @@ function ReviewView({ shot, ink, name, agent }) {
               <p style={{ margin: 0, fontSize: "1rem", fontWeight: 500, color: TEXT_MID, lineHeight: 1.6, overflowWrap: "anywhere" }}>
                 {n.observation}
               </p>
-              {n.question && (
-                <p style={{ margin: 0, display: "flex", gap: 8, alignItems: "flex-start", fontSize: "1rem", fontWeight: 700,
-                  color: ink.text, lineHeight: 1.5, overflowWrap: "anywhere" }}>
-                  <span aria-hidden="true" style={{ display: "flex", paddingTop: 3, flexShrink: 0 }}><PixelStamp kind="question" size={16} /></span>
+              {agent !== "poise" && n.question && (
+                <p style={{ margin: 0, display: "flex", gap: 8, alignItems: "flex-start", fontSize: "1rem", fontWeight: 500,
+                  color: TEXT, lineHeight: 1.6, overflowWrap: "anywhere" }}>
+                  <span aria-hidden="true" style={{ display: "flex", paddingTop: 4, flexShrink: 0, color: ink.text }}><PixelStamp kind="question" size={16} /></span>
                   <span><span style={SR_ONLY}>A question to think about: </span>{n.question}</span>
                 </p>
               )}
@@ -425,17 +441,17 @@ function ReviewView({ shot, ink, name, agent }) {
         </ol>
       )}
       {shot.dropped > 0 && (
-        <p style={{ margin: "16px 0 0", paddingTop: 10, borderTop: `1px solid ${BORDER}`, display: "flex", gap: 8,
-          alignItems: "flex-start", fontSize: "0.95rem", fontWeight: 700, color: TEXT_MUTED, lineHeight: 1.5 }}>
-          <span aria-hidden="true" style={{ display: "flex", paddingTop: 2, flexShrink: 0 }}><PixelStamp kind="cross" size={16} /></span>
-          {name} threw out {shot.dropped} {shot.dropped === 1 ? "note that" : "notes that"} didn't hold up against your own words.
+        <p style={{ margin: "16px 0 0", paddingTop: 10, borderTop: `1px solid ${BORDER}`, fontSize: "0.95rem", fontWeight: 600,
+          color: TEXT_MUTED, lineHeight: 1.5 }}>
+          {shot.dropped} more {shot.dropped === 1 ? "note" : "notes"} didn't point at {agent === "poise" ? "what you said" : "your words"},
+          so {name} left {shot.dropped === 1 ? "it" : "them"} out.
         </p>
       )}
     </div>
   );
 }
 
-function TranscriptView({ shot, ink, name }) {
+function TranscriptView({ shot, ink, name, isMobile }) {
   if (shot.status === "active") {
     return (
       <div style={{ display: "grid", gap: 18 }}>
@@ -447,13 +463,16 @@ function TranscriptView({ shot, ink, name }) {
   if (shot.status === "failed") return <Waiting stamp="cross">{name} couldn't read back your interview.</Waiting>;
   if (!shot.lines.length) return <Waiting stamp="chat">There was nothing said to read back.</Waiting>;
   return (
-    <div style={{ maxWidth: MEASURE }}>
-      <h3 style={{ margin: "0 0 10px", fontSize: "1.1rem", fontWeight: 800, color: TEXT, lineHeight: 1.3 }}>{shot.title || "Your interview"}</h3>
+    <div style={{ maxWidth: WIDE }}>
+      <h3 style={{ margin: "0 0 10px", fontSize: "1.1rem", fontWeight: 800, color: TEXT, lineHeight: 1.3 }}>
+        Your interview, as {name} read it
+      </h3>
       <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 4 }}>
         {shot.lines.map((l, i) => {
           const you = l.speaker === "student";
           return (
-            <li key={i} style={{ display: "grid", gridTemplateColumns: "minmax(0, 6.5rem) minmax(0,1fr)", gap: 10, padding: "8px 10px",
+            <li key={i} style={{ display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "minmax(0, 6.5rem) minmax(0,1fr)",
+              gap: isMobile ? 2 : 10, padding: "8px 10px",
               borderRadius: RADIUS.control, background: you ? ink.softer : "transparent", alignItems: "baseline" }}>
               <span style={{ fontSize: "0.9rem", fontWeight: 800, color: you ? ink.onSoft : TEXT_MUTED }}>
                 {you ? "You" : "Interviewer"}<span style={SR_ONLY}>:</span>
@@ -468,35 +487,37 @@ function TranscriptView({ shot, ink, name }) {
   );
 }
 
-function ScoresView({ shot, ink, name }) {
+function ScoresView({ shot, ink, name, isMobile }) {
   if (shot.status === "active") {
     return (
       <div style={{ display: "grid", gap: 18 }}>
-        <Waiting stamp="star">Scoring your answers against the rubric.</Waiting>
+        <Waiting stamp="target">Scoring your answers, each part from 1 to 5.</Waiting>
         <Lines ink={ink} />
       </div>
     );
   }
   if (shot.status === "failed") return <Waiting stamp="cross">{name} couldn't score this one.</Waiting>;
-  if (!shot.rows.length) return <Waiting stamp="star">There was too little to score this time.</Waiting>;
+  if (!shot.rows.length) return <Waiting stamp="target">There was too little to score this time.</Waiting>;
   return (
-    <div style={{ maxWidth: MEASURE }}>
-      <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800, color: TEXT, lineHeight: 1.3 }}>{shot.title || "Rubric"}</h3>
+    <div style={{ maxWidth: WIDE }}>
+      <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800, color: TEXT, lineHeight: 1.3 }}>{shot.title || "Practice scores"}</h3>
       <p style={{ margin: "4px 0 14px", fontSize: "0.95rem", fontWeight: 500, color: TEXT_MUTED, lineHeight: 1.5 }}>
-        Each line is scored 1 to 5 from what you said in this practice. It's a mark for practice, not a prediction.
+        1 is just starting out, 5 is strong. A mark for this practice, not a prediction.
       </p>
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 14 }}>
         {shot.rows.map((r, i) => (
           <li key={i} style={{ display: "grid", gap: 4, minWidth: 0 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            {/* A fixed label column on wider screens, so every score sits right beside its label. */}
+            <div style={isMobile ? { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }
+              : { display: "grid", gridTemplateColumns: "minmax(0, 14rem) auto auto", justifyContent: "start", alignItems: "center", columnGap: 12 }}>
               <span style={{ flex: "1 1 10rem", minWidth: 0, fontSize: "1rem", fontWeight: 800, color: TEXT, overflowWrap: "anywhere" }}>{r.label}</span>
               <span aria-hidden="true" style={{ display: "inline-flex", gap: 4 }}>
                 {[1, 2, 3, 4, 5].map((n) => (
                   <span key={n} style={{ width: 12, height: 12, background: n <= r.score ? ink.text : SURFACE,
-                    border: `1px solid ${n <= r.score ? ink.text : BORDER}` }} />
+                    border: `1px solid ${n <= r.score ? ink.text : TEXT_FAINT}` }} />
                 ))}
               </span>
-              <span style={{ fontSize: "0.95rem", fontWeight: 800, color: ink.text, whiteSpace: "nowrap" }}>{r.score} of 5</span>
+              <span style={{ fontSize: "0.95rem", fontWeight: 800, color: TEXT, whiteSpace: "nowrap" }}>{r.score} of 5</span>
             </div>
             {r.note && <p style={{ margin: 0, fontSize: "0.95rem", fontWeight: 500, color: TEXT_MID, lineHeight: 1.55, overflowWrap: "anywhere" }}>{r.note}</p>}
           </li>
@@ -516,7 +537,8 @@ function TabIcon({ shot, ink }) {
 
 function StatePill({ state, ink, short }) {
   const on = state === "live";
-  const text = { live: "Live", waiting: "Waiting for you", paused: short ? "Paused" : "Paused here",
+  const text = { live: short ? "Following" : "Following along", waiting: short ? "Waiting" : "Waiting for you",
+    paused: short ? "Looking back" : "You're looking back",
     done: short ? "Done" : "Finished" }[state];
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "3px 10px", borderRadius: RADIUS.pill,
@@ -556,9 +578,11 @@ function useOverflow(ref, deps) {
  * idle:    what the empty screen says before the first tab opens
  * mode:    "tabs" (default), or "doc" for one document and no tab strip
  * mascot:  show the agent in the title bar (where no mascot is on the page already)
+ * sceneMascot: the page already shows the agent at work, so the empty screen shows no mascot of its own
+ * endOn:   a tab kind ("review") to land on when the run finishes, unless the student picked a tab
  */
 export default function AgentScreen({ shots, agent = "beaker", running = false, isMobile = false, height, idle, mode = "tabs",
-  mascot = false, style }) {
+  mascot = false, sceneMascot = false, endOn = null, style }) {
   const ink = useAgentInk();
   const name = AGENT_NAMES[agent] || "The agent";
   const [pick, setPick] = useState(null);
@@ -596,7 +620,9 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
   const firstSeq = shots[0]?.seq;
   useEffect(() => { if (!shots.length || firstSeq === 1) { setPick(null); setSeenAt(0); } }, [shots.length === 0, firstSeq]); // eslint-disable-line react-hooks/exhaustive-deps
   const picked = pick && shots.find((s) => s.id === pick);
-  const shown = picked || newest;
+  // Finished, and the student never picked a tab: land on the tab the run is for (Poise's notes, not its last score).
+  const ending = !running && !picked && endOn ? [...shots].reverse().find((s) => s.kind === endOn && s.status === "done") : null;
+  const shown = picked || ending || newest;
   const following = !picked;
   const missed = following ? 0 : shots.filter((s) => s.seq > seenAt).length;
   const state = !running ? "done" : following ? "live" : "paused";
@@ -617,10 +643,13 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
     return shots.find((s) => s.seq > shown.seq && s.kind === "search")?.id || null;
   }, [shots, shown]);
   const [edges, recheckEdges] = useOverflow(stripRef, [shots.length, shown?.status, tabsMode]);
-  const viewHeight = height || (isMobile ? "min(300px, 40vh)" : 380);
+  const viewHeight = height || (isMobile ? "min(460px, 62vh)" : 380);
+  const reader = tabsMode && READERS.includes(agent);
+  // On a phone, a finished screen grows to its content (up to GROW_MAX) instead of a scroll inside the page's scroll.
+  const grow = !height && isMobile && !running && shots.length > 0;
   const dropped = shots.length && shots[0].seq > 1 ? shots[0].seq - 1 : 0;
 
-  // The run finished while "Back to live" had focus: the button goes, so focus
+  // The run finished while "Follow along again" had focus: the button goes, so focus
   // moves to the selected tab instead of dropping to the page.
   useEffect(() => {
     if (!running && backRef.current === document.activeElement) {
@@ -697,7 +726,7 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
   /** Stop following and stay on `id` (the tab in view, when none is given). */
   const pause = (id = shown?.id) => {
     if (!id) return;
-    if (following && running) setSaid(`Paused. Back to live follows ${name} again.`);
+    if (following && running) setSaid(`You're looking back. Follow along again to catch up with ${name}.`);
     const seq = shots.find((s) => s.id === id)?.seq || 0;
     setSeenAt((was) => Math.max(following ? (newest?.seq || 0) : was, seq));
     setPick(id);
@@ -718,6 +747,24 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
     lastScroll.current = Date.now();         // following waits a moment; it never pauses for a scroll
     if (liveId && liveId !== latestRef.current) catchUp();
   };
+  // The arrows at the strip's ends: real buttons, for a pointer, the keyboard and a
+  // screen reader alike. One that runs out of tabs to show goes away, so focus
+  // moves to the selected tab instead of dropping to the page.
+  const leftArrow = useRef(null);
+  const rightArrow = useRef(null);
+  const scrollStrip = (dir) => {
+    const el = stripRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * el.clientWidth * 0.7, behavior: "auto" });
+    const end = dir < 0 ? el.scrollLeft <= 2 : el.scrollLeft + el.clientWidth >= el.scrollWidth - 2;
+    recheckEdges();
+    if (!end) return;
+    later(() => {
+      const other = (dir < 0 ? rightArrow : leftArrow).current;
+      if (other) other.focus();
+      else { const id = shownRef.current; if (id) tabRefs.current.get(id)?.focus({ preventScroll: true }); }
+    });
+  };
   // A mouse wheel over the tab strip scrolls it sideways (it has no scrollbar).
   const onStripWheel = (e) => {
     const el = stripRef.current;
@@ -725,7 +772,9 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
     el.scrollLeft += e.deltaY;
   };
   const backToLive = () => {
-    setPick(null);
+    // Finished: "Show newest" stays on the newest tab (not the endOn tab), as a pick with nothing missed.
+    if (!running && latest) { setPick(latest.id); setSeenAt(latest.seq); }
+    else setPick(null);
     lastTouch.current = 0;
     hovering.current = false;
     setTimeout(() => revealTab(true), 50);
@@ -750,7 +799,7 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
   const secure = shown?.kind === "page" && shown.status === "done" && address.url.startsWith("https:");
   const loading = shown?.status === "active";
   const working = newest ? (isMobile || newest.kind === "search" ? tabShort(newest, name) : tabSentence(newest, name))
-    : `${name} is getting started.`;
+    : "";
   const missedNames = missed ? shots.filter((s) => s.seq > seenAt).map((s) => tabLabel(s, name)) : [];
   const holding = state === "live" && !!latest && !!newest && newest.id !== latest.id;
   const waiting = shots.filter((s) => newest && s.seq > newest.seq).length;
@@ -760,8 +809,10 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
     : state === "live" ? (isMobile && shots.length > 1 ? `${working} Tap a tab to stay.` : working)
       : !shots.length ? ""
         : picked && missed
-          ? `${name} finished. ${missed} new since you paused${isMobile ? "." : `: ${missedNames.slice(0, 2).join(", ")}${missedNames.length > 2 ? "…" : "."}`}`
-          : `${name} finished. Every tab stays here to look back through.`;
+          ? `${missed} new since you looked back${isMobile ? "." : `: ${missedNames.slice(0, 2).join(", ")}${missedNames.length > 2 ? "…" : "."}`}`
+          : "";
+  const panelHeight = !shots.length && tabsMode && !height ? EMPTY_HEIGHT : grow ? "auto" : viewHeight;
+  const idleText = idle || IDLE[agent] || `${name}'s searches and the pages it reads open here as it goes.`;
   const fade = (side) => ({ position: "absolute", top: 0, bottom: 0, [side]: 40, width: 32, pointerEvents: "none",
     background: `linear-gradient(to ${side === "left" ? "right" : "left"}, ${SURFACE}, transparent)` });
 
@@ -774,19 +825,18 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
         {mascot && <Mascot agent={agent} state={running ? "thinking" : "idle"} size={28} title="" />}
         <span style={{ fontSize: "1rem", fontWeight: 800, color: TEXT, whiteSpace: "nowrap", overflow: "hidden",
           textOverflow: "ellipsis", minWidth: 0 }}>{isMobile ? name : `${name}'s screen`}</span>
-        {tabsMode && <StatePill state={pillState} ink={ink} short={isMobile} />}
+        {tabsMode && running && <StatePill state={pillState} ink={ink} short={isMobile} />}
         <span style={{ flex: "1 1 0", minWidth: 0 }} />
         {!isMobile && (state === "paused" || (state === "done" && picked && missed > 0)) && (
           <Button kind="secondary" ref={backRef} onClick={backToLive} style={{ padding: "8px 14px", flexShrink: 0 }}
-            aria-label={`${running ? "Back to live" : "Show newest"}${missed ? `, ${missed} new ${missed === 1 ? "tab" : "tabs"}` : ""}`}>
-            {running ? "Back to live" : "Show newest"}{missed ? ` (${missed})` : ""}
+            aria-label={`${running ? "Follow along again" : "Show newest"}${missed ? `, ${missed} new ${missed === 1 ? "tab" : "tabs"}` : ""}`}>
+            {running ? "Follow along again" : "Show newest"}{missed ? ` (${missed})` : ""}
           </Button>
         )}
         {tabsMode && (
           <Button kind="quiet" aria-expanded={help} aria-controls={`${baseId}-help`} onClick={() => setHelp((h) => !h)}
-            aria-label={isMobile && !help ? "What's this?" : undefined}
             style={{ padding: isMobile ? "8px 14px" : "8px 12px", flexShrink: 0 }}>
-            {isMobile ? (help ? "Hide" : "Help") : help ? "Hide help" : "What's this?"}
+            {help ? "Hide help" : "What's this?"}
           </Button>
         )}
       </div>
@@ -802,17 +852,13 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
             {state === "done"
               ? "It has finished, and every tab stays here: pick any of them to look back."
               : isMobile
-                ? "While it works, the newest tab opens by itself. Tap a tab and the screen stays on it until you tap Back to live. While you scroll a page, it waits for you."
-                : "While it works, the newest tab opens by itself. Pick a tab (the arrow keys move along them) and the screen stays right there until you press Back to live. While you scroll a page, it waits for you before moving on."}
+                ? "While it works, the newest tab opens by itself. Tap a tab and the screen stays on it until you tap Follow along again. While you scroll a page, it waits for you."
+                : "While it works, the newest tab opens by itself. Pick a tab (the arrow keys move along them) and the screen stays right there until you press Follow along again. While you scroll a page, it waits for you before moving on."}
           </p>
         </div>
       )}
 
       {/* Tabs */}
-      {/* The strip's row is there from the start, so the first tab arriving moves nothing. */}
-      {tabsMode && shots.length === 0 && (
-        <div aria-hidden="true" style={{ height: 52, background: SURFACE, borderBottom: `1px solid ${BORDER}` }} />
-      )}
       {tabsMode && shots.length > 0 && (
         <div style={{ position: "relative", background: SURFACE, borderBottom: `1px solid ${BORDER}` }}>
           <div ref={stripRef} role="tablist" aria-label={`What ${name} opened`} onKeyDown={onKey} className="as-tabs"
@@ -846,7 +892,7 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
                     ? { overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", lineHeight: 1.3,
                       textAlign: "left", whiteSpace: "normal", overflowWrap: "anywhere" }
                     : { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
-                  <span style={SR_ONLY}>{s.status === "active" ? ", opening" : ""}</span>
+                  <span style={SR_ONLY}>{tabBusy(s)}</span>
                 </button>
               );
             })}
@@ -854,8 +900,8 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
           {edges.left && <span aria-hidden="true" style={fade("left")} />}
           {edges.right && <span aria-hidden="true" style={fade("right")} />}
           {edges.left && (
-            <button type="button" tabIndex={-1} aria-hidden="true" title="Earlier tabs" onClick={() => stripRef.current?.scrollBy({
-              left: -stripRef.current.clientWidth * 0.7 }) || recheckEdges()}
+            <button type="button" aria-label="Scroll to earlier tabs" title="Earlier tabs" onClick={() => scrollStrip(-1)}
+              ref={leftArrow} className={`as-arrow ${FOCUS_CLASS}`}
               style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 40, border: "none", borderRight: `1px solid ${BORDER}`,
                 background: SURFACE, color: TEXT_MID, display: "flex", alignItems: "center", justifyContent: "center",
                 cursor: "pointer", padding: 0 }}>
@@ -863,8 +909,8 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
             </button>
           )}
           {edges.right && (
-            <button type="button" tabIndex={-1} aria-hidden="true" title="More tabs" onClick={() => stripRef.current?.scrollBy({
-              left: stripRef.current.clientWidth * 0.7 }) || recheckEdges()}
+            <button type="button" aria-label="Scroll to more tabs" title="More tabs" onClick={() => scrollStrip(1)}
+              ref={rightArrow} className={`as-arrow ${FOCUS_CLASS}`}
               style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: 40, border: "none", borderLeft: `1px solid ${BORDER}`,
                 background: SURFACE, color: TEXT_MID, display: "flex", alignItems: "center", justifyContent: "center",
                 cursor: "pointer", padding: 0 }}>
@@ -874,7 +920,14 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
         </div>
       )}
 
-      {/* Address bar */}
+      {/* Address bar: not before anything has opened, and not for an agent reading the
+          student's own words (there is no address; the tab says what it is). */}
+      {reader && loading && (
+        <span aria-hidden="true" style={{ position: "relative", display: "block", height: 2, marginTop: -1, overflow: "hidden" }}>
+          <span className="as-bar" style={{ display: "block", width: "40%", height: "100%", background: ink.ring }} />
+        </span>
+      )}
+      {shown && !reader && (
       <div style={{ position: "relative", display: "flex", alignItems: "center", gap: 6, padding: "8px 12px",
         borderBottom: `1px solid ${BORDER}`, minWidth: 0 }}>
         <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 8, minHeight: 36, padding: "0 12px",
@@ -884,7 +937,7 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
           </span>
           <span aria-hidden={address.url ? undefined : true} style={{ fontSize: "0.9rem", fontWeight: 700, color: TEXT_MID, minWidth: 0, overflow: "hidden",
             textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            <span style={SR_ONLY}>{address.url ? "Address: " : "Showing: "}</span>{addressText || `${name} hasn't opened anything yet`}
+            {address.url && <span style={SR_ONLY}>Address: </span>}{addressText}
           </span>
         </div>
         {shown?.kind === "doc" && address.url && shown.status === "done" && (
@@ -901,23 +954,31 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
           </span>
         )}
       </div>
+      )}
 
       {/* The page */}
-      <div ref={panelRef} id={`${baseId}-panel`} role={tabsMode && shots.length ? "tabpanel" : "region"}
+      {/* At most two landmarks deep: a tab's page is its tabpanel; only the one-document view is a region. */}
+      <div ref={panelRef} id={`${baseId}-panel`} role={tabsMode ? (shots.length ? "tabpanel" : undefined) : "region"}
         aria-labelledby={tabsMode && shown ? `${baseId}-tab-${shown.id}` : undefined}
-        aria-label={tabsMode && shown ? undefined : shown?.kind === "doc" && shown.title ? `Your doc: ${shown.title}` : `${name}'s page`} tabIndex={0}
+        aria-label={tabsMode ? undefined : shown?.kind === "doc" && shown.title ? `Your doc: ${shown.title}` : `${name}'s page`}
+        tabIndex={shown || !tabsMode ? 0 : undefined}
         onScroll={onPanelScroll}
         onFocus={(e) => { lastFocus.current = e.target; if (e.target !== e.currentTarget) holdHere(); }}
         className={`as-view ${FOCUS_CLASS}`}
-        style={{ height: viewHeight, overflowY: "auto", padding: "18px 20px",
+        style={{ height: panelHeight, maxHeight: grow ? GROW_MAX : undefined, overflowY: "auto", padding: "18px 20px",
           boxSizing: "border-box", position: "relative",
           background: WHITE }}>
         {!shown ? (
           <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-            gap: 12, textAlign: "center" }}>
-            <Mascot agent={agent} state={running ? "thinking" : "idle"} size={64} title="" />
-            <p style={{ margin: 0, maxWidth: "40ch", fontSize: "1rem", fontWeight: 600, color: TEXT_MUTED, lineHeight: 1.55 }}>
-              {idle || IDLE[agent] || `${name}'s searches and the pages it reads open here as it goes.`}
+            gap: 10, textAlign: "center" }}>
+            {!mascot && !sceneMascot && <Mascot agent={agent} state={running ? "thinking" : "idle"} size={48} title="" />}
+            <p style={{ margin: 0, maxWidth: "44ch", display: "flex", gap: 10, alignItems: "flex-start", fontSize: "1rem", fontWeight: 600,
+              color: TEXT_MUTED, lineHeight: 1.55, textAlign: "left" }}>
+              {(mascot || sceneMascot) && (
+                <span aria-hidden="true" className={running ? "as-breathe" : undefined}
+                  style={{ display: "flex", paddingTop: 3, flexShrink: 0, color: ink.text }}><PixelStamp kind={AGENT_STAMP[agent] || "sparkle"} size={16} /></span>
+              )}
+              <span>{idleText}</span>
             </p>
           </div>
         ) : (
@@ -929,14 +990,15 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
             {shown.kind === "compose" && <ComposeView shot={shown} ink={ink} animate={animate} />}
             {shown.kind === "doc" && <DocView shot={shown} name={name} isMobile={isMobile} agent={agent} />}
             {shown.kind === "review" && <ReviewView shot={shown} ink={ink} name={name} agent={agent} />}
-            {shown.kind === "transcript" && <TranscriptView shot={shown} ink={ink} name={name} />}
-            {shown.kind === "scores" && <ScoresView shot={shown} ink={ink} name={name} />}
+            {shown.kind === "transcript" && <TranscriptView shot={shown} ink={ink} name={name} isMobile={isMobile} />}
+            {shown.kind === "scores" && <ScoresView shot={shown} ink={ink} name={name} isMobile={isMobile} />}
           </div>
         )}
       </div>
 
-      {/* The status line: always here, so pausing or resuming never moves anything. */}
-      {tabsMode && (
+      {/* The status line: there from the first tab while the agent works, so pausing or resuming
+          never moves anything. Once it has finished it only speaks when there is something to say. */}
+      {tabsMode && shots.length > 0 && (running || !!status) && (
         <p style={{ margin: 0, height: isMobile ? 64 : 56, boxSizing: "border-box", display: "flex", alignItems: "center", gap: 8, padding: "6px 8px 6px 16px",
           borderTop: `1px solid ${BORDER}`, background: SURFACE, fontSize: "0.9rem", fontWeight: 700, color: TEXT_MID,
           lineHeight: 1.4 }}>
@@ -944,8 +1006,8 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
             flex: 1 }}>{status}</span>
           {isMobile && (state === "paused" || (state === "done" && picked && missed > 0)) && (
             <Button kind="secondary" ref={backRef} onClick={backToLive} style={{ padding: "8px 12px", flexShrink: 0 }}
-              aria-label={`${running ? "Back to live" : "Show newest"}${missed ? `, ${missed} new ${missed === 1 ? "tab" : "tabs"}` : ""}`}>
-              {running ? "Back to live" : "Show newest"}{missed ? ` (${missed})` : ""}
+              aria-label={`${running ? "Follow along again" : "Show newest"}${missed ? `, ${missed} new ${missed === 1 ? "tab" : "tabs"}` : ""}`}>
+              {running ? "Follow along again" : "Show newest"}{missed ? ` (${missed})` : ""}
             </Button>
           )}
         </p>

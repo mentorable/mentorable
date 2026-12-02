@@ -3,7 +3,8 @@ import BeakerAtWork from "../../components/agents/outreach/BeakerAtWork.jsx";
 import TalonAtWork from "../../components/agents/finder/TalonAtWork.jsx";
 import ChatHandoffCard from "../../components/agents/ChatHandoffCard.jsx";
 import OpenDocSheet from "../../components/agents/essay/editor/OpenDocSheet.jsx";
-import AgentScreen from "../../components/agents/screen/AgentScreen.jsx";
+import QuillAtWork from "../../components/agents/essay/editor/QuillAtWork.jsx";
+import PoiseAtWork from "../../components/agents/interview/PoiseAtWork.jsx";
 import { mergeProgress } from "../../components/agents/outreach/ProgressChecklist.jsx";
 import { mergeScreen } from "../../components/agents/screen/screenModel.js";
 import { Button, ChoiceChips, PageHeader, pageStyle } from "../../components/ui/kit.jsx";
@@ -81,21 +82,33 @@ const DRAFT = "The first sensor I built leaked.\n\nI had sealed it with hot glue
   + "By the fourth try the logger survived a week underwater. It recorded the canal warming two degrees in a single afternoon, "
   + "and I realized I had been measuring something nobody in my town was watching.";
 
+// The replays below send exactly what the backend sends, in its order and
+// with its labels (essay/service.py + essay/review.py for Quill;
+// interview/service.py + interview/feedback.py for Poise). Keep them in step.
 const QUILL = [
-  [400, { type: "screen", id: "draft", kind: "doc", status: "active", source: "text", title: "Common App personal statement", text: "" }],
+  [300, { type: "progress", id: "read", label: "Reading your draft", status: "active" }],
   [1200, { type: "screen", id: "draft", kind: "doc", status: "done", source: "text", title: "Common App personal statement", text: DRAFT }],
-  [600, { type: "screen", id: "review", kind: "review", status: "active", notes: [] }],
-  [2400, { type: "screen", id: "review", kind: "review", status: "done", title: "What held up", dropped: 2, notes: [
+  [0, { type: "progress", id: "read", label: "Read your draft, 98 words", status: "done" }],
+  [300, { type: "progress", id: "notice", label: "Looking at what stands out against the prompt", status: "active" }],
+  [0, { type: "screen", id: "review", kind: "review", status: "active", title: "Notes", notes: [], dropped: 0 }],
+  [1800, { type: "progress", id: "notice", label: "Noted what stands out", status: "done" }],
+  [200, { type: "progress", id: "check", label: "Checking each note against your words", status: "active" }],
+  [2400, { type: "progress", id: "check", label: "Kept 3 notes that point at your words", status: "done" }],
+  [0, { type: "screen", id: "review", kind: "review", status: "done", title: "What held up", dropped: 2, notes: [
     { quote: "the board was a small green swamp", observation: "This is a picture only you could give. The reader sees the failure instead of being told about it.",
       question: "What did you do in the hour after you pulled it out?" },
     { quote: "I kept the dead board on my desk for a year.", observation: "This line carries a lot without saying why. The essay moves on before the reader learns what the board meant to you." },
     { quote: "something nobody in my town was watching", observation: "The ending opens a new idea about your town. It is the first time the essay looks outward.",
       question: "Who did you tell about the two degrees, and what did they say?" },
   ] }],
+  [300, { type: "progress", id: "done", label: "Left the notes beside your draft", status: "done" }],
 ];
 
+// 121 words from the student: over SCORE_WORDS (120), so this one is scored.
 const POISE = [
-  [400, { type: "screen", id: "transcript", kind: "transcript", status: "active", lines: [] }],
+  [300, { type: "progress", id: "fetch", label: "Getting your interview", status: "active" }],
+  [900, { type: "progress", id: "fetch", label: "Got your interview", status: "done" }],
+  [300, { type: "progress", id: "read", label: "Reading your interview", status: "active" }],
   [1300, { type: "screen", id: "transcript", kind: "transcript", status: "done", title: "Your interview", lines: [
     { speaker: "interviewer", text: "Thanks for joining. To start, tell me about something you've built or made that you're proud of." },
     { speaker: "student", text: "Um, so last year I built a temperature logger for the canal behind my grandmother's house. The first one leaked, like, completely." },
@@ -103,22 +116,37 @@ const POISE = [
     { speaker: "student", text: "I tried three more seals. The fourth one lasted a week and it showed the water warming two degrees in an afternoon, which nobody local was tracking." },
     { speaker: "interviewer", text: "Why do you want to study engineering at our school?" },
     { speaker: "student", text: "I guess because it's a really good school and I like engineering." },
+    { speaker: "interviewer", text: "Do you have any questions for me?" },
+    { speaker: "student", text: "Yeah, actually. I read that first-years can join the coastal sensing lab, and I wanted to ask how that works. Do students get to build their own instruments there, or mostly help with projects that are already running? Because the logger taught me most of what I know, and I'd like to keep building things that get wet and break." },
   ] }],
-  [600, { type: "screen", id: "review", kind: "review", status: "active", notes: [] }],
-  [2000, { type: "screen", id: "review", kind: "review", status: "done", title: "What held up", dropped: 1, notes: [
+  [0, { type: "progress", id: "read", label: "Read your interview, 121 of your words", status: "done" }],
+  [300, { type: "progress", id: "notes", label: "Writing notes on your answers", status: "active" }],
+  [0, { type: "screen", id: "review", kind: "review", status: "active", title: "Notes", notes: [], dropped: 0 }],
+  [1600, { type: "progress", id: "notes", label: "Wrote notes on your answers", status: "done" }],
+  [200, { type: "progress", id: "check", label: "Checking each note against your words", status: "active" }],
+  [2000, { type: "screen", id: "review", kind: "review", status: "done", title: "Notes that held up", dropped: 1, notes: [
     { quote: "The fourth one lasted a week and it showed the water warming two degrees in an afternoon",
-      observation: "A concrete result with a number in it. This is the strongest moment of the interview." },
+      observation: "A concrete result with a number in it. This is the strongest moment of the interview.",
+      question: "What did you do after it leaked?" },
     { quote: "I guess because it's a really good school and I like engineering.",
       observation: "This answer could come from any applicant to any school. Nothing in it is about you or about them.",
-      question: "What would you do there that you couldn't do at home with your loggers?" },
+      question: "Why do you want to study engineering at our school?" },
+    { quote: "Do students get to build their own instruments there",
+      observation: "A question back that shows you read about the lab and know what you would do in it.",
+      question: "Do you have any questions for me?" },
   ] }],
-  [500, { type: "screen", id: "scores", kind: "scores", status: "active", rows: [] }],
-  [1500, { type: "screen", id: "scores", kind: "scores", status: "done", title: "Rubric", rows: [
+  [0, { type: "progress", id: "check", label: "Kept 3 notes that point at your words", status: "done" }],
+  [300, { type: "progress", id: "scores", label: "Scoring your answers", status: "active" }],
+  [0, { type: "screen", id: "scores", kind: "scores", status: "active", title: "Practice scores", rows: [] }],
+  // The rubric comes back in the same model call as the notes, so live the filled scores follow at once.
+  [50, { type: "screen", id: "scores", kind: "scores", status: "done", title: "Practice scores", rows: [
     { label: "Specific examples", score: 4, note: "The logger story had real detail." },
-    { label: "Why this school", score: 2, note: "The answer stayed general." },
-    { label: "Clarity", score: 3 },
-    { label: "Pace and filler words", score: 3, note: "A few \"like\" and \"um\" early on, fewer later." },
+    { label: "Clear structure", score: 3, note: "Most answers got to the point, then backed it up." },
+    { label: "Knows why", score: 2, note: "The answer about the school stayed general." },
+    { label: "Conversation", score: 4, note: "You asked a real question back about the lab." },
   ] }],
+  [0, { type: "progress", id: "scores", label: "Scored your answers", status: "done" }],
+  [300, { type: "progress", id: "done", label: "Your report is ready", status: "done" }],
 ];
 
 function useReplay(script, run) {
@@ -183,8 +211,9 @@ export default function AgentScreenPreview() {
               outcome: beaker.done ? { outcome: "draft", link: "/agents/outreach", name: "Dr. Maria Lee",
                 subject: "A high school student interested in your reef sensors" } : null }} />
           )}
-          {view === "quill-review" && <AgentScreen shots={quill.shots} agent="quill" running={!quill.done} isMobile={isMobile} />}
-          {view === "poise" && <AgentScreen shots={poise.shots} agent="poise" running={!poise.done} isMobile={isMobile} />}
+          {view === "quill-review" && <QuillAtWork lines={quill.lines} shots={quill.shots} isMobile={isMobile} running={!quill.done}
+            notes={3} onSeeNotes={() => {}} onClose={() => {}} />}
+          {view === "poise" && <PoiseAtWork lines={poise.lines} shots={poise.shots} isMobile={isMobile} running={!poise.done} onLeave={() => {}} onReport={() => {}} />}
           {view === "quill" && <Button kind="primary" onClick={() => setSheet(true)}>Open from Google Docs or Word</Button>}
         </div>
       </div>

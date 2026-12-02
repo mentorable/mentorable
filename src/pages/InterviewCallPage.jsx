@@ -63,6 +63,7 @@ export default function InterviewCallPage({ navigate, mockId, api = REAL_API, us
   const ink = useAgentInk();
   const [phase, setPhase] = useState("start");
   // start | ended (nothing held: finishing) | mic | denied | connecting | live | ending
+  // | read (Poise finished while the student watched: its screen stays, with the way to the report)
   // | pending | refunded | handoff | notfound | error
   const [micReason, setMicReason] = useState("denied");
   const [seconds, setSeconds] = useState(0);
@@ -81,6 +82,7 @@ export default function InterviewCallPage({ navigate, mockId, api = REAL_API, us
   phaseRef.current = phase;
   const ending = useRef(false);
   const finishing = useRef(false);
+  const sawWork = useRef(false);       // a finish streamed Poise's work (so its screen is worth keeping)
   const startedAt = useRef(0);
   const headingRef = useRef(null);
   const handoffRef = useRef(null);
@@ -114,6 +116,7 @@ export default function InterviewCallPage({ navigate, mockId, api = REAL_API, us
 
   const onEvent = useCallback((ev) => {
     if (!alive.current) return;
+    if (ev?.type === "progress" || ev?.type === "screen") sawWork.current = true;
     setLines((prev) => mergeProgress(prev, ev));
     setShots((prev) => mergeScreen(prev, ev));
   }, []);
@@ -139,6 +142,9 @@ export default function InterviewCallPage({ navigate, mockId, api = REAL_API, us
           const state = res?.status;
           if (state === "done" || state === "no_feedback") {
             holdNote(mockId, res.message);
+            // Watched Poise work: its finished screen stays, with "See your report".
+            // Nothing streamed (a mock already read): straight to the report, as before.
+            if (sawWork.current) { setPhase("read"); return; }
             navigate?.(reportPath(mockId), { replace: true });
             return;
           }
@@ -278,9 +284,11 @@ export default function InterviewCallPage({ navigate, mockId, api = REAL_API, us
   // ── Layout ────────────────────────────────────────────────────────────────
 
   const pagePad = pageStyle({ isMobile, sidebar: SIDEBAR_WIDTH, ink });
-  const onCall = ["start", "mic", "connecting", "live", "ending", "ended"].includes(phase);
+  const onCall = ["start", "mic", "connecting", "live", "ending", "ended", "read"].includes(phase);
   // Once Poise's finish has sent something, its work replaces the stage.
-  const reading = (phase === "ending" || phase === "ended") && (lines.length > 0 || shots.length > 0);
+  const reading = phase === "read"
+    || ((phase === "ending" || phase === "ended") && (lines.length > 0 || shots.length > 0));
+  const seeReport = () => navigate?.(reportPath(mockId), { replace: true });
   // The call is a wide, quiet room; the screens around it keep the reading width.
   const column = { maxWidth: onCall ? 900 : 760, margin: "0 auto", width: "100%" };
 
@@ -325,7 +333,8 @@ export default function InterviewCallPage({ navigate, mockId, api = REAL_API, us
         {phase === "refunded" && <CallRoomStrip heron={false} />}
 
         {onCall && reading && (
-          <PoiseAtWork lines={lines} shots={shots} running isMobile={isMobile} onLeave={goHome} />
+          <PoiseAtWork lines={lines} shots={shots} running={phase !== "read"} isMobile={isMobile} onLeave={goHome}
+            onReport={seeReport} />
         )}
 
         {onCall && !reading && (

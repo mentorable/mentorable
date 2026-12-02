@@ -648,19 +648,19 @@ async def _finish(user_id: str, row: dict, emit=None) -> dict:
         # Stored, and the copy on ElevenLabs deleted: straight on to the feedback.
         return await _score(user_id, row, stored, started, emit=emit)
 
-    await progress_line(emit, "fetch", "Fetching your interview", "active")
+    await progress_line(emit, "fetch", "Getting your interview", "active")
     try:
         remote = await elevenlabs.fetch_conversation(row["conversation_id"])
     except Exception as exc:
         logger.warning(f"[interview] could not fetch the call of mock {mock_id} for {user_id}: {type(exc).__name__}")
         await asyncio.to_thread(_release, user_id, mock_id, stamp)
-        await progress_line(emit, "fetch", "Couldn't fetch your interview yet", "failed")
+        await progress_line(emit, "fetch", "Couldn't get your interview yet", "failed")
         return _answer("pending", row)
 
     since = _since(row)
     if remote is None:
         if rules.refundable(False, since, 0) == "no_call":
-            await progress_line(emit, "fetch", "There was no call to fetch", "failed")
+            await progress_line(emit, "fetch", "There was no call to get", "failed")
             return await _refund(user_id, row, "no_call", [], None, started)
         await asyncio.to_thread(_release, user_id, mock_id, stamp)
         await progress_line(emit, "fetch", "Your interview isn't ready yet", "failed")
@@ -673,12 +673,12 @@ async def _finish(user_id: str, row: dict, emit=None) -> dict:
     if (ours and remote.get("agent_id") != ours) or (remote.get("mock_id") not in (None, mock_id)):
         # Not a conversation of this mock: nothing of it is read or kept.
         logger.error(f"[interview] mock {mock_id} of {user_id} points at a conversation that is not its own")
-        await progress_line(emit, "fetch", "Couldn't find this interview's call", "failed")
+        await progress_line(emit, "fetch", "Couldn't find the call for this interview", "failed")
         done = await asyncio.to_thread(_write, user_id, mock_id, stamp, {
             "status": "no_feedback", "claimed_at": None, "transcript": [], "ended_at": _iso(_now())})
         return _answer("no_feedback", done or row, new=bool(done))
     # Neutral on purpose: past here the hand-off sends nothing more.
-    await progress_line(emit, "fetch", "Fetched your interview", "done")
+    await progress_line(emit, "fetch", "Got your interview", "done")
 
     transcript = _transcript(remote.get("turns"))
     words = rules.word_count(transcript)
@@ -817,8 +817,8 @@ async def _reading(emit, transcript: list[dict], words: int, *, again: bool) -> 
                         "active")
     lines = [{"speaker": t.get("who"), "text": t.get("text")} for t in transcript if isinstance(t, dict)]
     await screen.transcript(emit, "transcript", lines, title="Your interview")
-    await progress_line(emit, "read", f"Read your interview: {words} of your words" if words != 1
-                        else "Read your interview: 1 of your words", "done")
+    await progress_line(emit, "read", f"Read your interview, {words} of your words" if words != 1
+                        else "Read your interview, 1 of your words", "done")
 
 
 async def _score(user_id: str, row: dict, transcript: list[dict], started: float, *,

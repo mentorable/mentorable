@@ -158,6 +158,7 @@ export default function EssayEditorPage({ navigate, essayId, api = REAL_API }) {
   const [reviewing, setReviewing] = useState(false);
   const [reviewLines, setReviewLines] = useState([]);  // Quill's checklist while it reads (mergeProgress)
   const [reviewShots, setReviewShots] = useState([]);  // Quill's screen while it reads (mergeScreen)
+  const [reviewDone, setReviewDone] = useState(null);  // { id, notes }: landed while the student was busy (AskStatus)
   const [askError, setAskError] = useState(null);      // { text, signIn }
   const [handoff, setHandoff] = useState(null);        // the server's hand-off message
   const [drawerOpen, setDrawerOpen] = useState(false); // the saved versions
@@ -394,6 +395,7 @@ export default function EssayEditorPage({ navigate, essayId, api = REAL_API }) {
 
   const showReview = (id, note = null) => {
     if (view.name === "write") scrollBack.current = window.scrollY || 0;
+    setReviewDone(null);
     focusAfter.current = "review";
     setNotesOpen(false);
     setView({ name: "review", id, note });
@@ -592,7 +594,6 @@ export default function EssayEditorPage({ navigate, essayId, api = REAL_API }) {
    *  it was asked for (null when that is not known). */
   const arrive = (review, askedBody = null) => {
     const count = Array.isArray(review.notes) ? review.notes.length : 0;
-    announce(count ? `Quill's review is ready, with ${plural(count, "note")}.` : "Quill's review is ready. It left no notes.");
     // The review opens by itself only for a student who is waiting for it.
     // "You can keep writing", the page said while Quill read. A student who
     // did is mid-sentence: opening the review would hide the essay and send
@@ -601,10 +602,18 @@ export default function EssayEditorPage({ navigate, essayId, api = REAL_API }) {
     // something too. They are told, and left where they are.
     const elsewhere = viewRef.current.name !== "write";
     const wroteOn = typeof askedBody === "string" && current().body !== askedBody;
-    if (elsewhere || wroteOn || inField()) {
+    if (elsewhere) {
+      announce(count ? `Quill's review is ready, with ${plural(count, "note")}.` : "Quill's review is ready. It left no notes.");
       notify("Quill finished reading your draft. Its review is in Notes, under Past reviews.");
       return;
     }
+    if (elsewhere || wroteOn || inField()) {
+      // Quill's panel stays where the student asked, finished, with the way to
+      // the notes; it says it is done itself (its own status region).
+      setReviewDone({ id: review.id, notes: count });
+      return;
+    }
+    announce(count ? `Quill's review is ready, with ${plural(count, "note")}.` : "Quill's review is ready. It left no notes.");
     showReview(review.id);
   };
 
@@ -623,6 +632,7 @@ export default function EssayEditorPage({ navigate, essayId, api = REAL_API }) {
   const askReview = async () => {
     if (reviewing || block) return;
     setReviewing(true);
+    setReviewDone(null);
     setReviewLines([]);
     setReviewShots([]);
     setAskError(null);
@@ -1039,7 +1049,10 @@ export default function EssayEditorPage({ navigate, essayId, api = REAL_API }) {
           notesCount={newest ? openNotes(newest).length : 0} notesOpen={notesOpen} onNotes={() => setNotesOpen(true)}
           onAsk={askReview} onBlocked={() => { if (block) notify(block.text); }} askRef={askRef} />
         <AskStatus line={quillLine} speaks={quillSpeaks} block={block} budget={reviewsBudget} reviewing={reviewing}
-          lines={reviewLines} shots={reviewShots} isMobile={isMobile} error={askError} handoff={handoff} handoffRef={handoffRef} onDismissError={() => setAskError(null)}
+          lines={reviewLines} shots={reviewShots} isMobile={isMobile} reviewDone={reviewDone}
+          onSeeNotes={() => { if (reviewDone) showReview(reviewDone.id); }}
+          onCloseDone={() => { setReviewDone(null); setReviewLines([]); setReviewShots([]); focusAfter.current = "ask"; }}
+          error={askError} handoff={handoff} handoffRef={handoffRef} onDismissError={() => setAskError(null)}
           onSignIn={() => navigate?.("/auth")} onCloseHandoff={() => { focusAfter.current = "ask"; setHandoff(null); }} />
         <div style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
           <PromptPanel essay={live} locked={gone} onChange={(patch) => { edit(patch); saveNow(); }} />

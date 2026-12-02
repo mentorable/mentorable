@@ -116,20 +116,22 @@ def test_a_review_streams_the_draft_then_the_lines_then_the_notes_then_the_answe
         ("screen", "draft", "done"),
         ("progress", "read", "done"),
         ("progress", "notice", "active"),
+        ("screen", "review", "active"),             # the notes tab opens, empty, as Quill starts on them
         ("progress", "notice", "done"),
         ("progress", "check", "active"),
         ("progress", "check", "done"),
-        ("screen", "review", "done"),
+        ("screen", "review", "done"),               # the same tab, filled in place
         ("progress", "done", "done"),
         ("review", None, None),
     ]
     draft = events[1]
     assert draft["kind"] == "doc" and draft["title"] == "Why Harlow" and "floor wax" in draft["text"]
-    notes = events[7]
+    assert events[4]["kind"] == "review" and events[4]["notes"] == []
+    notes = events[8]
     assert notes["kind"] == "review" and notes["dropped"] == 0
     assert [n["quote"] for n in notes["notes"]] == [a_note()["quote"], POINT]
     assert set(notes["notes"][0]) == {"quote", "observation", "question"}
-    assert events[6]["label"] == "2 notes held up"
+    assert events[7]["label"] == "Kept 2 notes that point at your words"
     assert fakes.spent == ["review"] and not fakes.given_back
     assert tracked == [("essay_review", {"result": "review", "notes": 2})]
 
@@ -146,7 +148,9 @@ def test_a_retry_gets_lines_of_its_own_and_the_screen_counts_what_was_thrown_out
                    ("check", "active"), ("check", "done"), ("again", "active"), ("again", "done"),
                    ("check-2", "active"), ("check-2", "done"), ("done", "done")]
     screens = [e for e in events if e["type"] == "screen" and e["kind"] == "review"]
-    assert len(screens) == 1 and len(screens[0]["notes"]) == 2 and screens[0]["dropped"] == 1
+    # One tab: opened by the first read, opened again by the retry, filled once at the end.
+    assert [(e["id"], e["status"]) for e in screens] == [("review", "active"), ("review", "active"), ("review", "done")]
+    assert len(screens[-1]["notes"]) == 2 and screens[-1]["dropped"] == 1
     assert events[-1]["type"] == "review" and len(events[-1]["review"]["notes"]) == 2
 
 
@@ -216,7 +220,9 @@ def test_the_models_flag_hands_off_with_a_neutral_line_and_no_notes(monkeypatch,
     after_check = events[[i for i, e in enumerate(events) if e.get("id") == "check"][0]:]
     assert not any(e["type"] == "screen" for e in after_check)
     assert [e["label"] for e in after_check if e["type"] == "progress"][-1] == review.FINISHED
-    assert not any(e.get("kind") == "review" for e in events)
+    # The notes tab had opened, empty, before the reply came back; nothing of the notes is ever sent.
+    assert [e["status"] for e in events if e.get("kind") == "review"] == ["active"]
+    assert all(not e.get("notes") for e in events if e.get("kind") == "review")
     assert fakes.stored == [] and fakes.deleted == ["v1"] and fakes.given_back == ["review"]
     assert tracked == []
 
@@ -229,6 +235,8 @@ def test_an_unreachable_model_fails_its_line_and_ends_as_an_error_event(monkeypa
     scripted(review, monkeypatch, ModelUnavailable("down"))
     events = stream()
     assert ("progress", "notice", "failed") in shape(events)
+    # The notes tab opened as Quill started, and is closed as failed: never left spinning.
+    assert [e["status"] for e in events if e.get("kind") == "review"] == ["active", "failed"]
     end = events[-1]
     assert end["type"] == "error" and end["error"] == "review_failed"
     assert service.GAVE_BACK.strip() in end["message"]

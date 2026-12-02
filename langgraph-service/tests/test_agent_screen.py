@@ -40,7 +40,7 @@ def test_review_keeps_only_pinned_notes_and_counts_dropped():
              {"quote": "", "observation": "no quote"}, {"quote": "q", "observation": ""}, "junk",
              {"quote": "a", "observation": "b"}]
     [e] = _run(screen.review, "review", notes, dropped="3")
-    assert e["kind"] == "review" and e["title"] == "What held up" and e["dropped"] == 3
+    assert e["kind"] == "review" and e["title"] == "" and e["dropped"] == 3
     assert e["notes"][0]["quote"] == "I stayed — late"          # the student's words, untouched but for spaces
     assert e["notes"][0]["question"] == "What did you see?"
     assert "—" not in e["notes"][0]["observation"]              # model text loses its dashes
@@ -67,7 +67,7 @@ def test_scores_are_whole_numbers_from_one_to_five():
     rows = [{"label": "Clarity", "score": 7}, {"label": "Pace", "score": True}, {"label": "Depth", "score": "2.6", "note": "ok"},
             {"label": "", "score": 3}, {"label": "Story", "score": -4}, {"label": "Nan", "score": "x"}]
     [e] = _run(screen.scores, "s", rows)
-    assert e["kind"] == "scores" and e["title"] == "Rubric"
+    assert e["kind"] == "scores" and e["title"] == "Practice scores"
     assert e["rows"] == [{"label": "Clarity", "score": 5, "note": ""}, {"label": "Depth", "score": 3, "note": "ok"},
                          {"label": "Story", "score": 1, "note": ""}]
 

@@ -104,7 +104,7 @@ function blockData(block) {
 /**
  * POST a JSON body and read the event stream. `onEvent` gets every event,
  * progress lines included, in order. Resolves with the final event (the
- * last one that is not a progress line). A refusal before the stream starts
+ * last one that is neither a progress line nor a screen event). A refusal before the stream starts
  * (no tries left, a bad body, busy) throws AgentApiError with its code; a
  * stream that ends without a final event throws "stream_lost".
  */
@@ -142,7 +142,7 @@ async function stream(path, body, onEvent, { signal } = {}) {
     }
     if (!event || typeof event !== "object") return;
     try { onEvent?.(event); } catch (e) { console.warn("[agents] onEvent threw:", e); }
-    if (event.type !== "progress") final = event;
+    if (event.type !== "progress" && event.type !== "screen") final = event;
   };
 
   try {
