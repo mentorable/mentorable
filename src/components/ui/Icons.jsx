@@ -112,15 +112,13 @@ const GLYPHS = {
     {s("M15.5 8.5v3.5M13.75 10.25h3.5")}
     {s("M8 16.8h8")}
   </>,
+  // Test scores: a score dial with the needle up in the high range.
   answersheet: <>
-    {soft(<rect x="4" y="3" width="16" height="18" rx="2.5" />)}
-    <rect x="4" y="3" width="16" height="18" rx="2.5" />
-    <circle cx="9" cy="8" r="1.3" fill="currentColor" />
-    <circle cx="15" cy="8" r="1.3" />
-    <circle cx="9" cy="12.5" r="1.3" />
-    <circle cx="15" cy="12.5" r="1.3" fill="currentColor" />
-    <circle cx="9" cy="17" r="1.3" fill="currentColor" />
-    <circle cx="15" cy="17" r="1.3" />
+    {soft(s("M4.2 18.2A9 9 0 1 1 19.8 18.2z"))}
+    {s("M4.2 18.2A9 9 0 1 1 19.8 18.2")}
+    {s("M12 13.7 16.4 9.3")}
+    <circle cx="12" cy="13.7" r="1.6" fill="currentColor" />
+    {s("M12 6.2v1.6M6.7 8.4l1.1 1.1M17.3 8.4l-1.1 1.1M4.7 13.7h1.6M17.7 13.7h1.6")}
   </>,
   notebook: <>
     {soft(<rect x="5.5" y="3" width="14" height="18" rx="2.5" />)}
