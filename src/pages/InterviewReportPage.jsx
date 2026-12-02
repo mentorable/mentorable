@@ -19,7 +19,7 @@ import {
 } from "../components/agents/interview/interviewUi.js";
 import { BackLink } from "../components/agents/essay/editor/EditorHeader.jsx";
 import { SIDEBAR_WIDTH } from "../components/common/Sidebar.jsx";
-import { PixelStamp } from "../components/ui/PixelIcons.jsx";
+import { Glyph } from "../components/ui/Icons.jsx";
 import { Button, Card, Notice, SR_ONLY, Sheet, pageStyle } from "../components/ui/kit.jsx";
 import { DANGER, SANS, TEXT, TEXT_MID, TEXT_MUTED, useAgentInk } from "../components/ui/tokens.js";
 import { useIsMobile } from "../hooks/useIsMobile.js";
@@ -375,7 +375,7 @@ export default function InterviewReportPage({ navigate, mockId, api = REAL_API }
           <p style={{ display: "flex", alignItems: "flex-start", gap: 8, margin: "26px 0 18px", fontFamily: SANS, fontSize: "1rem",
             fontWeight: 600, color: TEXT_MID, lineHeight: 1.55, maxWidth: "70ch" }}>
             <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0, color: ink.text }}>
-              <PixelStamp kind="lock" size={16} />
+              <Glyph kind="lock" size={16} />
             </span>
             <span><span style={SR_ONLY}>Poise: </span>{POISE_LINES?.neverScripts}</span>
           </p>

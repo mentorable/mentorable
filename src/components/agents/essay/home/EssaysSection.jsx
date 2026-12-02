@@ -1,4 +1,4 @@
-import { PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { Glyph } from "../../../ui/Icons.jsx";
 import {
   AMBER_TEXT, BORDER, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../../../ui/tokens.js";
@@ -25,7 +25,7 @@ export function NewEssayButton({ full, limit, onNew, id = "eq-essays-full" }) {
           borderRadius: RADIUS.control, border: full ? `1.5px solid ${BORDER}` : "none",
           background: full ? "#e9e6e1" : ink.button.bg, color: full ? TEXT_MUTED : ink.button.fg,
           fontFamily: SANS, fontSize: "1.05rem", fontWeight: 800, cursor: full ? "not-allowed" : "pointer" }}>
-        <PixelStamp kind="sparkle" size={16} />
+        <Glyph kind="sparkle" size={16} />
         New essay
       </button>
       {full && (

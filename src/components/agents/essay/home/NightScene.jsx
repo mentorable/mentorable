@@ -1,4 +1,5 @@
-import AgentScene, { Pixels, sceneAnim } from "../../scene/AgentScene.jsx";
+import AgentScene from "../../scene/AgentScene.jsx";
+import { Pixels, sceneAnim } from "../../scene/pixelParts.jsx";
 
 // The night desk: the band across the top of Quill's page. A night sky with a
 // few stars and a moon, a desk with a lamp, a stack of pages and a pen, and
@@ -99,13 +100,10 @@ function NightDecor({ px, groundH, isMobile }) {
 export const NIGHT_SCENE = { sky: SKY, ground: GROUND, Decor: NightDecor };
 
 /**
- * title: the page's h1, set on the sky. onBack(): the "Agents" button.
- * state: Quill's pose ("idle", "thinking"). isMobile: the shorter band.
- * says: Quill's line, in a bubble to the owl's left (wide screens only).
+ * The page header: `title`, the way back, the agent in its `state` and (on a
+ * wide screen) its line, `says`. The pixel scene above is only the landing
+ * page's now; the app draws the same plain header on every agent page.
  */
 export default function NightScene({ title = "Essays", onBack, state = "idle", isMobile = false, says = null }) {
-  return (
-    <AgentScene title={title} onBack={onBack} agent="quill" state={state} says={says} isMobile={isMobile}
-      sky={SKY} ground={GROUND} decor={(p) => <NightDecor {...p} />} />
-  );
+  return <AgentScene title={title} onBack={onBack} agent={"quill"} state={state} says={says} isMobile={isMobile} />;
 }

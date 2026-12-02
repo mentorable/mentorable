@@ -1,5 +1,5 @@
 import { MascotSays } from "../SpeechBubble.jsx";
-import { PixelArrow } from "../PixelIcons.jsx";
+import { ArrowGlyph } from "../Icons.jsx";
 import { BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MUTED, WHITE, useAgentInk } from "../agentUi.js";
 import { BEAKER_LINES } from "../../../lib/agents/registry.js";
 import { SR_ONLY } from "./BoardUi.js";
@@ -42,7 +42,7 @@ export default function BoardEmpty({ stopLine = null, onGoal }) {
                     border: `1.5px solid ${ink.soft}`, background: ink.softer, color: TEXT, fontFamily: SANS,
                     fontSize: "1rem", fontWeight: 600, lineHeight: 1.45, cursor: "pointer" }}>
                   <span>{goal}<span style={SR_ONLY}>. Start with this goal</span></span>
-                  <span aria-hidden="true" style={{ color: ink.onSoft, display: "inline-flex" }}><PixelArrow size={16} /></span>
+                  <span aria-hidden="true" style={{ color: ink.onSoft, display: "inline-flex" }}><ArrowGlyph size={16} /></span>
                 </button>
               </li>
             ))}

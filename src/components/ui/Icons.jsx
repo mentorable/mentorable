@@ -95,6 +95,14 @@ const GLYPHS = {
   alert: <><circle cx="12" cy="12" r="9" />{s("M12 8v4.5M12 16h.01")}</>,
   plus: s("M12 5v14M5 12h14"),
   close: s("M18 6 6 18M6 6l12 12"),
+  cross: s("M18 6 6 18M6 6l12 12"),
+  minus: s("M5 12h14"),
+  // A page the agent opened, and a link out to one.
+  page: <>
+    {s("M14.5 3H6.5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8z")}
+    {s("M14.5 3v5h5M8.5 13h7M8.5 16.5h5")}
+  </>,
+  out: s("M14 4h6v6M20 4l-9 9M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"),
   trash: s("M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"),
   mic: <><rect x="9" y="3" width="6" height="11" rx="3" />{s("M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21")}</>,
   keyboard: <><rect x="2.5" y="6" width="19" height="12" rx="2.5" />{s("M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7.5 14h9")}</>,
@@ -180,4 +188,23 @@ export function Glyph({ kind, size = 16, title, style }) {
 /** An arrow pointing right, for "Open" and "Continue" buttons. */
 export function ArrowGlyph({ size = 16, style }) {
   return <Svg size={size} style={style} strokeWidth={2.2}>{s("M5 12h14M13 6l6 6-6 6")}</Svg>;
+}
+
+/** A chevron pointing down (or up), for disclosures and menus. */
+export function ChevronGlyph({ size = 12, up = false, style }) {
+  return (
+    <Svg size={size} strokeWidth={2.4} style={{ transform: up ? "rotate(180deg)" : undefined, ...style }}>
+      {s("M6 9l6 6 6-6")}
+    </Svg>
+  );
+}
+
+/** Three dots in a row, for a "more" menu. */
+export function DotsGlyph({ size = 16, style }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" focusable="false" aria-hidden="true"
+      style={{ display: "block", flexShrink: 0, ...style }}>
+      <circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" />
+    </svg>
+  );
 }

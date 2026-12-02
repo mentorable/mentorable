@@ -1,4 +1,4 @@
-import { PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { Glyph } from "../../../ui/Icons.jsx";
 import { Button, Card, SR_ONLY } from "../../../ui/kit.jsx";
 import {
   AMBER_BG, AMBER_TEXT, BORDER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MUTED, useAgentInk,
@@ -8,7 +8,7 @@ import {
 // same order, whatever the review found (answers the prompt, specific details,
 // you are in it, the point, length, matches your record, not a repeat).
 //
-// Each is a button with a mark that is not colour alone (a different pixel
+// Each is a button with a mark that is not colour alone (a different
 // shape for each verdict) and a word. Choosing one shows its line under the
 // strip, and the notes that belong to it can be opened from there. Hovering
 // shows the line too (a title), and a screen reader hears it with the button.
@@ -33,9 +33,9 @@ function Mark({ verdict }) {
     <span aria-hidden="true" style={{ flexShrink: 0, width: 32, height: 32, borderRadius: RADIUS.control, background: look.bg,
       border: `1px solid ${look.line}`, color: look.fg, display: "inline-flex", alignItems: "center", justifyContent: "center",
       boxSizing: "border-box" }}>
-      {verdict === "ok" && <PixelStamp kind="check" size={16} />}
-      {verdict === "flag" && <PixelStamp kind="flag" size={16} />}
-      {verdict === "none" && <PixelStamp kind="question" size={16} />}
+      {verdict === "ok" && <Glyph kind="check" size={16} />}
+      {verdict === "flag" && <Glyph kind="flag" size={16} />}
+      {verdict === "none" && <Glyph kind="question" size={16} />}
       {verdict === "na" && <span style={{ width: 10, height: 2, background: "currentColor" }} />}
     </span>
   );

@@ -1,5 +1,5 @@
 import { useId, useRef } from "react";
-import { PixelArrow, PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../../../ui/Icons.jsx";
 import {
   AMBER_TEXT, BG, BORDER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../../../ui/tokens.js";
@@ -136,7 +136,7 @@ export default function EssayCard({ essay, today = new Date(), onOpen, look = "c
         <Tag style={essay.status === "done"
           ? { background: ink.softer, color: ink.onSoft, border: `1px solid ${ink.soft}` }
           : { background: WHITE, color: TEXT_MID, border: `1px solid ${BORDER}` }}>
-          {essay.status === "done" && <PixelStamp kind="check" size={16} />}
+          {essay.status === "done" && <Glyph kind="check" size={16} />}
           {status}
         </Tag>
       )}
@@ -190,7 +190,7 @@ export default function EssayCard({ essay, today = new Date(), onOpen, look = "c
           <p style={{ ...line, fontWeight: 700, color: TEXT }}>{answers}</p>
         ) : (
           <p style={{ ...line, display: "flex", alignItems: "flex-start", justifyContent: sheet ? "center" : "flex-start", gap: 8, fontWeight: 700, color: TEXT_MID }}>
-            <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><PixelStamp kind="question" size={16} /></span>
+            <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><Glyph kind="question" size={16} /></span>
             <span>No prompt picked yet</span>
           </p>
         )}
@@ -220,7 +220,7 @@ export default function EssayCard({ essay, today = new Date(), onOpen, look = "c
         <span aria-hidden="true" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontFamily: SANS,
           fontSize: "0.95rem", fontWeight: 800, color: ink.text }}>
           Open
-          <span className="eq-open" style={{ display: "inline-flex" }}><PixelArrow size={16} /></span>
+          <span className="eq-open" style={{ display: "inline-flex" }}><ArrowGlyph size={16} /></span>
         </span>
       </div>
     </article>

@@ -1,5 +1,5 @@
 import { openNotes } from "../../../../lib/essay.js";
-import { PixelArrow } from "../../../ui/PixelIcons.jsx";
+import { ArrowGlyph } from "../../../ui/Icons.jsx";
 import { BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MUTED, WHITE, useAgentInk } from "../../../ui/tokens.js";
 import { ROW_CLASS, capital, plural, whenLabel } from "./editorUi.js";
 
@@ -39,7 +39,7 @@ export default function PastReviews({ reviews, onOpen }) {
                     {facts}
                   </span>
                 </span>
-                <span aria-hidden="true" style={{ display: "flex", color: ink.text, flexShrink: 0 }}><PixelArrow size={16} /></span>
+                <span aria-hidden="true" style={{ display: "flex", color: ink.text, flexShrink: 0 }}><ArrowGlyph size={16} /></span>
               </button>
             </li>
           );

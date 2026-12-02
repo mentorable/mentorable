@@ -1,5 +1,5 @@
 import Mascot from "./Mascot.jsx";
-import { PixelArrow } from "./PixelIcons.jsx";
+import { ArrowGlyph } from "./Icons.jsx";
 import { useIsMobile } from "../../hooks/useIsMobile.js";
 import {
   BORDER, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, ringVar, useAgentInk,
@@ -59,7 +59,7 @@ function LiveCard({ agent, onOpen, extra, layout }) {
               padding: "10px 22px", borderRadius: RADIUS.control, border: "none", background: ink.button.bg,
               color: ink.button.fg, display: "inline-flex", alignItems: "center", gap: 8 }}>
             Open
-            <PixelArrow size={16} />
+            <ArrowGlyph size={16} />
           </button>
         </div>
       </div>

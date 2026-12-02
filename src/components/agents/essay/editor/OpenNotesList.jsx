@@ -1,5 +1,5 @@
 import { openNotes } from "../../../../lib/essay.js";
-import { PixelArrow } from "../../../ui/PixelIcons.jsx";
+import { ArrowGlyph } from "../../../ui/Icons.jsx";
 import { Button } from "../../../ui/kit.jsx";
 import { BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk } from "../../../ui/tokens.js";
 import { ROW_CLASS, short, whenLabel } from "./editorUi.js";
@@ -66,7 +66,7 @@ export default function OpenNotesList({ review, onOpen }) {
 
       <Button kind="quiet" onClick={() => onOpen?.(null)} style={{ padding: "10px 6px" }}>
         Open the full review
-        <PixelArrow size={16} />
+        <ArrowGlyph size={16} />
       </Button>
     </section>
   );

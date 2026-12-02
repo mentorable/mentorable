@@ -27,7 +27,7 @@ import Sheet from "../components/agents/outreach/Sheet.jsx";
 import { SIDEBAR_WIDTH } from "../components/common/Sidebar.jsx";
 import Spinner from "../components/common/Spinner.jsx";
 import { Button, Card, Notice, SR_ONLY, pageStyle } from "../components/ui/kit.jsx";
-import { PixelStamp } from "../components/ui/PixelIcons.jsx";
+import { Glyph } from "../components/ui/Icons.jsx";
 import { DANGER, FOCUS_CLASS, SANS, TEXT, TEXT_MID, TEXT_MUTED, useAgentInk } from "../components/ui/tokens.js";
 import { useIsMobile } from "../hooks/useIsMobile.js";
 
@@ -1068,7 +1068,7 @@ export default function EssayEditorPage({ navigate, essayId, api = REAL_API }) {
           )}
           <p style={{ margin: 0, display: "flex", alignItems: "flex-start", justifyContent: "center", gap: 8, fontFamily: SANS,
             fontSize: "0.93rem", fontWeight: 600, color: TEXT_MUTED, lineHeight: 1.5, maxWidth: 560 }}>
-            <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><PixelStamp kind="lock" size={16} /></span>
+            <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><Glyph kind="lock" size={16} /></span>
             <span>
               <span style={SR_ONLY}>Quill says: </span>
               {QUILL_LINES.neverWrites}

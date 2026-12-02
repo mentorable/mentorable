@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import Mascot from "../agents/Mascot.jsx";
-import { SpeechBubble, TIP } from "../ui/SpeechBubble.jsx";
+import { SpeechBubble, TIP } from "./PixelSpeechBubble.jsx";
 import { BEACH_SCENE } from "../agents/outreach/BeachScene.jsx";
 import { RIDGE_SCENE } from "../agents/finder/RidgeScene.jsx";
 import { NIGHT_SCENE } from "../agents/essay/home/NightScene.jsx";

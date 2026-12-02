@@ -7,7 +7,7 @@ import {
 } from "../lib/outreach.js";
 import { BEAKER_LINES } from "../lib/agents/registry.js";
 import { MascotSays } from "../components/agents/SpeechBubble.jsx";
-import { PixelArrow, PixelStamp } from "../components/agents/PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../components/agents/Icons.jsx";
 import {
   AMBER_TEXT, BG, BORDER, DANGER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, ringVar, useAgentInk,
 } from "../components/agents/agentUi.js";
@@ -234,7 +234,7 @@ function SaveState({ state, onRetry }) {
     <span role="status" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontFamily: SANS, fontSize: "0.93rem",
       fontWeight: 700, color: state === "error" ? DANGER : TEXT_MUTED, minHeight: 24 }}>
       {state === "saving" && <><Spinner size={13} color={ink.text} /> Saving...</>}
-      {state === "saved" && <><span style={{ color: ink.text, display: "flex" }}><PixelStamp kind="check" size={16} /></span> Saved</>}
+      {state === "saved" && <><span style={{ color: ink.text, display: "flex" }}><Glyph kind="check" size={16} /></span> Saved</>}
       {state === "error" && (
         <>
           Couldn't save.
@@ -799,7 +799,7 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
       style={{ display: "inline-flex", alignItems: "center", gap: 8, minHeight: 44, padding: "0 6px", marginLeft: -6,
         border: "none", background: "none", cursor: "pointer", fontFamily: SANS, fontSize: "0.98rem", fontWeight: 700,
         color: ink.text, borderRadius: 10 }}>
-      <PixelArrow size={16} style={{ transform: "scaleX(-1)" }} />
+      <ArrowGlyph size={16} style={{ transform: "scaleX(-1)" }} />
       Your board
     </button>
   );

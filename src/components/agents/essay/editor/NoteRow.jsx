@@ -1,4 +1,4 @@
-import { PixelArrow, PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../../../ui/Icons.jsx";
 import { SR_ONLY } from "../../../ui/kit.jsx";
 import { BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE } from "../../../ui/tokens.js";
 import { ROW_CLASS, short } from "./editorUi.js";
@@ -35,7 +35,7 @@ export function NoteRow({ item, checkLabel = "", response = null, onOpen, popup 
           {name}
           {settled && (
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: TEXT_MUTED }}>
-              {settled === "Answered" && <PixelStamp kind="check" size={16} />}
+              {settled === "Answered" && <Glyph kind="check" size={16} />}
               {settled}
             </span>
           )}
@@ -47,7 +47,7 @@ export function NoteRow({ item, checkLabel = "", response = null, onOpen, popup 
         )}
       </span>
       <span aria-hidden="true" style={{ display: "flex", color: TEXT_MID, marginTop: 6, flexShrink: 0 }}>
-        <PixelArrow size={16} style={{ transform: "rotate(90deg)" }} />
+        <ArrowGlyph size={16} style={{ transform: "rotate(90deg)" }} />
       </span>
     </button>
   );
@@ -72,10 +72,10 @@ export function Stepper({ label, what = "note", onPrev, onNext, style }) {
       </p>
       <span style={{ display: "inline-flex", gap: 8 }}>
         <button type="button" className={FOCUS_CLASS} onClick={onPrev} aria-label={`Previous ${what}`} style={square}>
-          <PixelArrow size={16} style={{ transform: "scaleX(-1)" }} />
+          <ArrowGlyph size={16} style={{ transform: "scaleX(-1)" }} />
         </button>
         <button type="button" className={FOCUS_CLASS} onClick={onNext} aria-label={`Next ${what}`} style={square}>
-          <PixelArrow size={16} />
+          <ArrowGlyph size={16} />
         </button>
       </span>
     </div>

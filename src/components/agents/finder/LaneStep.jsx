@@ -1,5 +1,5 @@
 import { MascotSays } from "../SpeechBubble.jsx";
-import { PixelArrow, PixelStamp } from "../PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../Icons.jsx";
 import { BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MUTED, WHITE, useAgentInk } from "../agentUi.js";
 import { Notice } from "../outreach/flowUi.jsx";
 import { TALON_LINES } from "../../../lib/agents/registry.js";
@@ -29,13 +29,13 @@ export default function LaneStep({ lane, onPick, error }) {
                   border: `2px solid ${on ? ink.ring : BORDER}`, background: on ? ink.softer : WHITE }}>
                 <span aria-hidden="true" style={{ width: 40, height: 40, borderRadius: 10, background: ink.soft, color: ink.onSoft,
                   display: "flex", alignItems: "center", justifyContent: "center" }}>
-                  <PixelStamp kind={l.key === "scholarship" ? "star" : "sparkle"} size={24} />
+                  <Glyph kind={l.key === "scholarship" ? "star" : "sparkle"} size={24} />
                 </span>
                 <span style={{ fontSize: "1.25rem", fontWeight: 800, color: TEXT, letterSpacing: "-0.01em" }}>{l.label}</span>
                 <span style={{ fontSize: "0.98rem", fontWeight: 600, color: TEXT_MUTED, lineHeight: 1.5 }}>{l.blurb}</span>
                 <span aria-hidden="true" style={{ marginTop: "auto", display: "inline-flex", alignItems: "center", gap: 6,
                   fontSize: "0.95rem", fontWeight: 800, color: on ? ink.onSoft : ink.text }}>
-                  {on ? "Selected" : "Choose"} <PixelArrow size={16} />
+                  {on ? "Selected" : "Choose"} <ArrowGlyph size={16} />
                 </span>
               </button>
             </li>

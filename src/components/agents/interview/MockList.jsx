@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { RUBRIC } from "../../../lib/interview.js";
 import { interviewErrorMessage } from "../../../lib/agentsApi.js";
-import { PixelArrow, PixelStamp } from "../../ui/PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../../ui/Icons.jsx";
 import { Button, Card, SR_ONLY, Sheet } from "../../ui/kit.jsx";
 import { AMBER_TEXT, BORDER, DANGER, FOCUS_CLASS, SANS, TEXT, TEXT_MID, TEXT_MUTED } from "../../ui/tokens.js";
 import { UNFINISHED, dayLabel, minutesLabel, modeLabel, scoreOf, short, targetLine } from "./interviewUi.js";
@@ -51,7 +51,7 @@ function useWidth(ref) {
 function StatusLine({ mock, cols = 0 }) {
   const line = (stamp, text, color = TEXT_MID) => (
     <p style={{ ...meta, display: "flex", alignItems: "flex-start", gap: 8, color, fontWeight: 700 }}>
-      <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><PixelStamp kind={stamp} size={16} /></span>
+      <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><Glyph kind={stamp} size={16} /></span>
       <span>{text}</span>
     </p>
   );
@@ -108,7 +108,7 @@ function MockRow({ mock, onOpen, onAskDelete, rows, last, scoreCols = 2 }) {
       gap: 4 }}>
       <Button kind="secondary" onClick={() => onOpen?.(mock.id)} aria-describedby={`${uid}-t`}>
         {openWord}
-        <PixelArrow size={16} />
+        <ArrowGlyph size={16} />
       </Button>
       <Button kind="quiet" tone="muted" onClick={(e) => onAskDelete(mock, e.currentTarget)} aria-describedby={`${uid}-t`}>
         Delete

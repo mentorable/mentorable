@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { POISE_LINES } from "../../../lib/agents/registry.js";
 import Spinner from "../../common/Spinner.jsx";
-import { PixelArrow, PixelStamp } from "../../ui/PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../../ui/Icons.jsx";
 import { Button, FieldLabel, INPUT_CLASS, Notice, Sheet, inputStyle } from "../../ui/kit.jsx";
 import { SANS, TEXT, TEXT_MID, TEXT_MUTED, useAgentInk } from "../../ui/tokens.js";
 import { MascotSays } from "../SpeechBubble.jsx";
@@ -235,7 +235,7 @@ export default function SetupSheet({ open, onClose, onStart, colleges = null, bu
 
             <p style={{ ...small, marginTop: 16, display: "flex", alignItems: "flex-start", gap: 8, fontWeight: 600, color: TEXT_MID }}>
               <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0, color: ink.text }}>
-                <PixelStamp kind="clock" size={16} />
+                <Glyph kind="clock" size={16} />
               </span>
               <span>
                 Up to 10 minutes, by voice. Your browser will ask for the microphone first. Starting uses one of your mocks.
@@ -254,7 +254,7 @@ export default function SetupSheet({ open, onClose, onStart, colleges = null, bu
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 18 }}>
               <Button kind="primary" type="submit" busy={busy} style={{ flex: "1 1 200px" }}>
                 {busy ? "Getting Poise ready..." : "Start the interview"}
-                {!busy && <PixelArrow size={16} />}
+                {!busy && <ArrowGlyph size={16} />}
               </Button>
               <Button kind="secondary" disabled={busy} onClick={() => onClose?.()} style={{ flex: "1 1 140px" }}>Cancel</Button>
             </div>

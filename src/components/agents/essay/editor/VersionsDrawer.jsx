@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { useIsMobile } from "../../../../hooks/useIsMobile.js";
 import Spinner from "../../../common/Spinner.jsx";
-import { PixelArrow, PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../../../ui/Icons.jsx";
 import { Notice } from "../../../ui/kit.jsx";
 import {
   AMBER_TEXT, BG, BORDER, DANGER, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE,
@@ -44,7 +44,7 @@ function SourceTag({ source }) {
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "2px 10px", borderRadius: RADIUS.pill,
       background: SURFACE, border: `1px solid ${BORDER}`, fontFamily: SANS, fontSize: "0.9rem", fontWeight: 800,
       color: TEXT_MUTED, whiteSpace: "nowrap" }}>
-      <PixelStamp kind={byQuill ? "scroll" : "check"} size={16} />
+      <Glyph kind={byQuill ? "scroll" : "check"} size={16} />
       {byQuill ? "Read by Quill" : "Saved by you"}
     </span>
   );
@@ -288,7 +288,7 @@ export default function VersionsDrawer({
             <>
               <button type="button" className={FOCUS_CLASS} onClick={() => { setViewing(null); setConfirm(null); titleRef.current?.focus(); }}
                 style={{ ...secondary, marginBottom: 14 }}>
-                <PixelArrow size={16} style={{ transform: "scaleX(-1)" }} />
+                <ArrowGlyph size={16} style={{ transform: "scaleX(-1)" }} />
                 All versions
               </button>
               {facts(shown)}
@@ -332,7 +332,7 @@ export default function VersionsDrawer({
                   style={{ ...secondary, border: saveBlock ? `1.5px solid ${BORDER}` : "none",
                     background: saveBlock ? "#e9e6e1" : ink.button.bg, color: saveBlock ? TEXT_MUTED : ink.button.fg,
                     cursor: saveBlock || busy ? "default" : "pointer" }}>
-                  {busy === "save" ? <Spinner size={16} color={ink.button.fg} /> : <PixelStamp kind="check" size={16} />}
+                  {busy === "save" ? <Spinner size={16} color={ink.button.fg} /> : <Glyph kind="check" size={16} />}
                   {busy === "save" ? "Saving..." : "Save a version now"}
                 </button>
                 <span id={id("save-note")} style={{ fontFamily: SANS, fontSize: "0.93rem", fontWeight: 700,

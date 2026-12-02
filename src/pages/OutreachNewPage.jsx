@@ -5,7 +5,7 @@ import { agentsApi, agentErrorMessage, finishGmailReturn } from "../lib/agentsAp
 import { BEAKER_LINES } from "../lib/agents/registry.js";
 import StepRail from "../components/agents/StepRail.jsx";
 import { MascotSays } from "../components/agents/SpeechBubble.jsx";
-import { PixelArrow } from "../components/agents/PixelIcons.jsx";
+import { ArrowGlyph } from "../components/agents/Icons.jsx";
 import { BG, SANS, TEXT, TEXT_MUTED, ringVar, useAgentInk } from "../components/agents/agentUi.js";
 import { Button, Card, Notice, SR_ONLY, readLocal, textOnPage, writeLocal } from "../components/agents/outreach/flowUi.jsx";
 import WhoStep from "../components/agents/outreach/WhoStep.jsx";
@@ -449,7 +449,7 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
           style={{ display: "inline-flex", alignItems: "center", gap: 8, minHeight: 44, padding: "0 6px", marginLeft: -6,
             border: "none", background: "none", cursor: "pointer", fontFamily: SANS, fontSize: "0.98rem", fontWeight: 700,
             color: textOnPage(ink), borderRadius: 10 }}>
-          <PixelArrow size={16} style={{ transform: "scaleX(-1)" }} />
+          <ArrowGlyph size={16} style={{ transform: "scaleX(-1)" }} />
           Your board
         </button>
         <h1 style={{ margin: "6px 0 18px", fontFamily: SANS, fontWeight: 800, fontSize: isMobile ? "1.9rem" : "2.3rem",

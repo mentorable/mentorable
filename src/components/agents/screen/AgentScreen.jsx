@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Mascot from "../Mascot.jsx";
-import { PixelArrow, PixelStamp } from "../../ui/PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../../ui/Icons.jsx";
 import { Button, SR_ONLY } from "../../ui/kit.jsx";
 import {
   BORDER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_FAINT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
@@ -132,7 +132,7 @@ function ExternalLink({ href, children, style, className = "", mark = false }) {
     <a href={href} target="_blank" rel="noopener noreferrer" className={`as-link ${FOCUS_CLASS} ${className}`.trim()}
       style={{ borderRadius: RADIUS.control, ...style }}>
       {children}
-      {mark && <span aria-hidden="true" style={{ display: "inline-flex", marginLeft: 6, verticalAlign: "-2px" }}><PixelStamp kind="out" size={16} /></span>}
+      {mark && <span aria-hidden="true" style={{ display: "inline-flex", marginLeft: 6, verticalAlign: "-2px" }}><Glyph kind="out" size={16} /></span>}
       <span style={SR_ONLY}> (opens in a new tab)</span>
     </a>
   );
@@ -163,7 +163,7 @@ function Caret({ ink }) {
 function Waiting({ stamp, children }) {
   return (
     <div style={{ display: "flex", gap: 12, alignItems: "flex-start", maxWidth: MEASURE }}>
-      {stamp && <span aria-hidden="true" style={{ color: TEXT_FAINT, display: "flex", paddingTop: 3 }}><PixelStamp kind={stamp} size={16} /></span>}
+      {stamp && <span aria-hidden="true" style={{ color: TEXT_FAINT, display: "flex", paddingTop: 3 }}><Glyph kind={stamp} size={16} /></span>}
       <p style={{ margin: 0, fontSize: "1rem", fontWeight: 600, color: TEXT_MUTED, lineHeight: 1.55 }}>{children}</p>
     </div>
   );
@@ -176,7 +176,7 @@ function SearchView({ shot, readTab, onJump, ink, name, animate, next, isMobile 
     <div>
       <div style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 46, padding: "0 14px", boxSizing: "border-box",
         border: `1px solid ${BORDER}`, borderRadius: RADIUS.pill, background: WHITE, color: TEXT_FAINT, maxWidth: 620 }}>
-        <PixelStamp kind="search" size={16} />
+        <Glyph kind="search" size={16} />
         <span style={{ fontSize: "1rem", fontWeight: 600, color: TEXT, minWidth: 0, overflowWrap: "anywhere", padding: "10px 0",
           lineHeight: 1.35 }}>
           <span style={SR_ONLY}>{name} searched for: </span>{typed}
@@ -221,7 +221,7 @@ function SearchView({ shot, readTab, onJump, ink, name, animate, next, isMobile 
                       fontSize: "0.9rem", fontWeight: 700, color: TEXT_MUTED }}>{r.domain}</span>
                     {tab ? (
                       <Jump ink={ink} onClick={() => onJump(tab)} data-read={r.url}>
-                        <PixelStamp kind="check" size={16} />{isMobile ? "What it read" : `See what ${name} read`}
+                        <Glyph kind="check" size={16} />{isMobile ? "What it read" : `See what ${name} read`}
                         <span style={SR_ONLY}> on {r.domain}</span>
                       </Jump>
                     ) : read?.status === "active" ? (
@@ -308,7 +308,7 @@ function NotesView({ shot, ink, name }) {
         {shot.notes.map((n, i) => (
           <li key={i} style={{ display: "grid", gridTemplateColumns: "24px minmax(0,1fr)", gap: 10, alignItems: "start" }}>
             <span aria-hidden="true" style={{ width: 24, height: 24, borderRadius: RADIUS.control / 2, background: ink.softer,
-              color: ink.onSoft, display: "flex", alignItems: "center", justifyContent: "center" }}><PixelStamp kind="check" size={16} /></span>
+              color: ink.onSoft, display: "flex", alignItems: "center", justifyContent: "center" }}><Glyph kind="check" size={16} /></span>
             <span style={{ display: "grid", fontSize: "1rem", fontWeight: 600, color: TEXT, lineHeight: 1.5, minWidth: 0 }}>
               <span>{n.text}</span>
               {n.url && (
@@ -345,7 +345,7 @@ function ComposeView({ shot, ink, animate }) {
       </p>
       <p style={{ margin: "16px 0 0", display: "flex", gap: 8, alignItems: "flex-start", fontSize: "0.95rem", fontWeight: 700,
         color: TEXT_MUTED, lineHeight: 1.5 }}>
-        <span aria-hidden="true" style={{ display: "flex", paddingTop: 2, flexShrink: 0 }}><PixelStamp kind="lock" size={16} /></span>
+        <span aria-hidden="true" style={{ display: "flex", paddingTop: 2, flexShrink: 0 }}><Glyph kind="lock" size={16} /></span>
         Not sent. It waits on your board for you to read, change and send yourself.
       </p>
     </div>
@@ -496,7 +496,7 @@ function ReviewView({ shot, ink, name, agent, onShow, found }) {
               {agent === "poise" && n.question && n.question !== shot.notes[i - 1]?.question && (
                 <p style={{ margin: 0, display: "flex", gap: 8, alignItems: "flex-start", fontSize: "0.9rem", fontWeight: 600,
                   color: TEXT_MUTED, lineHeight: 1.5, overflowWrap: "anywhere" }}>
-                  <span aria-hidden="true" style={{ display: "flex", paddingTop: 2, flexShrink: 0 }}><PixelStamp kind="chat" size={16} /></span>
+                  <span aria-hidden="true" style={{ display: "flex", paddingTop: 2, flexShrink: 0 }}><Glyph kind="chat" size={16} /></span>
                   <span><span style={SR_ONLY}>The interviewer asked: </span><span aria-hidden="true">Asked: </span>“{n.question}”</span>
                 </p>
               )}
@@ -515,7 +515,7 @@ function ReviewView({ shot, ink, name, agent, onShow, found }) {
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.9rem", fontWeight: 800,
                     color: ink.onSoft }}>
                     {agent === "poise" ? "Show in the transcript" : "Show in your draft"}
-                    <span aria-hidden="true" style={{ display: "inline-flex" }}><PixelArrow size={12} /></span>
+                    <span aria-hidden="true" style={{ display: "inline-flex" }}><ArrowGlyph size={12} /></span>
                   </span>
                 </button>
               ) : (
@@ -532,7 +532,7 @@ function ReviewView({ shot, ink, name, agent, onShow, found }) {
               {agent !== "poise" && n.question && (
                 <p style={{ margin: 0, display: "flex", gap: 8, alignItems: "flex-start", fontSize: "1rem", fontWeight: 500,
                   color: TEXT, lineHeight: 1.6, overflowWrap: "anywhere" }}>
-                  <span aria-hidden="true" style={{ display: "flex", paddingTop: 4, flexShrink: 0, color: ink.text }}><PixelStamp kind="question" size={16} /></span>
+                  <span aria-hidden="true" style={{ display: "flex", paddingTop: 4, flexShrink: 0, color: ink.text }}><Glyph kind="question" size={16} /></span>
                   <span><span style={SR_ONLY}>A question to think about: </span>{n.question}</span>
                 </p>
               )}
@@ -631,9 +631,9 @@ function ScoresView({ shot, ink, name, isMobile }) {
 
 function TabIcon({ shot, ink }) {
   // Working: the tab's own glyph, breathing, so a tab never swaps its icon as it finishes.
-  if (shot.status === "active") return <span aria-hidden="true" className="as-breathe" style={{ display: "flex", color: ink.text }}><PixelStamp kind={STAMP[shot.kind]} size={16} /></span>;
-  if (shot.status === "failed") return <span aria-hidden="true" style={{ display: "flex", color: TEXT_FAINT }}><PixelStamp kind="cross" size={16} /></span>;
-  return <span aria-hidden="true" style={{ display: "flex" }}><PixelStamp kind={STAMP[shot.kind]} size={16} /></span>;
+  if (shot.status === "active") return <span aria-hidden="true" className="as-breathe" style={{ display: "flex", color: ink.text }}><Glyph kind={STAMP[shot.kind]} size={16} /></span>;
+  if (shot.status === "failed") return <span aria-hidden="true" style={{ display: "flex", color: TEXT_FAINT }}><Glyph kind="cross" size={16} /></span>;
+  return <span aria-hidden="true" style={{ display: "flex" }}><Glyph kind={STAMP[shot.kind]} size={16} /></span>;
 }
 
 function StatePill({ state, ink, short }) {
@@ -1068,7 +1068,7 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
               style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 40, border: "none", borderRight: `1px solid ${BORDER}`,
                 background: SURFACE, color: TEXT_MID, display: "flex", alignItems: "center", justifyContent: "center",
                 cursor: "pointer", padding: 0 }}>
-              <PixelArrow size={16} style={{ transform: "scaleX(-1)" }} />
+              <ArrowGlyph size={16} style={{ transform: "scaleX(-1)" }} />
             </button>
           )}
           {edges.right && (
@@ -1077,7 +1077,7 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
               style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: 40, border: "none", borderLeft: `1px solid ${BORDER}`,
                 background: SURFACE, color: TEXT_MID, display: "flex", alignItems: "center", justifyContent: "center",
                 cursor: "pointer", padding: 0 }}>
-              <PixelArrow size={16} />
+              <ArrowGlyph size={16} />
             </button>
           )}
         </div>
@@ -1095,7 +1095,7 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
         <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 8, minHeight: 36, padding: "0 12px",
           borderRadius: RADIUS.pill, background: SURFACE, border: `1px solid ${BORDER}`, color: TEXT_FAINT }}>
           <span aria-hidden="true" style={{ display: "flex", flexShrink: 0 }}>
-            <PixelStamp kind={secure ? "lock" : shown ? STAMP[shown.kind] : "sparkle"} size={16} />
+            <Glyph kind={secure ? "lock" : shown ? STAMP[shown.kind] : "sparkle"} size={16} />
           </span>
           <span aria-hidden={address.url ? undefined : true} style={{ fontSize: "0.9rem", fontWeight: 700, color: TEXT_MID, minWidth: 0, overflow: "hidden",
             textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -1138,7 +1138,7 @@ export default function AgentScreen({ shots, agent = "beaker", running = false, 
               color: TEXT_MUTED, lineHeight: 1.55, textAlign: "left" }}>
               {(mascot || sceneMascot) && (
                 <span aria-hidden="true" className={running ? "as-breathe" : undefined}
-                  style={{ display: "flex", paddingTop: 3, flexShrink: 0, color: ink.text }}><PixelStamp kind={AGENT_STAMP[agent] || "sparkle"} size={16} /></span>
+                  style={{ display: "flex", paddingTop: 3, flexShrink: 0, color: ink.text }}><Glyph kind={AGENT_STAMP[agent] || "sparkle"} size={16} /></span>
               )}
               <span>{idleText}</span>
             </p>

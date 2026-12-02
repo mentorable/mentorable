@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ESSAY_STATUS } from "../../../../lib/essay.js";
-import { PixelArrow } from "../../../ui/PixelIcons.jsx";
+import { ArrowGlyph } from "../../../ui/Icons.jsx";
 import { INPUT_CLASS, SR_ONLY, inputStyle, textOnPage } from "../../../ui/kit.jsx";
 import { BORDER, FOCUS_CLASS, SANS, TEXT_MUTED, WHITE, useAgentInk } from "../../../ui/tokens.js";
 import { useIsMobile } from "../../../../hooks/useIsMobile.js";
@@ -22,7 +22,7 @@ export function BackLink({ onClick, children }) {
       style={{ minHeight: 44, display: "inline-flex", alignItems: "center", gap: 8, margin: "0 0 4px -8px", padding: "0 8px",
         border: "none", background: "none", borderRadius: 10, cursor: "pointer", fontFamily: SANS, fontSize: "0.95rem",
         fontWeight: 700, color: textOnPage(ink) }}>
-      <PixelArrow size={16} style={{ transform: "scaleX(-1)" }} />
+      <ArrowGlyph size={16} style={{ transform: "scaleX(-1)" }} />
       {children}
     </button>
   );

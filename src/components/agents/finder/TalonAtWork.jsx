@@ -38,9 +38,6 @@ if (typeof document !== "undefined" && !document.querySelector("style[data-talon
   document.head.appendChild(el);
 }
 
-// A flat pixel cloud: a 16px bar with stepped shoulders, as in the mockup.
-const CLOUD_CLIP = "polygon(0 50%,8px 50%,8px 25%,16px 25%,16px 0,calc(100% - 24px) 0,calc(100% - 24px) 25%,"
-  + "calc(100% - 8px) 25%,calc(100% - 8px) 50%,100% 50%,100% 100%,0 100%)";
 // left, top as a share of the sky's height, width on a wide screen and on a phone.
 const CLOUDS = [
   { left: "6%", top: 0.11, wide: 72, narrow: 56 },
@@ -61,7 +58,7 @@ function Sky({ ink, isMobile, running = true }) {
       background: `linear-gradient(180deg, ${ink.soft} 0%, ${ink.softer} 70%, ${WHITE} 100%)` }}>
       {CLOUDS.map((c) => (
         <span key={c.left} aria-hidden="true" style={{ position: "absolute", left: c.left, top: Math.round(c.top * height),
-          width: isMobile ? c.narrow : c.wide, height: 16, background: WHITE, opacity: 0.95, clipPath: CLOUD_CLIP }} />
+          width: isMobile ? c.narrow : c.wide, height: 18, background: WHITE, opacity: 0.9, borderRadius: 99 }} />
       ))}
       {/* The track is the room Talon has: its width is the sky less the
           padding and Talon itself, and the mover crosses 100% of it, so the

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { PixelArrow, PixelStamp } from "../PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../Icons.jsx";
 import {
   BORDER, DANGER, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../agentUi.js";
@@ -165,11 +165,11 @@ export default function DetailsStep({
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
         <Button kind="primary" type="submit" busy={busy} disabled={blocked} style={{ minWidth: 200 }}>
           Research and draft
-          {!busy && <PixelArrow size={16} />}
+          {!busy && <ArrowGlyph size={16} />}
         </Button>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontFamily: SANS, fontSize: "0.95rem",
           fontWeight: 600, color: TEXT_MUTED, fontVariantNumeric: "tabular-nums" }}>
-          <span style={{ color: ink.text, display: "flex" }}><PixelStamp kind="letter" size={16} /></span>
+          <span style={{ color: ink.text, display: "flex" }}><Glyph kind="letter" size={16} /></span>
           {charge
             ? (tries ? `Uses 1 of your ${tries.limit} tries (${tries.left} left).` : "Uses 1 of your tries.")
             : "Part of the try you already started. No extra cost."}

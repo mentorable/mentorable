@@ -1,4 +1,4 @@
-import { PixelArrow, PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../../../ui/Icons.jsx";
 import {
   BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../../../ui/tokens.js";
@@ -36,7 +36,7 @@ export default function PileCard({ topic, essays = [], fresh = false, onOpen, on
             borderColor: `${BORDER} ${BORDER} ${BORDER} ${chosen ? ink.ring : ink.soft}` }) }}>
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
         <Tag style={{ background: "#f0efec", color: TEXT_MID, border: `1px solid ${BORDER}` }}>
-          <PixelStamp kind={source.stamp} size={16} />
+          <Glyph kind={source.stamp} size={16} />
           {source.label}
         </Tag>
         {fresh && <Tag style={{ background: ink.soft, color: ink.onSoft }}>New</Tag>}
@@ -52,7 +52,7 @@ export default function PileCard({ topic, essays = [], fresh = false, onOpen, on
         <p style={{ ...line, marginTop: 8, display: "flex", alignItems: "flex-start", gap: 8, fontSize: "0.98rem",
           fontWeight: 600, color: TEXT }}>
           <span aria-hidden="true" style={{ display: "flex", marginTop: 4, flexShrink: 0, color: ink.text }}>
-            <PixelStamp kind="question" size={16} />
+            <Glyph kind="question" size={16} />
           </span>
           <span>
             {peek.text}
@@ -111,7 +111,7 @@ export default function PileCard({ topic, essays = [], fresh = false, onOpen, on
             border: "none", background: "none", cursor: "pointer", borderRadius: RADIUS.control, fontFamily: SANS,
             fontSize: "0.95rem", fontWeight: 800, color: ink.text }}>
           Open
-          <PixelArrow size={16} />
+          <ArrowGlyph size={16} />
         </button>
         <BoardMoveMenu card={{ id: topic.id, name: area, stage: topic.status }} stages={TOPIC_STATUS}
           onMove={onMove} />

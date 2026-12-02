@@ -5,7 +5,7 @@ import { isEnabled } from "../../lib/features.js";
 import { readableOn } from "../../lib/theme.js";
 import { useQuest } from "../../lib/QuestContext.jsx";
 import { Flame, TreasureMapIcon } from "../quest/questUi.jsx";
-import { PixelBeakIcon } from "../agents/PixelIcons.jsx";
+import { PixelBeakIcon } from "../ui/PixelIcons.jsx";
 
 const FONT = "'Outfit', 'Raleway', sans-serif";
 const INK = "#141413";

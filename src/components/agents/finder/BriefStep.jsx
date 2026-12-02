@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { MascotSays } from "../SpeechBubble.jsx";
-import { PixelArrow, PixelStamp } from "../PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../Icons.jsx";
 import {
   BORDER, DANGER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../agentUi.js";
@@ -326,7 +326,7 @@ export default function BriefStep({ brief, onBrief, onChangeLane, error, focusFi
             )}
           </span>
           <span aria-hidden="true" style={{ display: "inline-flex", color: TEXT_MID, transform: chipsOpen ? "rotate(90deg)" : "none" }}>
-            <PixelArrow size={16} />
+            <ArrowGlyph size={16} />
           </span>
         </button>
         {chipsOpen && (
@@ -356,7 +356,7 @@ export default function BriefStep({ brief, onBrief, onChangeLane, error, focusFi
                           <span aria-hidden="true" style={{ width: 18, height: 18, flexShrink: 0, borderRadius: 5, boxSizing: "border-box",
                             border: `2px solid ${on ? ink.ring : "#8a857c"}`, background: on ? ink.button.bg : WHITE,
                             color: ink.button.fg, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                            {on && <PixelStamp kind="check" size={8} />}
+                            {on && <Glyph kind="check" size={8} />}
                           </span>
                           {c.label}
                         </button>
@@ -375,7 +375,7 @@ export default function BriefStep({ brief, onBrief, onChangeLane, error, focusFi
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
         <Button kind="primary" type="submit" style={{ minWidth: 180 }}>
           Check the details
-          <PixelArrow size={16} />
+          <ArrowGlyph size={16} />
         </Button>
         <span style={{ fontFamily: SANS, fontSize: "0.95rem", color: TEXT_MUTED, fontWeight: 600 }}>
           Nothing is spent yet.

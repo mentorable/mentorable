@@ -1,9 +1,7 @@
 import { useEffect, useId } from "react";
 import Spinner from "../common/Spinner.jsx";
 import { readableOn } from "../../lib/theme.js";
-import { useInRouterContext, useLocation } from "react-router-dom";
 import { Glyph } from "./Icons.jsx";
-import { PixelStamp, stampWidth } from "./PixelIcons.jsx";
 import {
   AMBER_BG, AMBER_EDGE, AMBER_LINE, AMBER_TEXT, BG, BORDER, DANGER, DANGER_BG, DANGER_LINE, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS,
   SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE, ringVar, useAgentInk,
@@ -241,24 +239,8 @@ export function pageStyle({ isMobile, sidebar = "0px", ink }) {
 
 // ─── Character ───────────────────────────────────────────────────────────────
 
-// The agents keep their pixel art, so a mark on an /agents page is a pixel
-// stamp; everywhere else it is a line icon (ui/Icons.jsx).
-function useOnAgentPage() {
-  const inRouter = useInRouterContext();
-  // The router context never comes or goes under a mounted component, so the
-  // hook order is stable.
-  const path = inRouter ? useLocation().pathname : "";
-  return path === "/agents" || path.startsWith("/agents/");
-}
-
-/** A page's mark at about `size` px: pixel on the agents' pages, a line icon elsewhere. */
+/** A page's mark at about `size` px. */
 function Mark({ kind, size }) {
-  const pixel = useOnAgentPage();
-  if (pixel) {
-    // A 16-pixel stamp draws at 2 CSS px a pixel on a full tile, an 8-pixel one at 3.
-    const px = size >= 40 ? (stampWidth(kind) === 16 ? 32 : 24) : 16;
-    return <PixelStamp kind={kind} size={px} />;
-  }
   return <Glyph kind={kind} size={size >= 40 ? 22 : 16} />;
 }
 

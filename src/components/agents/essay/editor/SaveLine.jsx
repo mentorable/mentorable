@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { Glyph } from "../../../ui/Icons.jsx";
 import { SR_ONLY } from "../../../ui/kit.jsx";
 import { AMBER_TEXT, FOCUS_CLASS, SANS, TEXT_MUTED, useAgentInk } from "../../../ui/tokens.js";
 
@@ -55,14 +55,14 @@ export default function SaveLine({ state, onRetry, onConflict }) {
   } else if (state === "saved") {
     line = (
       <span style={base}>
-        <span aria-hidden="true" style={{ display: "flex", color: ink.text }}><PixelStamp kind="check" size={16} /></span>
+        <span aria-hidden="true" style={{ display: "flex", color: ink.text }}><Glyph kind="check" size={16} /></span>
         Saved
       </span>
     );
   } else if (state === "retrying") {
     line = (
       <span style={{ ...base, color: AMBER_TEXT, whiteSpace: "normal", flexWrap: "wrap" }}>
-        <span aria-hidden="true" style={{ display: "flex" }}><PixelStamp kind="clock" size={16} /></span>
+        <span aria-hidden="true" style={{ display: "flex" }}><Glyph kind="clock" size={16} /></span>
         Couldn't save, retrying
         {retry("Try now")}
       </span>
@@ -70,7 +70,7 @@ export default function SaveLine({ state, onRetry, onConflict }) {
   } else if (state === "stuck") {
     line = (
       <span style={{ ...base, color: AMBER_TEXT, whiteSpace: "normal", flexWrap: "wrap" }}>
-        <span aria-hidden="true" style={{ display: "flex" }}><PixelStamp kind="clock" size={16} /></span>
+        <span aria-hidden="true" style={{ display: "flex" }}><Glyph kind="clock" size={16} /></span>
         Not saved
         {retry("Try again")}
       </span>
@@ -78,7 +78,7 @@ export default function SaveLine({ state, onRetry, onConflict }) {
   } else if (state === "conflict") {
     line = (
       <span style={{ ...base, color: AMBER_TEXT, whiteSpace: "normal", flexWrap: "wrap" }}>
-        <span aria-hidden="true" style={{ display: "flex" }}><PixelStamp kind="clock" size={16} /></span>
+        <span aria-hidden="true" style={{ display: "flex" }}><Glyph kind="clock" size={16} /></span>
         Saving paused
         {onConflict && retry("See why", onConflict)}
       </span>

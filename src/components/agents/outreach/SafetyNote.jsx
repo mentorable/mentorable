@@ -1,4 +1,4 @@
-import { PixelStamp } from "../PixelIcons.jsx";
+import { Glyph } from "../Icons.jsx";
 import { SANS, SURFACE, BORDER, RADIUS, TEXT, TEXT_MID, useAgentInk } from "../agentUi.js";
 
 // The ground rules for writing to someone you don't know, shown once before
@@ -26,7 +26,7 @@ export default function SafetyNote({ headingId = "oa-safety-title", compact = fa
         {SAFETY_RULES.map((rule) => (
           <li key={rule} style={{ display: "flex", gap: 10, alignItems: "flex-start", fontSize: "0.98rem", color: TEXT_MID,
             lineHeight: 1.5 }}>
-            <span style={{ color: ink.text, marginTop: 3, flexShrink: 0 }}><PixelStamp kind="check" size={16} /></span>
+            <span style={{ color: ink.text, marginTop: 3, flexShrink: 0 }}><Glyph kind="check" size={16} /></span>
             <span>{rule}</span>
           </li>
         ))}

@@ -1,6 +1,6 @@
 import { useIsMobile } from "../../../../hooks/useIsMobile.js";
 import Spinner from "../../../common/Spinner.jsx";
-import { PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { Glyph } from "../../../ui/Icons.jsx";
 import { Button, Card, SR_ONLY } from "../../../ui/kit.jsx";
 import { BG, BORDER, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS, TEXT_MUTED, useAgentInk } from "../../../ui/tokens.js";
 import Mascot from "../../Mascot.jsx";
@@ -56,7 +56,7 @@ export default function EditorBar({
             aria-label={`Notes (${notesCount})`}
             style={{ flexShrink: 0, padding: compact ? "0 10px" : "10px 14px", gap: 8, minWidth: 44,
               fontSize: "0.98rem", borderColor: notesOpen ? ink.ring : BORDER }}>
-            <PixelStamp kind="chat" size={16} />
+            <Glyph kind="chat" size={16} />
             <span aria-hidden="true" style={{ fontVariantNumeric: "tabular-nums" }}>{compact ? notesCount : `Notes (${notesCount})`}</span>
           </Button>
         )}
@@ -69,7 +69,7 @@ export default function EditorBar({
             border: off ? `1.5px solid ${BORDER}` : "none", background: off ? "#e9e6e1" : ink.button.bg,
             color: off ? TEXT_MUTED : ink.button.fg, fontFamily: SANS, fontSize: "1rem", fontWeight: 800, lineHeight: 1.25,
             cursor: off ? "not-allowed" : "pointer" }}>
-          {reviewing ? <Spinner size={16} color={TEXT_MUTED} /> : <PixelStamp kind="scroll" size={16} />}
+          {reviewing ? <Spinner size={16} color={TEXT_MUTED} /> : <Glyph kind="scroll" size={16} />}
           {reviewing ? "Quill is reading" : <span>Ask Quill<span style={SR_ONLY}> to read it</span></span>}
         </button>
       </Card>

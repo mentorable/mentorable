@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { PixelArrow, PixelStamp } from "../PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../Icons.jsx";
 import {
   AMBER_BG, AMBER_TEXT, BORDER, DANGER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../agentUi.js";
@@ -71,7 +71,7 @@ function Tries({ tries, block, onBoard }) {
   return (
     <p style={{ margin: 0, display: "flex", alignItems: "center", gap: 8, fontFamily: SANS, fontSize: "0.98rem",
       fontWeight: 600, color: TEXT_MUTED, fontVariantNumeric: "tabular-nums" }}>
-      <PixelStamp kind="letter" size={16} />
+      <Glyph kind="letter" size={16} />
       Uses 1 of your {tries.limit} tries ({tries.left} left).
     </p>
   );
@@ -176,7 +176,7 @@ export default function WhoStep({
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
           <Button kind="primary" type="submit" busy={busy} disabled={goalShort} style={{ minWidth: 180 }}>
             {mode === "goal" ? "Find people" : "Continue"}
-            {!busy && <PixelArrow size={16} />}
+            {!busy && <ArrowGlyph size={16} />}
           </Button>
           {mode === "goal" && (
             <span style={{ fontFamily: SANS, fontSize: "0.95rem", color: TEXT_MUTED, fontWeight: 600 }}>

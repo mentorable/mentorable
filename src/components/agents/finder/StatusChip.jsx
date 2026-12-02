@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { PixelStamp } from "../PixelIcons.jsx";
+import { Glyph } from "../Icons.jsx";
 import { BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk } from "../agentUi.js";
 import { ITEM_CLASS, MENU_Z, NEUTRAL_TAG, SR_ONLY, boardRing } from "../outreach/BoardUi.js";
 import { statusLabel } from "../../../lib/finder.js";
@@ -29,9 +29,9 @@ const CHOICES = [
 
 function Chevron() {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false" shapeRendering="crispEdges"
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false"
       style={{ flexShrink: 0 }}>
-      <path d="M2 4h2v2H2zM4 6h2v2H4zM6 6h2v2H6zM8 4h2v2H8z" fill="currentColor" />
+        <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -156,7 +156,7 @@ export default function StatusChip({ item, onMove }) {
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 9px 3px 11px",
           borderRadius: RADIUS.pill, fontSize: "0.9rem", fontWeight: 800, lineHeight: 1.35, whiteSpace: "nowrap",
           ...chipLook(item.status, ink) }}>
-          {item.status === "applied" && <PixelStamp kind="check" size={16} />}
+          {item.status === "applied" && <Glyph kind="check" size={16} />}
           {label}
           <Chevron />
         </span>
@@ -183,7 +183,7 @@ export default function StatusChip({ item, onMove }) {
                   textAlign: "left", fontFamily: SANS, color: TEXT }}>
                 <span aria-hidden="true" style={{ width: 16, flexShrink: 0, marginTop: 2, display: "inline-flex",
                   color: ink.text }}>
-                  {current && <PixelStamp kind="check" size={16} />}
+                  {current && <Glyph kind="check" size={16} />}
                 </span>
                 <span style={{ minWidth: 0 }}>
                   <span style={{ display: "block", fontSize: "1rem", fontWeight: current ? 800 : 700, lineHeight: 1.3 }}>

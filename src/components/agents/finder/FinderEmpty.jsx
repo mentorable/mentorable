@@ -1,5 +1,5 @@
 import { MascotSays } from "../SpeechBubble.jsx";
-import { PixelArrow, PixelStamp } from "../PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../Icons.jsx";
 import { BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MUTED, WHITE, useAgentInk } from "../agentUi.js";
 import { SR_ONLY } from "../outreach/flowUi.jsx";
 import { TALON_LINES } from "../../../lib/agents/registry.js";
@@ -42,7 +42,7 @@ export default function FinderEmpty({ stopLine = null, onLane }) {
                     fontFamily: SANS, cursor: "pointer", boxSizing: "border-box" }}>
                   <span style={{ display: "flex", gap: 10, alignItems: "flex-start", minWidth: 0 }}>
                     <span aria-hidden="true" style={{ color: ink.onSoft, display: "flex", marginTop: 3 }}>
-                      <PixelStamp kind={lane.key === "scholarship" ? "star" : "sparkle"} size={16} />
+                      <Glyph kind={lane.key === "scholarship" ? "star" : "sparkle"} size={16} />
                     </span>
                     <span style={{ minWidth: 0 }}>
                       <span style={{ display: "block", fontSize: "1.05rem", fontWeight: 800 }}>{lane.label}</span>
@@ -52,7 +52,7 @@ export default function FinderEmpty({ stopLine = null, onLane }) {
                       </span>
                     </span>
                   </span>
-                  <span aria-hidden="true" style={{ color: ink.onSoft, display: "inline-flex" }}><PixelArrow size={16} /></span>
+                  <span aria-hidden="true" style={{ color: ink.onSoft, display: "inline-flex" }}><ArrowGlyph size={16} /></span>
                   <span style={SR_ONLY}>. Start a find</span>
                 </button>
               </li>

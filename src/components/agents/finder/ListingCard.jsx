@@ -1,5 +1,5 @@
 import { useId, useRef } from "react";
-import { PixelStamp } from "../PixelIcons.jsx";
+import { Glyph } from "../Icons.jsx";
 import {
   AMBER_TEXT, BORDER, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../agentUi.js";
@@ -36,12 +36,12 @@ export function TrustBadge({ verified }) {
   const ink = useAgentInk();
   return verified ? (
     <Pill style={{ background: ink.softer, color: ink.onSoft, border: `1px solid ${ink.soft}` }}>
-      <PixelStamp kind="check" size={16} />
+      <Glyph kind="check" size={16} />
       Verified on its own page
     </Pill>
   ) : (
     <Pill style={{ background: NEUTRAL_TAG, color: TEXT_MID, border: `1px solid ${BORDER}` }}>
-      <PixelStamp kind="question" size={16} />
+      <Glyph kind="question" size={16} />
       Unconfirmed: check the provider
     </Pill>
   );
@@ -50,7 +50,7 @@ export function TrustBadge({ verified }) {
 export function KindTag({ kind }) {
   return (
     <Pill style={{ background: SURFACE, color: TEXT_MID, border: `1px solid ${BORDER}`, borderRadius: 6 }}>
-      <PixelStamp kind={kind === "scholarship" ? "star" : "sparkle"} size={16} />
+      <Glyph kind={kind === "scholarship" ? "star" : "sparkle"} size={16} />
       {KIND_LABELS[kind] || KIND_LABELS.other || "Opportunity"}
     </Pill>
   );
@@ -143,7 +143,7 @@ export default function ListingCard({ item, today = new Date(), onOpen, onSave, 
 
       <p style={{ ...line, margin: "10px 0 0", display: "flex", alignItems: "flex-start", gap: 8, fontWeight: 700,
         color: soon ? AMBER_TEXT : TEXT_MID, fontVariantNumeric: "tabular-nums" }}>
-        <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><PixelStamp kind="clock" size={16} /></span>
+        <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><Glyph kind="clock" size={16} /></span>
         <span>{deadline}</span>
       </p>
       {money && (
@@ -154,7 +154,7 @@ export default function ListingCard({ item, today = new Date(), onOpen, onSave, 
           {/* A star for a win only: a check beside "Not this time" would read as a yes. */}
           {item.outcome === "yes" && (
             <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}>
-              <PixelStamp kind="star" size={16} />
+              <Glyph kind="star" size={16} />
             </span>
           )}
           <span>{result}</span>
@@ -168,7 +168,7 @@ export default function ListingCard({ item, today = new Date(), onOpen, onSave, 
       )}
       {confirm.length > 0 && (onOpen ? (
         <p style={{ ...line, display: "flex", alignItems: "flex-start", gap: 8, fontWeight: 700, color: TEXT_MID }}>
-          <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><PixelStamp kind="question" size={16} /></span>
+          <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><Glyph kind="question" size={16} /></span>
           <span>You'd need to confirm {plural(confirm.length, "thing")}</span>
         </p>
       ) : (
@@ -177,7 +177,7 @@ export default function ListingCard({ item, today = new Date(), onOpen, onSave, 
           {confirm.map((text, i) => (
             <li key={`${i}-${text}`} style={{ ...line, margin: 0, display: "flex", alignItems: "flex-start", gap: 8,
               fontWeight: 700, color: TEXT_MID }}>
-              <span aria-hidden="true" style={{ display: "flex", marginTop: 2, flexShrink: 0 }}><PixelStamp kind="question" size={16} /></span>
+              <span aria-hidden="true" style={{ display: "flex", marginTop: 2, flexShrink: 0 }}><Glyph kind="question" size={16} /></span>
               <span>{text}</span>
             </li>
           ))}
@@ -185,7 +185,7 @@ export default function ListingCard({ item, today = new Date(), onOpen, onSave, 
       ))}
       {stale && (
         <p style={{ ...line, display: "flex", alignItems: "flex-start", gap: 8, fontWeight: 700, color: AMBER_TEXT }}>
-          <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><PixelStamp kind="clock" size={16} /></span>
+          <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><Glyph kind="clock" size={16} /></span>
           <span>{TALON_LINES.staleNote}</span>
         </p>
       )}
@@ -204,7 +204,7 @@ export default function ListingCard({ item, today = new Date(), onOpen, onSave, 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
           {onSave && (
             <ActionButton primary ink={ink} off={busy} current={kept} onClick={() => onSave(item)} describedBy={titleId}>
-              {kept && <PixelStamp kind="check" size={16} />}
+              {kept && <Glyph kind="check" size={16} />}
               {kept ? "Saved" : "Save"}
             </ActionButton>
           )}

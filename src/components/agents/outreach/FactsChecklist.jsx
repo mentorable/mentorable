@@ -1,4 +1,4 @@
-import { PixelStamp } from "../PixelIcons.jsx";
+import { Glyph } from "../Icons.jsx";
 import { BORDER, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk } from "../agentUi.js";
 import { CHOICE_CLASS, SR_ONLY } from "./flowUi.jsx";
 
@@ -32,7 +32,7 @@ export default function FactsChecklist({ facts = [], checked, onToggle }) {
                 <span aria-hidden="true" style={{ flexShrink: 0, width: 22, height: 22, marginTop: 1, borderRadius: 6,
                   border: `2px solid ${on ? ink.ring : "#8a857c"}`, background: on ? ink.button.bg : WHITE, color: ink.button.fg,
                   display: "flex", alignItems: "center", justifyContent: "center", boxSizing: "border-box" }}>
-                  {on && <PixelStamp kind="check" size={16} />}
+                  {on && <Glyph kind="check" size={16} />}
                 </span>
                 <span style={{ fontSize: "0.98rem", fontWeight: 600, lineHeight: 1.5, color: on ? TEXT_MUTED : TEXT_MID,
                   overflowWrap: "anywhere" }}>

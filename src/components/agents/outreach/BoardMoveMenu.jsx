@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { PixelStamp } from "../PixelIcons.jsx";
+import { Glyph } from "../Icons.jsx";
 import {
   BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../agentUi.js";
@@ -22,9 +22,9 @@ const PHONE_NAV = 76;   // the mobile nav plus a little air
 
 function Chevron() {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false" shapeRendering="crispEdges"
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false"
       style={{ flexShrink: 0 }}>
-      <path d="M2 4h2v2H2zM4 6h2v2H4zM6 6h2v2H6zM8 4h2v2H8z" fill="currentColor" />
+        <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -144,7 +144,7 @@ export default function BoardMoveMenu({ card, stages, onMove, onReorder, canUp =
         border: "none", borderRadius: 8, background: "transparent", cursor: "pointer", textAlign: "left",
         fontFamily: SANS, fontSize: "1rem", fontWeight: item.current ? 700 : 600, color: TEXT }}>
       <span aria-hidden="true" style={{ width: 16, display: "inline-flex", color: ink.text }}>
-        {item.current && <PixelStamp kind="check" size={16} />}
+        {item.current && <Glyph kind="check" size={16} />}
       </span>
       <span style={{ flex: 1 }}>{item.label}</span>
       {item.current && (

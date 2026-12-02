@@ -2,7 +2,7 @@ import { useId, useRef, useState } from "react";
 import {
   COMMON_APP_PROMPTS, LIMIT_MAX, LIMIT_MIN, PROMPTS_NOTE, promptLabel, wordBounds,
 } from "../../../../lib/essay.js";
-import { PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { Glyph } from "../../../ui/Icons.jsx";
 import { Button, Card, FieldLabel, INPUT_CLASS, inputStyle } from "../../../ui/kit.jsx";
 import {
   BORDER, DANGER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
@@ -38,7 +38,7 @@ function PromptChooser({ value, undecided, onPick }) {
   const tick = (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, marginLeft: "auto", flexShrink: 0, fontSize: "0.9rem",
       fontWeight: 800, color: ink.onSoft }}>
-      <PixelStamp kind="check" size={16} />
+      <Glyph kind="check" size={16} />
       Yours now
     </span>
   );
@@ -172,8 +172,8 @@ export default function PromptPanel({ essay, onChange, locked = false }) {
       style={{ ...quietButton, display: "inline-flex", alignItems: "center", gap: 8, border: "1.5px solid transparent",
         background: "transparent" }}>
       {shown ? "Hide" : "Show"}
-      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false" shapeRendering="crispEdges">
-        <path d={shown ? "M1 8h2V6h2V4h2v2h2v2h2V6H9V4H7V2H5v2H3v2H1z" : "M1 4h2v2h2v2h2V6h2V4h2v2H9v2H7v2H5V8H3V6H1z"} fill="currentColor" />
+      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+        <path d={shown ? "M2.5 7.5 6 4l3.5 3.5" : "M2.5 4.5 6 8l3.5-3.5"} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     </button>
   );

@@ -1,4 +1,4 @@
-import { PixelArrow } from "../PixelIcons.jsx";
+import { ArrowGlyph } from "../Icons.jsx";
 import { MascotSays } from "../SpeechBubble.jsx";
 import { BEAKER_LINES } from "../../../lib/agents/registry.js";
 import { BORDER, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE } from "../agentUi.js";
@@ -51,7 +51,7 @@ function Candidate({ person, index, onPick, busy, kind }) {
       <div style={{ marginTop: 4 }}>
         <Button kind="primary" disabled={busy} onClick={() => onPick(index)} aria-label={pickLabel(first, person)}>
           Write to {first}
-          <PixelArrow size={16} />
+          <ArrowGlyph size={16} />
         </Button>
       </div>
     </li>

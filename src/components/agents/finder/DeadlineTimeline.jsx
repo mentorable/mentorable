@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { PixelStamp } from "../PixelIcons.jsx";
+import { Glyph } from "../Icons.jsx";
 import {
   AMBER_BG, AMBER_TEXT, BORDER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE,
 } from "../agentUi.js";
@@ -57,9 +57,9 @@ if (typeof document !== "undefined" && !document.querySelector("style[data-finde
 
 function Chevron({ up }) {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false" shapeRendering="crispEdges"
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false"
       style={{ flexShrink: 0, transform: up ? "rotate(180deg)" : "none" }}>
-      <path d="M2 4h2v2H2zM4 6h2v2H4zM6 6h2v2H6zM8 4h2v2H8z" fill="currentColor" />
+        <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -114,7 +114,7 @@ function TimelineRow({ item, today, onOpen, onMove }) {
             </span>
           </>
         ) : (
-          <PixelStamp kind={item.deadline_kind === "rolling" ? "clock" : "question"} size={16} />
+          <Glyph kind={item.deadline_kind === "rolling" ? "clock" : "question"} size={16} />
         )}
       </span>
 
@@ -130,14 +130,14 @@ function TimelineRow({ item, today, onOpen, onMove }) {
         {stale && (
           <span style={{ ...small, marginTop: 4, display: "flex", alignItems: "flex-start", gap: 6, fontWeight: 700,
             color: AMBER_TEXT }}>
-            <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><PixelStamp kind="clock" size={16} /></span>
+            <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><Glyph kind="clock" size={16} /></span>
             <span>Last checked over two weeks ago. Recheck it before you apply.</span>
           </span>
         )}
         {!item.verified && (
           <span style={{ ...small, marginTop: 4, display: "flex", alignItems: "flex-start", gap: 6, fontWeight: 700,
             color: TEXT_MID }}>
-            <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><PixelStamp kind="question" size={16} /></span>
+            <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><Glyph kind="question" size={16} /></span>
             <span>Unconfirmed: check the provider</span>
           </span>
         )}
@@ -160,7 +160,7 @@ function TimelineRow({ item, today, onOpen, onMove }) {
           <span style={{ display: "inline-flex", alignItems: "flex-start", gap: 6 }}>
             {/* A star for a win only: a check beside "Not this time" would read as a yes. */}
             {item.outcome === "yes" && (
-              <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><PixelStamp kind="star" size={16} /></span>
+              <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><Glyph kind="star" size={16} /></span>
             )}
             <span>{result}</span>
           </span>

@@ -7,7 +7,7 @@ import {
   ESSAYS_MAX, TALK_QUESTIONS, TALK_STARTS, TOPIC_STATUS, addTopic, deleteTopic, loadHome, updateTopic,
 } from "../lib/essay.js";
 import { loadCollegeList } from "../lib/collegeList.js";
-import { PixelStamp } from "../components/ui/PixelIcons.jsx";
+import { Glyph } from "../components/ui/Icons.jsx";
 import { AMBER_TEXT, BORDER, RADIUS, SANS, TEXT, TEXT_MID, WHITE, useAgentInk } from "../components/ui/tokens.js";
 import { Button, SR_ONLY, Toast, pageStyle } from "../components/ui/kit.jsx";
 import IdeasSection from "../components/agents/essay/home/IdeasSection.jsx";
@@ -17,14 +17,14 @@ import DeskTabs, { panelId, tabId } from "../components/agents/essay/home/DeskTa
 import { DeskInvitation } from "../components/agents/essay/home/DeskInvitation.jsx";
 import BrainstormSheet from "../components/agents/essay/home/BrainstormSheet.jsx";
 import NewEssaySheet from "../components/agents/essay/home/NewEssaySheet.jsx";
-import { DeskSkeleton, QuillLine, QuillSays } from "../components/agents/essay/home/homeParts.jsx";
+import { DeskSkeleton, QuillLine } from "../components/agents/essay/home/homeParts.jsx";
 import {
   AREA_MAX, NOTES_MAX, appendNotes, asTopic, budgetOf, clip, essayPath, plural, refusalTone, short, sortTopics,
 } from "../components/agents/essay/home/homeUi.js";
 import { SIDEBAR_WIDTH } from "../components/common/Sidebar.jsx";
 import { useIsMobile } from "../hooks/useIsMobile.js";
 
-// Quill's night desk (/agents/essay): a pixel night scene across the top, the
+// Quill's desk (/agents/essay): the page header across the top, the
 // essay in progress first, then the other essays and the ideas behind a
 // two-tab switch (Essays | Ideas).
 //
@@ -492,14 +492,15 @@ export default function EssayHomePage({ navigate, api = REAL_API }) {
 
   return (
     <div data-sidebar-offset className="ui-page" style={pagePad}>
-      {/* The promise row and the scene run the width of the page (as Beaker's do); the desk keeps its column. */}
+      {/* The header runs the width of the page (as Beaker's does); the desk keeps its column. */}
       <div style={{ maxWidth: 1400, margin: "0 auto", width: "100%" }}>
-        {/* The promise on the left, the reviews left on the right, above the desk. */}
+        {scene}
+        {/* The promise on the left, the reviews left on the right, under the title. */}
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between",
-          gap: "8px 24px", margin: "0 0 14px" }}>
+          gap: "8px 24px", margin: "-0.4rem 0 1.4rem" }}>
           <p style={{ display: "flex", alignItems: "flex-start", gap: 8, margin: 0, fontFamily: SANS, fontSize: "0.95rem",
             fontWeight: 500, lineHeight: 1.5, color: TEXT_MID, maxWidth: "70ch", flex: "1 1 320px" }}>
-            <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><PixelStamp kind="lock" size={16} /></span>
+            <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><Glyph kind="lock" size={16} /></span>
             <span>
               <span style={SR_ONLY}>Quill: </span>
               {QUILL_LINES.neverWrites}
@@ -509,7 +510,7 @@ export default function EssayHomePage({ navigate, api = REAL_API }) {
             <p style={{ display: "flex", alignItems: "flex-start", gap: 8, margin: 0, fontFamily: SANS,
               fontSize: "0.95rem", fontWeight: 700, lineHeight: 1.45, color: noReviews ? AMBER_TEXT : TEXT_MID,
               fontVariantNumeric: "tabular-nums", textAlign: "right" }}>
-              <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><PixelStamp kind="scroll" size={16} /></span>
+              <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><Glyph kind="scroll" size={16} /></span>
               <span>
                 {QUILL_LINES.reviewsLeft(reviews.left, reviews.limit)}
                 <span style={{ fontWeight: 500 }}>. Writing and saving never use one.</span>
@@ -517,12 +518,9 @@ export default function EssayHomePage({ navigate, api = REAL_API }) {
             </p>
           )}
         </div>
-        {scene}
       </div>
       <div style={{ maxWidth: 1120, margin: "0 auto", width: "100%" }}>
 
-        {/* Quill's line is the one pixel bubble: inside the desk scene on a wide screen, under it on a phone. */}
-        {isMobile && <QuillSays center={62}>{hello}</QuillSays>}
         {/* With no essay yet, the invitation to start one. */}
         {!resuming && (
           <DeskInvitation onNew={() => openNewEssay(null)} onFindIdeas={goToIdeas} onBrainstorm={() => openBrainstorm(null)} />

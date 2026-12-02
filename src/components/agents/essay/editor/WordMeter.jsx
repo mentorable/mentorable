@@ -1,4 +1,4 @@
-import { PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { Glyph } from "../../../ui/Icons.jsx";
 import { SR_ONLY } from "../../../ui/kit.jsx";
 import { AMBER_BG, AMBER_TEXT, RADIUS, SANS, TEXT, TEXT_MUTED, useAgentInk } from "../../../ui/tokens.js";
 import { plural } from "./editorUi.js";
@@ -69,7 +69,7 @@ export default function WordMeter({ id, words, bounds, state, compact = false, a
         <span aria-hidden="true" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.9rem",
           fontWeight: 800, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", color,
           ...(over ? { background: AMBER_BG, border: "1px solid #f3d9a4", borderRadius: RADIUS.pill, padding: "2px 10px" } : null) }}>
-          {over > 0 && <PixelStamp kind="flag" size={16} />}
+          {over > 0 && <Glyph kind="flag" size={16} />}
           {hint}
         </span>
       )}

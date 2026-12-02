@@ -1,22 +1,20 @@
-import { useEffect, useRef, useState } from "react";
-import { PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { Glyph } from "../../../ui/Icons.jsx";
 import {
   AMBER_TEXT, BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../../../ui/tokens.js";
 import { CHOICE_CLASS, SR_ONLY } from "../../../ui/kit.jsx";
-import { SpeechBubble, TAIL_AT } from "../../../ui/SpeechBubble.jsx";
 import { SKEL_CLASS } from "../../outreach/BoardUi.js";
 
 // Small pieces shared by Quill's home: the fold chevron, a choice row for the
 // sheets, the character counter, a plain line in Quill's voice, the header
 // every sheet opens with, and the loading skeleton.
 
-/** A pixel chevron, pointing down (or up). Decorative. */
+/** A chevron, pointing down (or up). Decorative. */
 export function Chevron({ up = false }) {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false" shapeRendering="crispEdges"
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false"
       style={{ flexShrink: 0, transform: up ? "rotate(180deg)" : "none" }}>
-      <path d="M2 4h2v2H2zM4 6h2v2H4zM6 6h2v2H6zM8 4h2v2H8z" fill="currentColor" />
+        <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -42,35 +40,6 @@ export function QuillLine({ children, style, as: Tag = "p" }) {
       <span style={SR_ONLY}>Quill: </span>
       {children}
     </Tag>
-  );
-}
-
-/**
- * Quill's own voice on the night desk: the pixel speech bubble under the
- * scene, its tail aimed up at the owl. `center`: how far the owl's middle is
- * from the right edge of the page column (NightScene perches it there).
- */
-export function QuillSays({ children, center = 120 }) {
-  const ref = useRef(null);
-  const [wide, setWide] = useState(560);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return undefined;
-    const read = () => setWide(Math.min(560, el.clientWidth || 560));
-    read();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const watch = new ResizeObserver(read);
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, []);
-  return (
-    <div ref={ref} style={{ display: "flex", justifyContent: "flex-end", paddingTop: 18, marginTop: -14 }}>
-      <SpeechBubble side="top" tailAt={Math.max(TAIL_AT, Math.round(wide - center - 5))}
-        style={{ width: "min(560px, 100%)" }}>
-        <span style={SR_ONLY}>Quill says: </span>
-        {children}
-      </SpeechBubble>
-    </div>
   );
 }
 
@@ -142,7 +111,7 @@ export function SmallLabel({ children, id, stamp, style }) {
   return (
     <p id={id} style={{ margin: 0, display: "flex", alignItems: "center", gap: 8, fontFamily: SANS, fontSize: "0.95rem",
       fontWeight: 800, color: TEXT_MID, lineHeight: 1.4, ...style }}>
-      {stamp && <span aria-hidden="true" style={{ display: "flex", color: ink.text }}><PixelStamp kind={stamp} size={16} /></span>}
+      {stamp && <span aria-hidden="true" style={{ display: "flex", color: ink.text }}><Glyph kind={stamp} size={16} /></span>}
       {children}
     </p>
   );

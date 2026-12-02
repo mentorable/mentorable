@@ -8,7 +8,7 @@ import {
   moveContact, placeAt, sentStampFor, stageLabel, toContact, topPosition, updateContact, daysSinceSent,
 } from "../lib/outreach.js";
 import { MascotSays } from "../components/agents/SpeechBubble.jsx";
-import { PixelArrow, PixelStamp } from "../components/agents/PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../components/agents/Icons.jsx";
 import {
   AMBER_TEXT, BG, BORDER, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../components/agents/agentUi.js";
@@ -395,18 +395,11 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
   return (
     <div data-sidebar-offset style={pagePad}>
       <div style={{ maxWidth: 1400, margin: "0 auto", width: "100%" }}>
-        {header(hello && !isMobile ? hello : null)}
+        {header(hello)}
 
         {/* One Beaker at a time: when follow-ups are due, the nudge speaks
-            instead (unless the student needs to hear about their tries). On
-            a wide screen the line is in the scene; on a phone it is here. */}
-        {hello && isMobile && (
-          <div style={{ maxWidth: 760 }}>
-            <MascotSays state="idle" size={72} layout="auto">
-              {hello}
-            </MascotSays>
-          </div>
-        )}
+            instead (unless the student needs to hear about their tries), and
+            the header has no line. */}
 
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px 12px", margin: "18px 0 22px" }}>
           <button type="button" className={`${FOCUS_CLASS} ${stop ? "" : PRESS_CLASS}`}
@@ -416,7 +409,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
               borderRadius: RADIUS.control, border: stop ? `1.5px solid ${BORDER}` : "none",
               background: stop ? "#e9e6e1" : ink.button.bg, color: stop ? TEXT_MUTED : ink.button.fg,
               fontFamily: SANS, fontSize: "1.05rem", fontWeight: 800, cursor: stop ? "not-allowed" : "pointer" }}>
-            <PixelStamp kind="letter" size={16} />
+            <Glyph kind="letter" size={16} />
             New outreach
           </button>
           <button type="button" ref={addButtonRef} className={FOCUS_CLASS} onClick={() => setDrawer({ mode: "add" })}
@@ -449,7 +442,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
                 borderRadius: RADIUS.control, border: "none", background: ink.button.bg, color: ink.button.fg,
                 fontFamily: SANS, fontSize: "0.95rem", fontWeight: 700, cursor: "pointer" }}>
               Pick up where you left off
-              <PixelArrow size={16} />
+              <ArrowGlyph size={16} />
             </button>
           </div>
         )}

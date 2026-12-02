@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { PixelArrow, PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../../../ui/Icons.jsx";
 import {
   AMBER_BG, AMBER_TEXT, BORDER, DANGER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE,
   useAgentInk,
@@ -198,12 +198,12 @@ export default function TopicCard({
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
             <Tag style={{ background: SURFACE, color: TEXT_MID, border: `1px solid ${BORDER}` }}>
-              <PixelStamp kind={source.stamp} size={16} />
+              <Glyph kind={source.stamp} size={16} />
               {source.label}
             </Tag>
             {chosen && (
               <Tag style={{ background: ink.softer, color: ink.onSoft, border: `1px solid ${ink.soft}` }}>
-                <PixelStamp kind="check" size={16} />
+                <Glyph kind="check" size={16} />
                 Writing about it
               </Tag>
             )}
@@ -250,7 +250,7 @@ export default function TopicCard({
                 <li key={`${i}-${q}`} style={{ ...text, display: "flex", alignItems: "flex-start", gap: 10, fontSize: "1rem",
                   fontWeight: 600, color: TEXT }}>
                   <span aria-hidden="true" style={{ display: "flex", marginTop: 4, flexShrink: 0, color: ink.text }}>
-                    <PixelStamp kind="question" size={16} />
+                    <Glyph kind="question" size={16} />
                   </span>
                   <span>{q}</span>
                 </li>
@@ -282,7 +282,7 @@ export default function TopicCard({
               {save === "failed" && "Couldn't save your notes just now. Every word is still in the box."}
               {save === "saved" && !unsaved && (
                 <>
-                  <span aria-hidden="true" style={{ display: "flex", color: ink.text }}><PixelStamp kind="check" size={16} /></span>
+                  <span aria-hidden="true" style={{ display: "flex", color: ink.text }}><Glyph kind="check" size={16} /></span>
                   Saved
                 </>
               )}
@@ -331,7 +331,7 @@ export default function TopicCard({
                     fontSize: "0.95rem", fontWeight: 700, border: `1.5px solid ${on ? ink.ring : BORDER}`,
                     background: on ? ink.softer : WHITE, color: on ? ink.onSoft : TEXT_MID }}>
                   <input type="radio" name={id("status")} checked={on} onChange={() => pickStatus(s.key)} style={SR_ONLY} />
-                  {on && <PixelStamp kind="check" size={16} />}
+                  {on && <Glyph kind="check" size={16} />}
                   {s.label}
                 </label>
               );
@@ -367,12 +367,12 @@ export default function TopicCard({
         ) : (
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 14 }}>
             <Button kind="secondary" onClick={onBrainstorm} aria-describedby={id("title")}>
-              <PixelStamp kind="chat" size={16} />
+              <Glyph kind="chat" size={16} />
               Brainstorm this
             </Button>
             <Button kind="secondary" onClick={onStartEssay} aria-describedby={id("title")}>
               Start an essay from this
-              <PixelArrow size={16} />
+              <ArrowGlyph size={16} />
             </Button>
             <Button kind="quiet" data-delete onClick={() => { setError(null); setConfirming(true); }}
               aria-describedby={id("title")} style={{ marginLeft: "auto", color: TEXT_MID }}>

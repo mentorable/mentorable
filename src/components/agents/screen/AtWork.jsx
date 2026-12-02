@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Mascot from "../Mascot.jsx";
 import AgentScreen from "./AgentScreen.jsx";
-import { PixelStamp } from "../../ui/PixelIcons.jsx";
+import { Glyph } from "../../ui/Icons.jsx";
 import { Button, SR_ONLY } from "../../ui/kit.jsx";
 import {
   BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_FAINT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
@@ -73,9 +73,6 @@ if (typeof document !== "undefined" && !document.querySelector("style[data-agent
 /** The class for a mascot's gentle idle bob (still under reduced motion). */
 export const BOB_CLASS = "aw-bob";
 
-// The same small cross the checklist uses for a step that did not work.
-const CROSS = "M1 1h1v1H1zM6 1h1v1H6zM2 2h1v1H2zM5 2h1v1H5zM3 3h2v2H3zM2 5h1v1H2zM5 5h1v1H5zM1 6h1v1H1zM6 6h1v1H6z";
-
 const SAY = { active: "Now: ", done: "Done: ", failed: "Didn't work: " };
 
 /** The finished lines (done or failed) in the order they finished. A line
@@ -126,11 +123,9 @@ export function Stamp({ line, ink }) {
       background: failed ? WHITE : ink.softer, boxShadow: `inset 0 0 0 1px ${failed ? BORDER : ink.soft}` }}>
       <span aria-hidden="true" style={{ display: "flex", marginTop: 2, color: failed ? TEXT_FAINT : ink.text }}>
         {failed ? (
-          <svg width="16" height="16" viewBox="0 0 8 8" shapeRendering="crispEdges" focusable="false" style={{ display: "block" }}>
-            <path d={CROSS} fill="currentColor" />
-          </svg>
+          <Glyph kind="cross" size={14} />
         ) : (
-          <PixelStamp kind="check" size={16} />
+          <Glyph kind="check" size={16} />
         )}
       </span>
       <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
@@ -149,31 +144,27 @@ export function EndStamp({ style }) {
     <span aria-hidden="true" className="aw-pop" style={{ position: "absolute", display: "flex", alignItems: "center",
       justifyContent: "center", width: 28, height: 28, borderRadius: RADIUS.pill, background: WHITE, color: ink.text,
       boxShadow: `0 0 0 2px ${ink.soft}`, ...style }}>
-      <PixelStamp kind="check" size={16} />
+      <Glyph kind="check" size={16} />
     </span>
   );
 }
 
-/** A scene band drawn from an agent's scene (`{ sky, ground, Decor }`, as
- *  NIGHT_SCENE and MARSH_SCENE export), with the mascot on it bobbing gently.
- *  Once done, its ambient loops pause (aw-settled).
- *  `compact`: the short phone band (the scene's phone ground and props, at
- *  3px a pixel); the caller passes the smaller `height`, `size` and `left`.
- *  `left`: where the mascot stands, any CSS length; `center` centres it there.
- *  `flip`: face the other way. `running`: the working pose (`state`) while
- *  true; once false the finished pose (`doneState`) and the end stamp.
- *  Decoration only. */
-export function SceneBand({ scene, agent, running = true, state = "thinking", doneState = "delivering", size = 96,
-  height = 150, left = "50%", flip = false, center = false, compact = false }) {
-  const { sky, ground, Decor } = scene;
-  const groundH = compact ? (ground.mobileH || ground.h) : ground.h;
+/** A soft band tinted from the student's accent, with the agent on it bobbing
+ *  gently. Once done, its ambient loop pauses (aw-settled).
+ *  `compact`: the short phone band; the caller passes the smaller `height`
+ *  and `size`. `left`: where the agent stands, any CSS length; `center`
+ *  centres it there. `flip`: face the other way. `running`: the working pose
+ *  (`state`) while true; once false the finished pose (`doneState`) and the
+ *  end mark. Decoration only. */
+export function SceneBand({ agent, running = true, state = "thinking", doneState = "delivering", size = 96,
+  height = 150, left = "50%", flip = false, center = true, compact = false }) {
+  const ink = useAgentInk();
+  const floor = compact ? 8 : 12;
   return (
     <div aria-hidden="true" className={running ? undefined : "aw-settled"} style={{ position: "relative", height,
-      overflow: "hidden", boxSizing: "border-box", borderRadius: RADIUS.card, background: sky }}>
-      <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: groundH, boxSizing: "border-box",
-        background: `linear-gradient(${ground.top} 0 4px, ${ground.color} 4px)` }} />
-      <Decor px={compact ? 3 : 4} groundH={groundH} isMobile={compact} />
-      <div style={{ position: "absolute", left, bottom: groundH - 4, width: size, height: size,
+      overflow: "hidden", boxSizing: "border-box", borderRadius: RADIUS.card, border: `1px solid ${ink.soft}`,
+      background: `linear-gradient(180deg, ${ink.soft} 0%, ${ink.softer} 72%, ${WHITE} 100%)` }}>
+      <div style={{ position: "absolute", left, bottom: floor, width: size, height: size,
         transform: center ? "translateX(-50%)" : undefined }}>
         {/* The flip and the bob on separate elements: both set transform, and
             on one element the bob's keyframes would undo the flip while it runs. */}
@@ -219,9 +210,7 @@ function Disclosure({ open, controls, onToggle, ink, children }) {
         borderRadius: RADIUS.control, fontFamily: SANS, fontSize: "1rem", fontWeight: 800, color: TEXT_MID,
         textAlign: "left" }}>
       <span aria-hidden="true" style={{ display: "inline-flex", flex: "none", color: ink.text }}>
-        <svg width="16" height="16" viewBox="0 0 6 6" shapeRendering="crispEdges" focusable="false">
-          <path d={open ? "M0 2h6v2H0z" : "M2 0h2v2h2v2H4v2H2V4H0V2h2z"} fill="currentColor" />
-        </svg>
+        <Glyph kind={open ? "minus" : "plus"} size={16} />
       </span>
       {children}
     </button>
@@ -340,7 +329,7 @@ export default function AtWork({
             boxSizing: "border-box", background: ink.softer, border: `1px solid ${ink.soft}`, borderRadius: RADIUS.control }}>
             <span className={running && tabs.length === 0 ? PULSE_CLASS : undefined} aria-hidden="true"
               style={{ display: "flex", marginTop: 4, color: ink.onSoft }}>
-              <PixelStamp kind={running ? "sparkle" : "check"} size={16} />
+              <Glyph kind={running ? "sparkle" : "check"} size={16} />
             </span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <Line style={{ margin: 0, fontFamily: SANS, fontSize: "1.05rem", fontWeight: 700, lineHeight: 1.45,

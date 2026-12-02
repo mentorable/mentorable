@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { MascotSays } from "../SpeechBubble.jsx";
-import { PixelArrow } from "../PixelIcons.jsx";
+import { ArrowGlyph } from "../Icons.jsx";
 import { BORDER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE } from "../agentUi.js";
 import { Button } from "../outreach/flowUi.jsx";
 import { TALON_LINES } from "../../../lib/agents/registry.js";
@@ -63,7 +63,7 @@ export default function ResultsStep({ outcome, today, pending, onSave, onDismiss
                 color: TEXT }}>
               Left out ({dropped.length})
               <span aria-hidden="true" style={{ display: "inline-flex", color: TEXT_MID, transform: open ? "rotate(90deg)" : "none" }}>
-                <PixelArrow size={16} />
+                <ArrowGlyph size={16} />
               </span>
             </button>
           </h3>
@@ -91,7 +91,7 @@ export default function ResultsStep({ outcome, today, pending, onSave, onDismiss
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
         <Button kind="primary" onClick={onBoard}>
           See your board
-          <PixelArrow size={16} />
+          <ArrowGlyph size={16} />
         </Button>
         {onMore && <Button kind="secondary" onClick={onMore}>Find more</Button>}
         {!onMore && moreNote && (

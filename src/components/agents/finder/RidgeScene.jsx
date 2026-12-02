@@ -1,4 +1,5 @@
-import AgentScene, { Pixels, Ridge, sceneAnim } from "../scene/AgentScene.jsx";
+import AgentScene from "../scene/AgentScene.jsx";
+import { Pixels, Ridge, sceneAnim } from "../scene/pixelParts.jsx";
 
 // Talon's lookout at dawn: the band across the top of the Opportunities board.
 // A hawk in a ranger's hat scouts for what is out there, so the scene is a
@@ -156,12 +157,10 @@ function RidgeDecor({ px, groundH, isMobile }) {
 export const RIDGE_SCENE = { sky: SKY, ground: GROUND, Decor: RidgeDecor };
 
 /**
- * title: the page's h1. onBack(): the "Agents" button. state: Talon's pose.
- * isMobile: the shorter band. says: Talon's line (wide screens only).
+ * The page header: `title`, the way back, the agent in its `state` and (on a
+ * wide screen) its line, `says`. The pixel scene above is only the landing
+ * page's now; the app draws the same plain header on every agent page.
  */
 export default function RidgeScene({ title = "Opportunities", onBack, state = "idle", isMobile = false, says = null }) {
-  return (
-    <AgentScene title={title} onBack={onBack} agent="talon" state={state} says={says} isMobile={isMobile}
-      sky={SKY} ground={GROUND} backColor="#eef0ff" flip lift={6} decor={(p) => <RidgeDecor {...p} />} />
-  );
+  return <AgentScene title={title} onBack={onBack} agent={"talon"} state={state} says={says} isMobile={isMobile} />;
 }

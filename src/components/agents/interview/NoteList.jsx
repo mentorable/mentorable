@@ -1,5 +1,5 @@
 import { useId, useMemo } from "react";
-import { PixelStamp } from "../../ui/PixelIcons.jsx";
+import { Glyph } from "../../ui/Icons.jsx";
 import { Card, SR_ONLY } from "../../ui/kit.jsx";
 import { FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, useAgentInk } from "../../ui/tokens.js";
 import { feedbackOf, turnsOf } from "./interviewUi.js";
@@ -40,7 +40,7 @@ function Point({ title, stamp, point, onJump }) {
   return (
     <div style={{ marginTop: 12 }}>
       <p style={label}>
-        <span aria-hidden="true" style={{ display: "flex", color: ink.text }}><PixelStamp kind={stamp} size={16} /></span>
+        <span aria-hidden="true" style={{ display: "flex", color: ink.text }}><Glyph kind={stamp} size={16} /></span>
         {title}
       </p>
       <p style={prose}>{point.text}</p>
@@ -105,7 +105,7 @@ export default function NoteList({ feedback, transcript, onJump }) {
               <Card as="li" key={i}>
                 <p style={{ ...prose, margin: 0, display: "flex", alignItems: "flex-start", gap: 10, fontWeight: 600 }}>
                   <span aria-hidden="true" style={{ display: "flex", marginTop: 4, flexShrink: 0, color: ink.text }}>
-                    <PixelStamp kind="flag" size={16} />
+                    <Glyph kind="flag" size={16} />
                   </span>
                   <span style={{ minWidth: 0 }}>{h.text}</span>
                 </p>

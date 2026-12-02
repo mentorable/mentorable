@@ -1,5 +1,5 @@
 import { MascotSays } from "../SpeechBubble.jsx";
-import { PixelArrow, PixelStamp } from "../PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../Icons.jsx";
 import { BORDER, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, useAgentInk } from "../agentUi.js";
 import { Button, Card, Notice } from "../outreach/flowUi.jsx";
 import { TALON_LINES } from "../../../lib/agents/registry.js";
@@ -75,7 +75,7 @@ export default function CheckStep({ brief, finds, block, busy, error, errorActio
         borderRadius: RADIUS.control, padding: "12px 14px", fontFamily: SANS }}>
         <h3 id="tf-safety-title" style={{ margin: 0, display: "flex", alignItems: "center", gap: 8, fontSize: "1.02rem",
           fontWeight: 800, color: TEXT }}>
-          <span aria-hidden="true" style={{ color: ink.text, display: "flex" }}><PixelStamp kind="check" size={16} /></span>
+          <span aria-hidden="true" style={{ color: ink.text, display: "flex" }}><Glyph kind="check" size={16} /></span>
           Staying safe
         </h3>
         <p style={{ margin: "6px 0 0", fontSize: "0.98rem", color: TEXT_MID, lineHeight: 1.55 }}>{TALON_LINES.safety}</p>
@@ -92,12 +92,12 @@ export default function CheckStep({ brief, finds, block, busy, error, errorActio
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
         <Button kind="primary" onClick={onStart} busy={busy} disabled={!!stop} style={{ minWidth: 180 }}>
           Start search
-          {!busy && <PixelArrow size={16} />}
+          {!busy && <ArrowGlyph size={16} />}
         </Button>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontFamily: SANS, fontSize: "0.95rem",
           fontWeight: 600, color: TEXT_MUTED, fontVariantNumeric: "tabular-nums" }}>
           <span aria-hidden="true" style={{ color: ink.text, display: "flex" }}>
-            <PixelStamp kind="sparkle" size={16} />
+            <Glyph kind="sparkle" size={16} />
           </span>
           {finds
             ? `This uses 1 of your ${finds.limit} finds (${finds.left} left).`

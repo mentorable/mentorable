@@ -1,12 +1,11 @@
 import AtWork, { SceneBand } from "../../screen/AtWork.jsx";
-import { NIGHT_SCENE } from "../home/NightScene.jsx";
 import { QUILL_LINES } from "../../../../lib/agents/registry.js";
 import { QUILL, plural } from "./editorUi.js";
 
-// While Quill reads a draft: the night desk. The layout (the Now strip,
+// While Quill reads a draft. The layout (the Now strip,
 // Quill's screen, the stamps, what is announced) is the shared AtWork
-// (screen/AtWork.jsx), the same as Talon's and Poise's; this file is the desk
-// and Quill's words.
+// (screen/AtWork.jsx), the same as Talon's and Poise's; this file is Quill's
+// band and words.
 //
 // Nothing here changes the essay: the screen shows the snapshot Quill was
 // asked to read, read-only, and the textarea below stays the student's.
@@ -22,20 +21,16 @@ import { QUILL, plural } from "./editorUi.js";
 const READING = "idle";   // the sprite has no reading pose; "thinking" carries a "?"
 const STARTED = "Quill is reading your draft. This can take a minute or so.";
 
-/** The essay home's night desk, smaller: the lamp, the books and the pen
- *  sit at the left, and Quill perches to their right, further along the
- *  desk as the band widens (never over the pen, which ends at 264px).
- *  Reading (its calm idle: a blink, a glance; no "?", which could read as
- *  Quill puzzled by the essay); holding up its page once done. On a phone,
- *  and at every width once done, a short band: the lamp and the books (the
- *  pen is left out), Quill past them. */
+/** Quill on a soft band, reading (its calm idle: a blink, a glance; no "?",
+ *  which could read as Quill puzzled by the essay); holding up its page once
+ *  done. A short band on a phone, and at every width once done. */
 function Desk({ running, compact }) {
   return compact ? (
-    <SceneBand scene={NIGHT_SCENE} agent={QUILL} running={running} state={READING} doneState="delivering"
-      compact size={64} height={88} left="clamp(150px, 52%, 260px)" />
+    <SceneBand agent={QUILL} running={running} state={READING} doneState="delivering"
+      compact size={64} height={88} />
   ) : (
-    <SceneBand scene={NIGHT_SCENE} agent={QUILL} running={running} state={READING} doneState="delivering"
-      size={96} height={150} left="clamp(280px, 46%, 520px)" />
+    <SceneBand agent={QUILL} running={running} state={READING} doneState="delivering"
+      size={96} height={150} />
   );
 }
 

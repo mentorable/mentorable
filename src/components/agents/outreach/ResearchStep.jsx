@@ -3,7 +3,7 @@ import BeakerAtWork from "./BeakerAtWork.jsx";
 import AgentScreen from "../screen/AgentScreen.jsx";
 import ProgressChecklist from "./ProgressChecklist.jsx";
 import { MascotSays } from "../SpeechBubble.jsx";
-import { PixelArrow } from "../PixelIcons.jsx";
+import { ArrowGlyph } from "../Icons.jsx";
 import { BEAKER_LINES } from "../../../lib/agents/registry.js";
 import { DANGER, SANS, TEXT, TEXT_MUTED } from "../agentUi.js";
 import { Button, Card, Counter, FieldLabel, INPUT_CLASS, inputStyle } from "./flowUi.jsx";
@@ -58,7 +58,7 @@ function Question({ question, answer, onAnswer, onSubmit, onSkip, busy, error })
       {error}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
         <Button kind="primary" type="submit" busy={busy} style={{ minWidth: 160 }}>
-          Continue {!busy && <PixelArrow size={16} />}
+          Continue {!busy && <ArrowGlyph size={16} />}
         </Button>
         <Button kind="secondary" onClick={onSkip} disabled={busy}>Skip, write it without this</Button>
         <span style={{ fontFamily: SANS, fontSize: "0.95rem", fontWeight: 600, color: TEXT_MUTED }}>No extra cost.</span>

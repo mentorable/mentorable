@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { Glyph } from "../../../ui/Icons.jsx";
 import { Button, INPUT_CLASS, SR_ONLY, inputStyle } from "../../../ui/kit.jsx";
 import {
   AMBER_TEXT, BORDER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
@@ -86,7 +86,7 @@ export default function NoteCard({
         {(dismissed || answered) && (
           <span style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 6, fontFamily: SANS,
             fontSize: "0.9rem", fontWeight: 800, color: TEXT_MUTED }}>
-            {answered && <PixelStamp kind="check" size={16} />}
+            {answered && <Glyph kind="check" size={16} />}
             {answered ? "Answered" : "Dismissed"}
           </span>
         )}
@@ -123,7 +123,7 @@ export default function NoteCard({
           {note.question && (
             <p style={{ ...prose, margin: "12px 0 0", display: "flex", alignItems: "flex-start", gap: 8, fontWeight: 700 }}>
               <span aria-hidden="true" style={{ display: "flex", marginTop: 4, color: ink.text, flexShrink: 0 }}>
-                <PixelStamp kind="question" size={16} />
+                <Glyph kind="question" size={16} />
               </span>
               <span style={{ minWidth: 0 }}>{note.question}</span>
             </p>

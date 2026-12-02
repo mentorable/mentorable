@@ -5,10 +5,10 @@ import { agentsApi, interviewErrorMessage, needsSignIn } from "../lib/agentsApi.
 import { POISE_LINES } from "../lib/agents/registry.js";
 import { deleteMock, holdCall, listMocks } from "../lib/interview.js";
 import { loadCollegeList } from "../lib/collegeList.js";
-import { PixelArrow, PixelStamp } from "../components/ui/PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../components/ui/Icons.jsx";
 import { AMBER_TEXT, BORDER, RADIUS, SANS, TEXT, TEXT_MID, WHITE, useAgentInk } from "../components/ui/tokens.js";
 import { Button, Card, Notice, SR_ONLY, Toast, pageStyle } from "../components/ui/kit.jsx";
-import MarshScene, { PoiseLine, PoiseSays } from "../components/agents/interview/MarshScene.jsx";
+import MarshScene, { PoiseLine } from "../components/agents/interview/MarshScene.jsx";
 import MockList from "../components/agents/interview/MockList.jsx";
 import SetupSheet from "../components/agents/interview/SetupSheet.jsx";
 import { HandoffPanel } from "../components/agents/interview/CallStage.jsx";
@@ -356,7 +356,7 @@ export default function InterviewHomePage({ navigate, api = REAL_API }) {
   const stampLine = (stamp, children, style) => (
     <p style={{ display: "flex", alignItems: "flex-start", gap: 8, margin: 0, fontFamily: SANS, fontSize: "0.95rem",
       fontWeight: 700, lineHeight: 1.5, color: TEXT_MID, ...style }}>
-      <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><PixelStamp kind={stamp} size={16} /></span>
+      <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><Glyph kind={stamp} size={16} /></span>
       <span>{children}</span>
     </p>
   );
@@ -366,9 +366,6 @@ export default function InterviewHomePage({ navigate, api = REAL_API }) {
       <div style={{ maxWidth: 1400, margin: "0 auto", width: "100%" }}>{scene}</div>
 
       <div style={{ maxWidth: 1120, margin: "0 auto", width: "100%" }}>
-        {/* Poise's line is the one pixel bubble: inside the band on a wide screen, under it on a phone. */}
-        {isMobile && !handoff && <PoiseSays center={62}>{hello}</PoiseSays>}
-
         {handoff && (
           <div style={{ marginTop: 18 }}>
             <HandoffPanel message={handoff} headingRef={handoffRef} />
@@ -401,7 +398,7 @@ export default function InterviewHomePage({ navigate, api = REAL_API }) {
               aria-describedby={!canStart ? "pi-start-why" : undefined}
               style={{ width: "100%", minHeight: 52, padding: "12px 22px", fontSize: "1.05rem" }}>
               Start a mock interview
-              <PixelArrow size={16} />
+              <ArrowGlyph size={16} />
             </Button>
             {!canStart && (
               <p id="pi-start-why" style={{ margin: 0, fontFamily: SANS, fontSize: "0.95rem", fontWeight: 700,

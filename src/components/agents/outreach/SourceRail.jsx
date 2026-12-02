@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { PixelStamp } from "../PixelIcons.jsx";
+import { Glyph } from "../Icons.jsx";
 import {
   BORDER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_FAINT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../agentUi.js";
@@ -116,7 +116,7 @@ export default function SourceRail({
         <>
           <h3 style={{ margin: "0 0 8px", fontSize: "0.95rem", fontWeight: 800, color: TEXT_MUTED, display: "flex",
             alignItems: "center", gap: 8 }}>
-            <span style={{ color: ink.text, display: "flex" }}><PixelStamp kind="sparkle" size={16} /></span>
+            <span style={{ color: ink.text, display: "flex" }}><Glyph kind="sparkle" size={16} /></span>
             Facts in your email
           </h3>
           <ul style={{ margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>

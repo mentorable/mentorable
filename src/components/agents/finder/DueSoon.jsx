@@ -1,5 +1,5 @@
 import { MascotSays } from "../SpeechBubble.jsx";
-import { PixelStamp } from "../PixelIcons.jsx";
+import { Glyph } from "../Icons.jsx";
 import { AMBER_TEXT, FOCUS_CLASS, RADIUS, SANS, useAgentInk } from "../agentUi.js";
 import { SR_ONLY } from "../outreach/flowUi.jsx";
 import { TALON_LINES } from "../../../lib/agents/registry.js";
@@ -24,7 +24,7 @@ export default function DueSoon({ items, today, onOpen }) {
     <section aria-labelledby="tf-soon-title" style={{ marginBottom: 22, maxWidth: 760 }}>
       <h2 id="tf-soon-title" style={{ margin: "0 0 10px", display: "flex", alignItems: "center", gap: 8,
         fontFamily: SANS, fontSize: "1rem", fontWeight: 800, color: AMBER_TEXT }}>
-        <PixelStamp kind="clock" size={16} />
+        <Glyph kind="clock" size={16} />
         {items.length === 1 ? "A deadline is coming up" : `${items.length} deadlines are coming up`}
       </h2>
       <MascotSays agent={TALON} state="delivering" size={64} layout="auto">

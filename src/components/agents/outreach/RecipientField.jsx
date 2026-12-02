@@ -1,4 +1,4 @@
-import { PixelStamp } from "../PixelIcons.jsx";
+import { Glyph } from "../Icons.jsx";
 import { AMBER_TEXT, DANGER, RADIUS, SANS, TEXT, TEXT_MUTED, useAgentInk } from "../agentUi.js";
 import { FieldLabel, INPUT_CLASS, SourceLink, domainOf, inputStyle } from "./flowUi.jsx";
 import { looksPersonal, validEmail } from "./mailTools.js";
@@ -21,7 +21,7 @@ export default function RecipientField({ value, onChange, verifiedEmail, emailSo
       <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap", color: TEXT_MUTED, fontWeight: 600 }}>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, background: ink.soft, color: ink.onSoft,
           borderRadius: RADIUS.pill, padding: "3px 10px", fontWeight: 800 }}>
-          <PixelStamp kind="check" size={16} />
+          <Glyph kind="check" size={16} />
           Verified
         </span>
         <span>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import AgentScene, { Pixels, Ridge, sceneAnim } from "../scene/AgentScene.jsx";
+import AgentScene from "../scene/AgentScene.jsx";
+import { Pixels, Ridge, sceneAnim } from "../scene/pixelParts.jsx";
 import { SpeechBubble, TAIL_AT, TIP } from "../../ui/SpeechBubble.jsx";
 import { SR_ONLY } from "../../ui/kit.jsx";
 import { SANS, TEXT_MID } from "../../ui/tokens.js";
@@ -156,15 +157,12 @@ function MarshDecor({ px, groundH, isMobile }) {
 export const MARSH_SCENE = { sky: SKY, ground: GROUND, Decor: MarshDecor };
 
 /**
- * title: the page's h1. onBack(): the "Agents" button. state: Poise's pose
- * ("idle", "listening", "talking", "celebrating"). isMobile: the shorter band.
- * says: Poise's line (wide screens only; a phone shows it under the band).
+ * The page header: `title`, the way back, the agent in its `state` and (on a
+ * wide screen) its line, `says`. The pixel scene above is only the landing
+ * page's now; the app draws the same plain header on every agent page.
  */
 export default function MarshScene({ title = "Interviews", onBack, state = "idle", isMobile = false, says = null }) {
-  return (
-    <AgentScene title={title} onBack={onBack} agent={POISE} state={state} says={says} isMobile={isMobile}
-      sky={SKY} ground={GROUND} backColor="#eef0ff" flip lift={6} decor={(p) => <MarshDecor {...p} />} />
-  );
+  return <AgentScene title={title} onBack={onBack} agent={POISE} state={state} says={says} isMobile={isMobile} />;
 }
 
 /**

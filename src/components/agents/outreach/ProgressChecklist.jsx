@@ -1,4 +1,4 @@
-import { PixelStamp } from "../PixelIcons.jsx";
+import { Glyph } from "../Icons.jsx";
 import { PULSE_CLASS, SR_ONLY } from "./flowUi.jsx";
 import { BORDER, RADIUS, SANS, TEXT, TEXT_FAINT, TEXT_MUTED, WHITE, useAgentInk } from "../agentUi.js";
 
@@ -20,38 +20,29 @@ export function mergeProgress(lines, event) {
   return next;
 }
 
-// A small pixel cross for a step that did not work (a search that found
-// nothing). Not red: it is not the student's problem, and the work goes on.
-const CROSS = "M1 1h1v1H1zM6 1h1v1H6zM2 2h1v1H2zM5 2h1v1H5zM3 3h2v2H3zM2 5h1v1H2zM5 5h1v1H5zM1 6h1v1H1zM6 6h1v1H6z";
-
 const NODE = 24;
-const FAILED_BG = "#efedea";   // a quiet grey square
-// A square with two 2px corner steps, for the stops on the route.
-const STOP_CLIP = "polygon(0 4px,2px 4px,2px 2px,4px 2px,4px 0,calc(100% - 4px) 0,calc(100% - 4px) 2px,calc(100% - 2px) 2px,calc(100% - 2px) 4px,100% 4px,100% calc(100% - 4px),calc(100% - 2px) calc(100% - 4px),calc(100% - 2px) calc(100% - 2px),calc(100% - 4px) calc(100% - 2px),calc(100% - 4px) 100%,4px 100%,4px calc(100% - 2px),2px calc(100% - 2px),2px calc(100% - 4px),0 calc(100% - 4px))";
-
-// One stop on the delivery route. Done: a soft square with a check. Now: an
-// outlined square (ring, then white inside) with the pulsing sparkle. Failed:
-// a grey square with a cross.
+const FAILED_BG = "#efedea";   // a quiet grey circle
+// One stop on the delivery route. Done: a soft circle with a check. Now: an
+// outlined circle (ring, then white inside) with the pulsing sparkle. Failed:
+// a grey circle with a cross.
 function Stop({ status, ink }) {
   const box = { width: NODE, height: NODE, boxSizing: "border-box", display: "flex", alignItems: "center",
-    justifyContent: "center", clipPath: STOP_CLIP };
+    justifyContent: "center", borderRadius: "50%" };
   if (status === "done") {
-    return <span aria-hidden="true" style={{ ...box, background: ink.soft, color: ink.onSoft }}><PixelStamp kind="check" size={16} /></span>;
+    return <span aria-hidden="true" style={{ ...box, background: ink.soft, color: ink.onSoft }}><Glyph kind="check" size={16} /></span>;
   }
   if (status === "failed") {
     return (
       <span aria-hidden="true" style={{ ...box, background: FAILED_BG, color: TEXT_FAINT }}>
-        <svg width="16" height="16" viewBox="0 0 8 8" shapeRendering="crispEdges" focusable="false" style={{ display: "block" }}>
-          <path d={CROSS} fill="currentColor" />
-        </svg>
+        <Glyph kind="cross" size={14} />
       </span>
     );
   }
   return (
     <span aria-hidden="true" style={{ ...box, background: ink.ring, padding: 2 }}>
-      <span style={{ width: "100%", height: "100%", background: WHITE, clipPath: STOP_CLIP, display: "flex",
+      <span style={{ width: "100%", height: "100%", background: WHITE, borderRadius: "50%", display: "flex",
         alignItems: "center", justifyContent: "center", color: ink.text }}>
-        <span className={PULSE_CLASS} style={{ display: "flex" }}><PixelStamp kind="sparkle" size={16} /></span>
+        <span className={PULSE_CLASS} style={{ display: "flex" }}><Glyph kind="sparkle" size={16} /></span>
       </span>
     </span>
   );
@@ -59,7 +50,7 @@ function Stop({ status, ink }) {
 
 const SAY = { active: "Working on it: ", done: "Done: ", failed: "Didn't work: " };
 
-// The dotted vertical pixel line to the next stop: 2px dashes on a 4px beat.
+// The dotted vertical line to the next stop: 2px dashes on a 4px beat.
 const routeLine = (color) => ({
   position: "absolute", left: NODE / 2 - 1, top: NODE + 2, bottom: 2, width: 2,
   background: `linear-gradient(180deg, ${color} 50%, transparent 50%) left top / 2px 4px repeat-y`,

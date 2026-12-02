@@ -3,7 +3,7 @@ import { requireUser } from "../lib/auth.js";
 import { agentsApi } from "../lib/agentsApi.js";
 import { AGENTS, BEAKER_LINES, POISE_LINES, QUILL_LINES, TALON_LINES } from "../lib/agents/registry.js";
 import AgentCard from "../components/agents/AgentCard.jsx";
-import { PixelStamp } from "../components/agents/PixelIcons.jsx";
+import { Glyph } from "../components/agents/Icons.jsx";
 import {
   AMBER_TEXT, BG, SANS, TEXT_MUTED, ringVar, useAgentInk,
 } from "../components/agents/agentUi.js";
@@ -32,7 +32,7 @@ function CountLine({ stamp, stopped, still = "Your board still works.", children
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: stopped ? AMBER_TEXT : TEXT_MUTED,
       fontVariantNumeric: "tabular-nums" }}>
-      <PixelStamp kind={stamp} size={16} />
+      <Glyph kind={stamp} size={16} />
       <span>
         {children}
         {stopped && `. ${still}`}

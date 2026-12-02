@@ -4,7 +4,7 @@ import { QUILL_LINES } from "../../../../lib/agents/registry.js";
 import { CHECKS } from "../../../../lib/essay.js";
 import { useIsMobile } from "../../../../hooks/useIsMobile.js";
 import Spinner from "../../../common/Spinner.jsx";
-import { PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { Glyph } from "../../../ui/Icons.jsx";
 import { Button, Card, Notice, SR_ONLY } from "../../../ui/kit.jsx";
 import {
   BG, BORDER, DANGER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, useAgentInk,
@@ -420,7 +420,7 @@ export default function ReviewView({
   const proofread = (
     <p style={{ ...quiet, margin: "22px 0 0", paddingTop: 14, borderTop: `1px solid ${BORDER}`, display: "flex",
       alignItems: "flex-start", gap: 8 }}>
-      <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><PixelStamp kind="scroll" size={16} /></span>
+      <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><Glyph kind="scroll" size={16} /></span>
       <span>
         <span style={SR_ONLY}>Quill says: </span>
         {QUILL_LINES.proofread}
@@ -517,7 +517,7 @@ export default function ReviewView({
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 10px", borderRadius: RADIUS.pill,
           background: SURFACE, border: `1px solid ${BORDER}`, fontFamily: SANS, fontSize: "0.9rem", fontWeight: 800,
           color: TEXT_MUTED, whiteSpace: "nowrap" }}>
-          <PixelStamp kind="lock" size={16} />
+          <Glyph kind="lock" size={16} />
           Read only
         </span>
       </div>

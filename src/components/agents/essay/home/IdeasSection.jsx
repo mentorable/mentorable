@@ -1,4 +1,4 @@
-import { PixelArrow, PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../../../ui/Icons.jsx";
 import {
   AMBER_TEXT, BORDER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../../../ui/tokens.js";
@@ -38,7 +38,7 @@ function DeskAction({ stamp, label, blurb, big = false, off = false, busy = fals
           color: off ? TEXT_MUTED : TEXT_MID, fontFamily: SANS, fontSize: "1rem", fontWeight: 700, lineHeight: 1.25,
           cursor: stopped ? "default" : "pointer", boxSizing: "border-box" }}>
         <span aria-hidden="true" style={{ display: "flex", color: off ? TEXT_MUTED : ink.text }}>
-          {busy ? <Spinner size={16} color={ink.text} /> : <PixelStamp kind={stamp} size={16} />}
+          {busy ? <Spinner size={16} color={ink.text} /> : <Glyph kind={stamp} size={16} />}
         </span>
         {label}
       </button>
@@ -53,7 +53,7 @@ function DeskAction({ stamp, label, blurb, big = false, off = false, busy = fals
         fontFamily: SANS, cursor: stopped ? "default" : "pointer", boxSizing: "border-box" }}>
       <span style={{ display: "flex", gap: 10, alignItems: "flex-start", minWidth: 0 }}>
         <span aria-hidden="true" style={{ color: off ? TEXT_MUTED : ink.onSoft, display: "flex", marginTop: 3 }}>
-          {busy ? <Spinner size={16} color={ink.text} /> : <PixelStamp kind={stamp} size={16} />}
+          {busy ? <Spinner size={16} color={ink.text} /> : <Glyph kind={stamp} size={16} />}
         </span>
         <span style={{ minWidth: 0 }}>
           <span style={{ display: "block", fontSize: "1.05rem", fontWeight: 800 }}>{label}</span>
@@ -63,7 +63,7 @@ function DeskAction({ stamp, label, blurb, big = false, off = false, busy = fals
           </span>
         </span>
       </span>
-      {!off && <span aria-hidden="true" style={{ color: ink.onSoft, display: "inline-flex" }}><PixelArrow size={16} /></span>}
+      {!off && <span aria-hidden="true" style={{ color: ink.onSoft, display: "inline-flex" }}><ArrowGlyph size={16} /></span>}
     </button>
   );
 }

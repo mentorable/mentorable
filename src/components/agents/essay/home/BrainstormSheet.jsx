@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import Sheet from "../../outreach/Sheet.jsx";
 import { MascotSays } from "../../SpeechBubble.jsx";
-import { PixelArrow } from "../../../ui/PixelIcons.jsx";
+import { ArrowGlyph } from "../../../ui/Icons.jsx";
 import {
   AMBER_TEXT, BORDER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../../../ui/tokens.js";
@@ -394,7 +394,7 @@ export default function BrainstormSheet({
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 18 }}>
             <Button kind="primary" disabled={!startChoice || noTurns} onClick={begin} style={{ flex: "1 1 180px" }}>
               Start
-              <PixelArrow size={16} />
+              <ArrowGlyph size={16} />
             </Button>
             <Button kind="secondary" onClick={() => onClose?.()} style={{ flex: "1 1 140px" }}>Not now</Button>
           </div>
@@ -464,7 +464,7 @@ export default function BrainstormSheet({
                     <Button kind="primary" disabled={!clean} onClick={send} aria-label="Send your answer"
                       style={{ minHeight: 84, padding: "10px 16px", flexShrink: 0 }}>
                       Send
-                      <PixelArrow size={16} />
+                      <ArrowGlyph size={16} />
                     </Button>
                   </div>
                 )}

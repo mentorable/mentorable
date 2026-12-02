@@ -1,4 +1,5 @@
-import AgentScene, { Pixels, sceneAnim } from "../scene/AgentScene.jsx";
+import AgentScene from "../scene/AgentScene.jsx";
+import { Pixels, sceneAnim } from "../scene/pixelParts.jsx";
 
 // Beaker's beach lab: the band across the top of the Outreach board. A bright
 // noon sky with a sun and drifting clouds, the sea, and a strip of sand with
@@ -202,12 +203,10 @@ function Bubbles({ px, left = 3 * px }) {
 export const BEACH_SCENE = { sky: SKY, ground: GROUND, Decor: BeachDecor };
 
 /**
- * title: the page's h1. onBack(): the "Agents" button. state: Beaker's pose.
- * isMobile: the shorter band. says: Beaker's line (wide screens only).
+ * The page header: `title`, the way back, the agent in its `state` and (on a
+ * wide screen) its line, `says`. The pixel scene above is only the landing
+ * page's now; the app draws the same plain header on every agent page.
  */
 export default function BeachScene({ title = "Outreach", onBack, state = "idle", isMobile = false, says = null }) {
-  return (
-    <AgentScene title={title} onBack={onBack} agent="beaker" state={state} says={says} isMobile={isMobile}
-      sky={SKY} ground={GROUND} backColor="#eaf5ff" flip lift={6} decor={(p) => <BeachDecor {...p} />} />
-  );
+  return <AgentScene title={title} onBack={onBack} agent={"beaker"} state={state} says={says} isMobile={isMobile} />;
 }

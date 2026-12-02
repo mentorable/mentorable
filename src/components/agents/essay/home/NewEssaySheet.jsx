@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import Sheet from "../../outreach/Sheet.jsx";
 import { MascotSays } from "../../SpeechBubble.jsx";
-import { PixelArrow } from "../../../ui/PixelIcons.jsx";
+import { ArrowGlyph } from "../../../ui/Icons.jsx";
 import {
   BORDER, FOCUS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../../../ui/tokens.js";
@@ -331,7 +331,7 @@ export default function NewEssaySheet({ userId, topic = null, essays = null, loa
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 18 }}>
           <Button kind="primary" type="submit" busy={busy} disabled={full} style={{ flex: "1 1 180px" }}>
             {busy ? "Opening a blank page..." : "Start writing"}
-            {!busy && <PixelArrow size={16} />}
+            {!busy && <ArrowGlyph size={16} />}
           </Button>
           <Button kind="secondary" disabled={busy} onClick={() => onClose?.()} style={{ flex: "1 1 140px" }}>Cancel</Button>
         </div>

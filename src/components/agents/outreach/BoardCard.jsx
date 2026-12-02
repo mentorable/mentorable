@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import BoardMoveMenu from "./BoardMoveMenu.jsx";
-import { PixelStamp } from "../PixelIcons.jsx";
+import { Glyph } from "../Icons.jsx";
 import {
   AMBER_BG, AMBER_TEXT, BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE,
 } from "../agentUi.js";
@@ -17,35 +17,28 @@ import { CARD_CLASS, SR_ONLY } from "./BoardUi.js";
 // the rest (notes, follow-up date, delete). A card the student made opens
 // that drawer straight away, so it needs no second button.
 
-// The perforated stamp: a dotted pixel edge on a paper-coloured ground, like
-// a postage mark. Neutral on purpose: an accent-tinted stamp would look like
-// the amber "due" band for a student whose accent is amber, and amber means
-// behind.
-const DOT = "#a9a39a";
-const dots = (dir, pos, size) => `linear-gradient(${dir}, ${DOT} 50%, transparent 50%) ${pos} / ${size} repeat-${dir === "90deg" ? "x" : "y"}`;
-const PERFORATED = [
-  dots("90deg", "left top", "4px 2px"), dots("90deg", "left bottom", "4px 2px"),
-  dots("180deg", "left top", "2px 4px"), dots("180deg", "right top", "2px 4px"),
-].join(", ") + ", #faf9f5";
+// Who made the card: a plain pill. Neutral on purpose: an accent-tinted pill
+// would look like the amber "due" band for a student whose accent is amber,
+// and amber means behind.
+const PILL_BG = "#f1efea";
 
 function Tag({ agent, id }) {
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: agent ? "5px 9px 5px 7px" : "5px 10px",
-      background: PERFORATED, color: TEXT_MID, fontFamily: SANS, fontSize: "0.9rem", fontWeight: 800, whiteSpace: "nowrap" }}>
-      {agent && <PixelStamp kind="letter" size={16} />}
+      background: PILL_BG, borderRadius: 999, color: TEXT_MID, fontFamily: SANS, fontSize: "0.9rem", fontWeight: 800, whiteSpace: "nowrap" }}>
+      {agent && <Glyph kind="letter" size={16} />}
       <span aria-hidden="true">{agent ? "Beaker" : "You"}</span>
       <span id={id} style={SR_ONLY}>{agent ? "Drafted with Beaker" : "Added by you"}</span>
     </span>
   );
 }
 
-// Three pixel dots, the usual "more for this card" mark, on a 2px grid so
-// it stays crisp.
+// Three dots, the usual "more for this card" mark.
 function MoreDots() {
   return (
-    <svg width="20" height="20" viewBox="0 0 10 10" aria-hidden="true" focusable="false" shapeRendering="crispEdges"
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false"
       style={{ display: "block", flexShrink: 0 }}>
-      <path d="M0 4h2v2H0zM4 4h2v2H4zM8 4h2v2H8z" fill="currentColor" />
+      <circle cx="4.5" cy="10" r="1.6" fill="currentColor" /><circle cx="10" cy="10" r="1.6" fill="currentColor" /><circle cx="15.5" cy="10" r="1.6" fill="currentColor" />
     </svg>
   );
 }
@@ -88,7 +81,7 @@ export default function BoardCard({
         <div id={`${metaId}-due`} style={{ position: "relative", margin: "-1px -1px 0", padding: "6px 11px 8px",
           borderRadius: `${RADIUS.control - 1}px ${RADIUS.control - 1}px 0 0`, background: AMBER_BG, color: AMBER_TEXT,
           display: "flex", alignItems: "center", gap: 6, fontFamily: SANS, fontSize: "0.9rem", fontWeight: 800 }}>
-          <PixelStamp kind="clock" size={16} />
+          <Glyph kind="clock" size={16} />
           {marker}
           <span aria-hidden="true" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 2,
             background: "linear-gradient(90deg, #e2b060 50%, transparent 50%) left top / 4px 2px repeat-x" }} />

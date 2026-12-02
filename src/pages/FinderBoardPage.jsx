@@ -8,7 +8,7 @@ import {
   updateItem,
 } from "../lib/finder.js";
 import { MascotSays } from "../components/agents/SpeechBubble.jsx";
-import { PixelStamp } from "../components/agents/PixelIcons.jsx";
+import { Glyph } from "../components/agents/Icons.jsx";
 import {
   AMBER_TEXT, BG, BORDER, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS, TEXT, TEXT_MUTED, WHITE, ringVar, useAgentInk,
 } from "../components/agents/agentUi.js";
@@ -485,20 +485,13 @@ export default function FinderBoardPage({ navigate, api = REAL_API }) {
     <div data-sidebar-offset style={pagePad}>
       {/* The scene runs the width of the page (as Beaker's does); the board keeps its column. */}
       <div style={{ maxWidth: 1400, margin: "0 auto", width: "100%" }}>
-        {header(hello && !isMobile ? hello : null)}
+        {header(hello)}
       </div>
       <div style={{ maxWidth: 1120, margin: "0 auto", width: "100%" }}>
 
         {/* One Talon at a time: when deadlines are close the nudge speaks
-            instead (unless the student needs to hear that finds ran out). On
-            a wide screen the line is in the scene; on a phone it is here. */}
-        {hello && isMobile && (
-          <div style={{ maxWidth: 760 }}>
-            <MascotSays agent={TALON} state="idle" size={72} layout="auto">
-              {hello}
-            </MascotSays>
-          </div>
-        )}
+            instead (unless the student needs to hear that finds ran out), and
+            the header has no line. */}
 
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px 14px", margin: "18px 0 22px" }}>
           <button type="button" className={`${FOCUS_CLASS} ${stop ? "" : PRESS_CLASS}`}
@@ -508,7 +501,7 @@ export default function FinderBoardPage({ navigate, api = REAL_API }) {
               borderRadius: RADIUS.control, border: stop ? `1.5px solid ${BORDER}` : "none",
               background: stop ? "#e9e6e1" : ink.button.bg, color: stop ? TEXT_MUTED : ink.button.fg,
               fontFamily: SANS, fontSize: "1.05rem", fontWeight: 800, cursor: stop ? "not-allowed" : "pointer" }}>
-            <PixelStamp kind="sparkle" size={16} />
+            <Glyph kind="sparkle" size={16} />
             Find opportunities
           </button>
           {(finds || stop) && (

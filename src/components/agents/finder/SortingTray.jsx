@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { PixelStamp } from "../PixelIcons.jsx";
+import { Glyph } from "../Icons.jsx";
 import { AMBER_TEXT, BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk } from "../agentUi.js";
 import { KIND_LABELS, deadlineLabel, isSoon, moneyLine } from "../../../lib/finder.js";
 import { ActionButton } from "./ListingCard.jsx";
@@ -15,9 +15,9 @@ import { ActionButton } from "./ListingCard.jsx";
 
 function Chevron({ up }) {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false" shapeRendering="crispEdges"
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false"
       style={{ flexShrink: 0, transform: up ? "rotate(180deg)" : "none" }}>
-      <path d="M2 4h2v2H2zM4 6h2v2H4zM6 6h2v2H6zM8 4h2v2H8z" fill="currentColor" />
+        <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -64,7 +64,7 @@ function TrayRow({ item, today, busy, ink, onOpen, onSave, onDismiss }) {
         {!item.verified && (
           <span style={{ ...small, marginTop: 4, display: "flex", alignItems: "flex-start", gap: 6, fontWeight: 700,
             color: TEXT_MID }}>
-            <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><PixelStamp kind="question" size={16} /></span>
+            <span aria-hidden="true" style={{ display: "flex", marginTop: 2 }}><Glyph kind="question" size={16} /></span>
             <span>Unconfirmed: check the provider</span>
           </span>
         )}
@@ -99,7 +99,7 @@ export default function SortingTray({
       <h2 id="tf-tray-title" ref={headingRef} tabIndex={-1}
         style={{ margin: 0, display: "flex", alignItems: "center", gap: 8, fontFamily: SANS, fontSize: "1.15rem",
           fontWeight: 800, color: TEXT, lineHeight: 1.3, outline: "none" }}>
-        <span aria-hidden="true" style={{ display: "flex", color: ink.text }}><PixelStamp kind="sparkle" size={16} /></span>
+        <span aria-hidden="true" style={{ display: "flex", color: ink.text }}><Glyph kind="sparkle" size={16} /></span>
         New finds to sort
         <span style={{ fontWeight: 600, color: TEXT_MUTED, fontVariantNumeric: "tabular-nums" }}>{items.length}</span>
       </h2>

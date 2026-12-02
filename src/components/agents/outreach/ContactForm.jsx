@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { PixelArrow, PixelStamp } from "../PixelIcons.jsx";
+import { ArrowGlyph, Glyph } from "../Icons.jsx";
 import {
   BORDER, DANGER, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../agentUi.js";
@@ -170,7 +170,7 @@ export default function ContactForm({
               style={{ ...secondary, display: "inline-flex", alignItems: "center", gap: 8,
                 cursor: disabled ? "default" : "pointer" }}>
               Open the email
-              <PixelArrow size={16} />
+              <ArrowGlyph size={16} />
             </button>
           </div>
         )}
@@ -237,7 +237,7 @@ export default function ContactForm({
               onClick={draft}
               style={{ ...secondary, display: "inline-flex", alignItems: "center", gap: 8, border: `1.5px solid ${ink.soft}`,
                 color: canDraft ? ink.onSoft : TEXT_MUTED, cursor: canDraft ? "pointer" : "not-allowed", opacity: canDraft ? 1 : 0.7 }}>
-              <PixelStamp kind="letter" size={16} />
+              <Glyph kind="letter" size={16} />
               {busy === "draft" ? "Saving..." : "Draft with Beaker"}
             </button>
             {!canDraft && draftNote && (

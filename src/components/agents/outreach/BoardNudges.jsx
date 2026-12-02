@@ -1,5 +1,5 @@
 import { MascotSays } from "../SpeechBubble.jsx";
-import { PixelStamp } from "../PixelIcons.jsx";
+import { Glyph } from "../Icons.jsx";
 import { AMBER_TEXT, FOCUS_CLASS, RADIUS, SANS, useAgentInk } from "../agentUi.js";
 import { BEAKER_LINES } from "../../../lib/agents/registry.js";
 import { daysSinceSent } from "../../../lib/outreach.js";
@@ -24,7 +24,7 @@ export default function BoardNudges({ cards, today, onOpen }) {
     <section aria-labelledby="ob-nudges-title" style={{ marginBottom: 22 }}>
       <h2 id="ob-nudges-title" style={{ margin: "0 0 10px", display: "flex", alignItems: "center", gap: 8,
         fontFamily: SANS, fontSize: "1rem", fontWeight: 800, color: AMBER_TEXT }}>
-        <PixelStamp kind="clock" size={16} />
+        <Glyph kind="clock" size={16} />
         {cards.length === 1 ? "A follow-up is due" : `${cards.length} follow-ups are due`}
       </h2>
       <MascotSays state="delivering" size={64} layout="auto">

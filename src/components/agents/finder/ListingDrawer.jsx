@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { PixelStamp } from "../PixelIcons.jsx";
+import { Glyph } from "../Icons.jsx";
 import {
   AMBER_BG, AMBER_TEXT, BG, BORDER, DANGER, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED,
   WHITE, ringVar, useAgentInk,
@@ -64,7 +64,7 @@ function Lines({ items, icon }) {
         <li key={`${i}-${text}`} style={{ display: "flex", gap: 10, alignItems: "flex-start", fontFamily: SANS,
           fontSize: "0.98rem", fontWeight: 600, color: TEXT_MID, lineHeight: 1.5, overflowWrap: "anywhere" }}>
           {icon ? (
-            <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><PixelStamp kind={icon} size={16} /></span>
+            <span aria-hidden="true" style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><Glyph kind={icon} size={16} /></span>
           ) : (
             <span aria-hidden="true" style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 16,
               height: 16, marginTop: 3, flexShrink: 0 }}>
@@ -312,7 +312,7 @@ export default function ListingDrawer({
             <div role="status" style={{ marginTop: 12, background: AMBER_BG, border: "1px solid #f3d9a4",
               borderRadius: RADIUS.control, padding: "10px 12px", fontFamily: SANS, fontSize: "0.98rem", fontWeight: 700,
               color: AMBER_TEXT, lineHeight: 1.5, display: "flex", gap: 8, alignItems: "flex-start" }}>
-              <span aria-hidden="true" style={{ display: "flex", marginTop: 3 }}><PixelStamp kind="clock" size={16} /></span>
+              <span aria-hidden="true" style={{ display: "flex", marginTop: 3 }}><Glyph kind="clock" size={16} /></span>
               <span>
                 {item.recheck_note || TALON_LINES.staleNote}
                 {item.recheck_note && stale && <span style={{ display: "block", marginTop: 4 }}>{TALON_LINES.staleNote}</span>}
@@ -387,7 +387,7 @@ export default function ListingDrawer({
                           border: `2px solid ${on ? ink.ring : "#8a857c"}`, background: on ? ink.button.bg : WHITE,
                           color: ink.button.fg, display: "flex", alignItems: "center", justifyContent: "center",
                           boxSizing: "border-box" }}>
-                          {on && <PixelStamp kind="check" size={16} />}
+                          {on && <Glyph kind="check" size={16} />}
                         </span>
                         <span style={{ fontFamily: SANS, fontSize: "0.98rem", fontWeight: 600, lineHeight: 1.5,
                           color: TEXT_MID, overflowWrap: "anywhere", textDecoration: on ? "line-through" : "none" }}>
@@ -462,7 +462,7 @@ export default function ListingDrawer({
                 aria-describedby={id("recheck-left")}
                 style={{ ...secondary, cursor: recheckStop || rechecking ? "default" : "pointer",
                   color: recheckStop ? TEXT_MUTED : TEXT_MID, background: recheckStop ? SURFACE : WHITE }}>
-                {rechecking ? <Spinner size={16} color={ink.text} /> : <PixelStamp kind="sparkle" size={16} />}
+                {rechecking ? <Spinner size={16} color={ink.text} /> : <Glyph kind="sparkle" size={16} />}
                 {rechecking ? "Rechecking..." : "Recheck"}
               </button>
               <span id={id("recheck-left")} style={{ fontFamily: SANS, fontSize: "0.93rem", fontWeight: 700, color: TEXT_MUTED,

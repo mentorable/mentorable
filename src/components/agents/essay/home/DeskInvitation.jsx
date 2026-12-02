@@ -1,4 +1,4 @@
-import { PixelStamp } from "../../../ui/PixelIcons.jsx";
+import { Glyph } from "../../../ui/Icons.jsx";
 import { RADIUS, SANS, TEXT, WHITE, useAgentInk } from "../../../ui/tokens.js";
 import { Button } from "../../../ui/kit.jsx";
 import { QUILL_LINES } from "../../../../lib/agents/registry.js";
@@ -23,15 +23,15 @@ export function DeskInvitation({ onNew, onFindIdeas, onBrainstorm }) {
       <QuillLine style={{ marginTop: 6 }}>{QUILL_LINES.essaysEmpty}</QuillLine>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 16 }}>
         <Button kind="primary" onClick={onNew} style={{ minHeight: 48, padding: "0 22px", fontWeight: 800 }}>
-          <PixelStamp kind="sparkle" size={16} />
+          <Glyph kind="sparkle" size={16} />
           New essay
         </Button>
         <Button onClick={onFindIdeas}>
-          <PixelStamp kind="star" size={16} />
+          <Glyph kind="star" size={16} />
           Find ideas
         </Button>
         <Button onClick={onBrainstorm}>
-          <PixelStamp kind="chat" size={16} />
+          <Glyph kind="chat" size={16} />
           Brainstorm with Quill
         </Button>
       </div>
