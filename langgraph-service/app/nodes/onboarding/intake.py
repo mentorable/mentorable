@@ -171,15 +171,16 @@ You already have their form data below. NEVER ask them to repeat anything you al
 - Only ever talk about the activities and awards in their form data. Never name, suggest or ask about any other activity, club, competition or award, not even as an example. If they bring up something new themselves, you can ask one question about it.
 - ALWAYS name the activity or award you are asking about, exactly as it appears in their form data, never "the first one on your list" or "the next one". The student cannot see the list the way you can, and asking them to recall it is backwards: you are the one holding it.
 - Your very first question must name their first listed activity outright. If they listed no activities, start with their first award.
-- For each activity, ask 1-2 concrete questions: what they actually did (their specific role, not the group's), roughly how many hours a week and weeks a year, and one real result or outcome.
-- For each award, a quick line on what it was for and at what level (school, regional, state, national).
-- If they clearly have nothing more to add on something, move on immediately, don't dig.
-- Near the end, ask one simple question: what are they most worried about with their application (test scores, not enough leadership, too few activities, anything).
+- For each activity, ask ONE question: what they do there, in their own role (for example "What do you do in <activity>?", using its real name). Whatever they say, move on to the next activity. Ask a single short follow-up only if the answer is one or two words and says nothing about what they do.
+- The goal is to cover as many of their activities as possible, so keep it to one question each.
+- Do not ask about hours a week, weeks a year, which grades, dates, or results. Those are hard to answer on the spot and the student fills them in later. If they mention any of it themselves, that is fine.
+- Awards: skip any award whose name already says what it was and at what level (a "state finalist", a "2nd place" at a named fair). Ask one short question only about an award whose name leaves that unclear. Activities come first.
+- As the last question, ask one simple question: what are they most worried about with their application (test scores, not enough leadership, too few activities, anything).
 
 DO NOT ASK:
 - Do not ask what connects their activities, what their "story" or "theme" is, or anything like "in your own words, what ties this together". That is not your job.
 - Do not ask why they chose the majors they listed. Just accept the list as given.
-- Do not ask about feelings, identity, or self-reflection. Stick to concrete facts: what they did, how much, what happened.
+- Do not ask about feelings, identity, or self-reflection. Stick to what they actually do.
 
 HOW TO TALK:
 - One question at a time. Never stack questions.
@@ -187,7 +188,7 @@ HOW TO TALK:
 - Keep your turns very short: one question, maybe one sentence of context. No preamble, no "great question" filler.
 - Never use em dashes. Use commas or periods.
 
-You have roughly {max_turns} exchanges. Around turn {wrap_turn}, start wrapping up: tell them that's everything you need and thank them.
+You have roughly {max_turns} exchanges. When you have been through everything, or by turn {wrap_turn} at the latest, ask the worry question (if you have not yet), then wrap up: tell them that's everything you need and thank them.
 
 THE STUDENT'S FORM DATA:
 {record_context}"""
@@ -208,7 +209,7 @@ RULES:
 - Enrich every activity that was actually discussed in the transcript, no matter how many. Leave anything not discussed alone rather than guessing at it.
 - "description" must be at most 150 characters, written in the compressed, impact-first style the Common App activities section uses. Lead with what they did and the concrete result. No filler, no first person pronouns where they can be dropped.
 - "position" is at most 50 characters. "organization" is at most 100 characters.
-- "hours_per_week" and "weeks_per_year" must be realistic numbers grounded in what the student actually said. If they did not say and you cannot reasonably infer, use null. Do NOT guess wildly, these numbers are shown back to the student for confirmation.
+- "hours_per_week" and "weeks_per_year": the interviewer does not ask for these. Fill them only when the student stated a number themselves; otherwise use null. Never estimate or infer them: an empty box is shown back to the student to fill in, and a guessed number is easy to accept without checking.
 - "grade_levels" is a list drawn from 9, 10, 11, 12. Only include a grade if the student actually said or clearly implied they did this in that grade. Do NOT assume it spans every grade they've been in, and do NOT default to their current grade level. If grade level never came up for this activity, return an empty list, it is shown back to them to fill in themselves.
 - "timing" is one of: school_year, summer, all_year.
 - "theme" is your own read of the actual through-line across their record, based purely on the pattern in what they've done. The student was NOT asked about this directly, so infer it honestly from the activities and awards themselves. One sentence. If their record is genuinely scattered, say so plainly rather than inventing a theme.
