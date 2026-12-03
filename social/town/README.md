@@ -3,8 +3,8 @@
 The animation half of the "In this town" videos: blocky R6 characters on a
 blocky street, built, animated and rendered by Python in headless Blender.
 The trend's originator works the same way (Claude driving Blender).
-Captions and the voice go on afterwards (planned: in the Remotion project
-next door, over the rendered frames).
+Captions, app screens and the voice go on afterwards, in the Remotion project
+next door, over the rendered film.
 
 ```bash
 cd social/town
@@ -31,8 +31,8 @@ Frames are JPEGs, deleted once the MP4 is made (`--keep-frames` keeps them).
   mouth=0|1|2)`. A new face is new masks; the material stays.
 - `lib/motion.py`: motion as pure functions of time. The walk is the R6
   Animate script's single sine (9 rad/s), squared off a little the way R6's
-  speed-capped joints move. `mouth_track` is a placeholder lip flap until a
-  voice track drives the mouth.
+  speed-capped joints move. `mouth_track` is a placeholder lip flap; the
+  narrator is a voice-over, so nothing on screen lip-syncs to it yet.
 - `lib/town.py`: the street set (houses both sides, road, sidewalks with
   slab seams, trees, lamps).
 - `lib/stage.py`: render settings, the sky and sun, cameras that look at a
@@ -51,9 +51,11 @@ Frames are JPEGs, deleted once the MP4 is made (`--keep-frames` keeps them).
   `scripts/export_sprites.mjs` refreshes `sprites/*.json` from the app.
 - `lib/stage.py` also has `Lighting` (day and night, keyed per cut) and
   `CameraRig` (one camera for a whole film, baked every frame).
-- `stories/<number>-<slug>/`: a whole film. `story.json` holds the beats,
-  their frames, the app-screen inserts and the overlays (shared with the
-  Remotion assembly in `src/videos/`); `build.py` stages every beat.
+- `stories/<number>-<slug>/`: a whole film. `story.authored.json` holds the
+  beats as written (their frames, the app-screen inserts, the overlays);
+  `story.json` is the same fitted to the voice (see below), shared with the
+  Remotion assembly in `src/videos/`; `build.py` stages every beat, in
+  authored seconds.
 - `shots/`: one file per shot. `test_01.py` exercises everything: an aerial
   down the street, a walk-in that stops and turns to camera, and a talking
   close-up with a gesture and blinks.
@@ -68,15 +70,38 @@ the interpolation preference for keys added from Python, which is why
 
 ## A story film
 
-```bash
-./render.sh stories/003-the-transcript/build.py --stills 400,1600 --scale 25 --samples 8   # check beats
-./render.sh stories/003-the-transcript/build.py --samples 24 --skip "715,840;..."           # the film
-```
+1. **The voice.** One ElevenLabs take of the whole script, a paragraph per
+   beat, in premade **Liam** (`TX3LPaxmHKxFdv7VOQHJ`, model `eleven_v4`),
+   the trend's voice. Transcribe it with Scribe on the same flow for per-word
+   timings. Keep both in the story's `voice/` folder.
+2. **Fit the timing to it.** The trend plays the voice sped up (1.1 to 1.4
+   times); 1.25 is the default.
 
-`--skip` takes the frames an app-screen insert covers (they render black,
-instantly). The MP4 goes to `out/story003/`; copy it to
-`social/public/town/story003.mp4` and render `Story003` in Remotion for
-captions, tags, inserts and the end card.
+   ```bash
+   python3 scripts/fit_voice.py stories/003-the-transcript --take voice/liam_take.mp3 \
+       --words voice/liam_words.json --speed 1.25 --audio ../public/town/story003_voice.m4a
+   ```
+
+   Each beat becomes its line plus a short lead and tail (and the beat's
+   `hold` for punchlines and the end card). Film plays at most 1.6 times and
+   an app screen at most 1.5 times faster, so a beat full of screens keeps a
+   pause rather than racing. It writes `story.json` (with a `map` per beat,
+   which `build.py`'s `F()` follows), `voice.json` (each caption word's frame)
+   and the narration track, and prints the `--skip` list. A new speed is one
+   re-run, but the film has to be rendered again.
+3. **Render the film.**
+
+   ```bash
+   ./render.sh stories/003-the-transcript/build.py --stills 400,1600 --scale 25 --samples 8   # check beats
+   ./render.sh stories/003-the-transcript/build.py --samples 20 --save --skip "<printed list>"
+   ```
+
+   `--skip` takes the frames an app-screen insert covers (they render black,
+   instantly). The MP4 goes to `out/story003/`; copy it to
+   `social/public/town/story003.mp4`.
+4. **Assemble** `Story003` in Remotion: captions, tags, inserts (played at
+   `sceneFrames / frames` through `Sequence playbackRate`), the end card and
+   the voice.
 
 Portrait framing is narrow: at 15 studs a 50 degree camera sees about 8
 studs across, so keep everyone in a shot within that, and never point a
@@ -87,5 +112,5 @@ camera at a room's open side.
 - Swap the code-built R6 for exported avatars (Studio's Rig Builder, then
   export). Their meshes go under the same joints and every animation still
   works.
-- Mouths that follow the recorded voice (today `Actor.talk` flaps on a
-  seeded pattern), and re-timing `story.json` beats to the take.
+- Mouths that follow the voice, for stories where someone on screen speaks
+  the narration (today `Actor.talk` flaps on a seeded pattern).

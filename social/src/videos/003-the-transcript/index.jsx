@@ -1,5 +1,6 @@
 import { AbsoluteFill, Audio, OffthreadVideo, Sequence, interpolate, staticFile, useCurrentFrame } from "remotion";
 import story from "../../../town/stories/003-the-transcript/story.json";
+import voiceFit from "../../../town/stories/003-the-transcript/voice.json";
 import { InkProvider, SANS, TEXT, TEXT_MUTED, WHITE, inkFor, lighten, useInk } from "../../brand/brand.js";
 import { BEAKER, TALON } from "../../brand/sprites.js";
 import { POISE } from "../../../../src/components/agents/sprites/poise.js";
@@ -11,9 +12,11 @@ import { INSERTS } from "./inserts/index.js";
 // Video #3, "The transcript": the In this town story. The picture is the
 // Blender render (social/town/stories/003-the-transcript, copied to
 // public/town/story003.mp4); on top go the app-screen cutaways, the captions
-// (one word at a time, the trend's style), the name tags, the day tally and
-// the end card. Every frame number comes from story.json, which the Blender
-// build reads too, so the two never drift. Story frames count from 1;
+// (one word at a time, the trend's style), the name tags, the day tally, the
+// end card and the narration. Every frame number comes from story.json, which
+// the Blender build reads too, so the two never drift; town/scripts/fit_voice.py
+// fits story.json to the voice take and writes voice.json (each caption word's
+// frame) and public/town/story003_voice.m4a. Story frames count from 1;
 // Remotion's from 0.
 
 const ALL_INSERTS = story.beats.flatMap((b) => b.inserts);
@@ -22,7 +25,7 @@ const NAMES = new Set(["mentorable", "mentorable's", "quest", "talon", "poise", 
 export const STORY_003 = {
   id: "Story003",
   durationInFrames: story.totalFrames,
-  defaultProps: { accent: ACCENT, voice: null },
+  defaultProps: { accent: ACCENT, voice: "town/story003_voice.m4a" },
 };
 
 function insertAt(frame) {
@@ -35,25 +38,10 @@ function overlayAt(frame, kind) {
   return story.overlays.find((o) => o.kind === kind && f >= o.start && f < o.start + o.frames);
 }
 
-// Each word gets a share of its beat by length, plus a pause after
-// punctuation, and holds until the next word.
-function wordTimings() {
-  const words = [];
-  for (const b of story.beats) {
-    const raw = b.line.split(/\s+/).filter(Boolean);
-    const weight = (w) => w.replace(/[^\w']/g, "").length + 2 + (/[.,?:!]["”]?$/.test(w) ? 4 : 0);
-    const total = raw.reduce((s, w) => s + weight(w), 0);
-    const span = b.frames - 12;
-    let t = b.start - 1 + 3;
-    for (const w of raw) {
-      words.push({ text: w.replace(/^["“]|["”.,:!]+$/g, "").replace(/["”]$/, ""), start: Math.round(t) });
-      t += (span * weight(w)) / total;
-    }
-    words.push({ text: null, start: b.start - 1 + b.frames - 4 });
-  }
-  return words;
-}
-const WORDS = wordTimings();
+// Each word shows from the frame the narrator says it until the next one;
+// a null word clears the caption between lines.
+const clean = (w) => w.replace(/^["“]|["”.,:!?]+$/g, "").replace(/["”]$/, "");
+const WORDS = voiceFit.words.map((w) => ({ text: w.text && clean(w.text), start: w.start }));
 
 function Caption() {
   const frame = useCurrentFrame();
@@ -139,15 +127,18 @@ function EndCard() {
   );
 }
 
-export function Story003({ accent = ACCENT, voice = null }) {
+export function Story003({ accent = ACCENT, voice = STORY_003.defaultProps.voice }) {
   return (
     <InkProvider value={inkFor(accent)}>
       <AbsoluteFill style={{ background: "#000" }}>
         <OffthreadVideo src={staticFile("town/story003.mp4")} muted />
         {ALL_INSERTS.map((i) => {
+          // Each scene is animated for sceneFrames; the voice fit may give it
+          // fewer, so its clock runs faster (durationInFrames is in its clock).
           const Insert = INSERTS[i.key].component;
+          const scene = i.sceneFrames ?? i.frames;
           return (
-            <Sequence key={i.key} from={i.start - 1} durationInFrames={i.frames}>
+            <Sequence key={i.key} from={i.start - 1} durationInFrames={scene} playbackRate={scene / i.frames}>
               <Insert />
             </Sequence>
           );

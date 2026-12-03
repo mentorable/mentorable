@@ -5,10 +5,10 @@ Theo, a student with perfect grades and nothing else on his record, who uses
 Mentorable to find an internship and build a project that gets the lead out of
 his district's drinking water.
 
-- **Length:** 262 words, about 1:54 at 160 words a minute with pauses. The
-  trend's narrator reads a little fast (about 180), which brings it to about 1:40.
-- **Voice:** flat and deadpan, first person, the trend's delivery. Short
-  sentences, a beat after each joke.
+- **Length:** 262 words. Read by ElevenLabs' Liam and sped up 1.25 times, the
+  way the trend plays it, the film fitted to the voice runs 1:29.
+- **Voice:** ElevenLabs' premade Liam, the trend's voice, first person. Short
+  sentences, a beat after each joke (the `hold` on those beats).
 - **Captions:** burned in one word at a time (white, Raleway 800, thick black
   outline, centred on the chest), the trend's style. Product names (Mentorable,
   Quest, Talon, Poise, Beaker) light up in the accent the moment they are said.

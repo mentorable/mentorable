@@ -1,0 +1,325 @@
+{
+ "fps": 30,
+ "width": 1080,
+ "height": 1920,
+ "totalFrames": 3636,
+ "beats": [
+  {
+   "id": 1,
+   "line": "In this town, every high schooler has already won something.",
+   "start": 1,
+   "frames": 126,
+   "inserts": []
+  },
+  {
+   "id": 2,
+   "line": "Priya: ISEF. Jake: three olympiads. Ava: ICDC.",
+   "start": 127,
+   "frames": 138,
+   "inserts": []
+  },
+  {
+   "id": 3,
+   "line": "Me? Straight A's. Nothing else.",
+   "start": 265,
+   "frames": 90,
+   "inserts": [],
+   "hold": 0.35
+  },
+  {
+   "id": 4,
+   "line": "At school I'm \"the transcript.\"",
+   "start": 355,
+   "frames": 78,
+   "inserts": []
+  },
+  {
+   "id": 5,
+   "line": "At home I'm \"why can't you be more like Priya.\"",
+   "start": 433,
+   "frames": 126,
+   "inserts": []
+  },
+  {
+   "id": 6,
+   "line": "I wasn't lazy. I was lost.",
+   "start": 559,
+   "frames": 96,
+   "inserts": [],
+   "hold": 0.35
+  },
+  {
+   "id": 7,
+   "line": "Then I found Mentorable, an app that helps high schoolers get ready for college applications.",
+   "start": 655,
+   "frames": 186,
+   "inserts": [
+    {
+     "key": "intro",
+     "start": 715,
+     "frames": 126
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "line": "You give it your grades, classes and activities. Its Quest turns one goal into milestones, with one small task a day.",
+   "start": 841,
+   "frames": 264,
+   "inserts": [
+    {
+     "key": "record",
+     "start": 841,
+     "frames": 120
+    },
+    {
+     "key": "questSetup",
+     "start": 961,
+     "frames": 144
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "line": "My goal: find out why the fountain water at school tastes like metal.",
+   "start": 1105,
+   "frames": 168,
+   "inserts": [
+    {
+     "key": "questGoal",
+     "start": 1189,
+     "frames": 84
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "line": "It asked me a few questions, then made the plan: test every fountain in my district.",
+   "start": 1273,
+   "frames": 222,
+   "inserts": [
+    {
+     "key": "questTalk",
+     "start": 1273,
+     "frames": 96
+    },
+    {
+     "key": "questPlan",
+     "start": 1369,
+     "frames": 126
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "line": "Step one: learn to test water. That's where Mentorable's agents came in, AI helpers that each do one job.",
+   "start": 1495,
+   "frames": 246,
+   "inserts": []
+  },
+  {
+   "id": 12,
+   "line": "Talon, the opportunity hawk, found me an internship at a water lab, and checked it on the lab's own site.",
+   "start": 1741,
+   "frames": 240,
+   "inserts": [
+    {
+     "key": "talonListing",
+     "start": 1867,
+     "frames": 114
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "line": "Poise, the interview heron, ran practice interviews with me, out loud, and told me what worked.",
+   "start": 1981,
+   "frames": 198,
+   "inserts": [
+    {
+     "key": "poiseReport",
+     "start": 2089,
+     "frames": 90
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "line": "I got in.",
+   "start": 2179,
+   "frames": 60,
+   "inserts": [],
+   "hold": 0.35
+  },
+  {
+   "id": 15,
+   "line": "Then Beaker, the outreach pelican, read up on our district's facilities director and helped me email her.",
+   "start": 2239,
+   "frames": 210,
+   "inserts": [
+    {
+     "key": "beakerDraft",
+     "start": 2341,
+     "frames": 108
+    }
+   ]
+  },
+  {
+   "id": 16,
+   "line": "I hit send. She said yes.",
+   "start": 2449,
+   "frames": 96,
+   "inserts": [],
+   "hold": 0.35
+  },
+  {
+   "id": 17,
+   "line": "In this town, everybody went out partying. Except me. I had a streak to keep.",
+   "start": 2545,
+   "frames": 210,
+   "inserts": [
+    {
+     "key": "questStreak",
+     "start": 2689,
+     "frames": 66
+    }
+   ]
+  },
+  {
+   "id": 18,
+   "line": "Forty-six days. Nine schools. Two hundred and twelve fountains.",
+   "start": 2755,
+   "frames": 138,
+   "inserts": []
+  },
+  {
+   "id": 19,
+   "line": "Thirty-one had too much lead.",
+   "start": 2893,
+   "frames": 96,
+   "inserts": [],
+   "hold": 0.35
+  },
+  {
+   "id": 20,
+   "line": "Last milestone: the school board.",
+   "start": 2989,
+   "frames": 84,
+   "inserts": []
+  },
+  {
+   "id": 21,
+   "line": "They voted to replace every one.",
+   "start": 3073,
+   "frames": 84,
+   "inserts": [],
+   "hold": 0.35
+  },
+  {
+   "id": 22,
+   "line": "Six thousand kids drink cleaner water now.",
+   "start": 3157,
+   "frames": 96,
+   "inserts": []
+  },
+  {
+   "id": 23,
+   "line": "I made the news. My parents framed it.",
+   "start": 3253,
+   "frames": 114,
+   "inserts": [],
+   "hold": 0.35
+  },
+  {
+   "id": 24,
+   "line": "And the kids who called me \"the transcript\"? They asked how I did it.",
+   "start": 3367,
+   "frames": 180,
+   "inserts": [],
+   "hold": 0.35
+  },
+  {
+   "id": 25,
+   "line": "Mentorable. Link in bio.",
+   "start": 3547,
+   "frames": 90,
+   "inserts": [],
+   "hold": 1.7
+  }
+ ],
+ "overlays": [
+  {
+   "kind": "tag",
+   "start": 127,
+   "frames": 46,
+   "title": "Priya",
+   "sub": "ISEF finalist"
+  },
+  {
+   "kind": "tag",
+   "start": 173,
+   "frames": 46,
+   "title": "Jake",
+   "sub": "three olympiad medals"
+  },
+  {
+   "kind": "tag",
+   "start": 219,
+   "frames": 46,
+   "title": "Ava",
+   "sub": "ICDC champion"
+  },
+  {
+   "kind": "tag",
+   "start": 961,
+   "frames": 144,
+   "title": "Quest",
+   "sub": "one goal, a few milestones, one small task a day"
+  },
+  {
+   "kind": "tag",
+   "start": 1525,
+   "frames": 216,
+   "title": "Agents",
+   "sub": "AI helpers, each with one job"
+  },
+  {
+   "kind": "tag",
+   "start": 1783,
+   "frames": 84,
+   "title": "Talon",
+   "sub": "finds internships, programs and scholarships, checked at the source"
+  },
+  {
+   "kind": "tag",
+   "start": 1981,
+   "frames": 108,
+   "title": "Poise",
+   "sub": "practice interviews, out loud"
+  },
+  {
+   "kind": "tag",
+   "start": 2239,
+   "frames": 102,
+   "title": "Beaker",
+   "sub": "helps you write to the right person"
+  },
+  {
+   "kind": "tally",
+   "start": 2755,
+   "frames": 138,
+   "title": "Day 46 \u00b7 9 schools \u00b7 212 fountains"
+  },
+  {
+   "kind": "endcard",
+   "start": 3574,
+   "frames": 63
+  },
+  {
+   "kind": "captionTop",
+   "start": 3253,
+   "frames": 57,
+   "note": "the news headline sits where captions usually go"
+  }
+ ]
+}

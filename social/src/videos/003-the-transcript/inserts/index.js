@@ -32,12 +32,15 @@ export const INSERTS = {
 /** The order they play in the story. */
 export const INSERT_ORDER = story.beats.flatMap((b) => b.inserts.map((i) => i.key));
 
-// The scenes are timed to these lengths; say so if story.json moves one.
+// The scenes are timed to these lengths. story.json (fitted to the voice)
+// may play one faster, and keeps the authored length as sceneFrames; say so
+// if that no longer matches the scene.
 for (const b of story.beats) {
   for (const i of b.inserts) {
+    const scene = i.sceneFrames ?? i.frames;
     if (!INSERTS[i.key]) console.warn(`[003 inserts] story.json has an insert "${i.key}" with no scene`);
-    else if (INSERTS[i.key].frames !== i.frames) {
-      console.warn(`[003 inserts] "${i.key}" is ${i.frames} frames in story.json but its scene is timed for ${INSERTS[i.key].frames}`);
+    else if (INSERTS[i.key].frames !== scene) {
+      console.warn(`[003 inserts] "${i.key}" is ${scene} frames in story.json but its scene is timed for ${INSERTS[i.key].frames}`);
     }
   }
 }

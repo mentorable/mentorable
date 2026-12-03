@@ -1,0 +1,1306 @@
+{
+ "take": "voice/liam_take.mp3",
+ "speed": 1.25,
+ "words": [
+  {
+   "text": "In",
+   "start": 4
+  },
+  {
+   "text": "this",
+   "start": 9
+  },
+  {
+   "text": "town,",
+   "start": 13
+  },
+  {
+   "text": "every",
+   "start": 30
+  },
+  {
+   "text": "high",
+   "start": 36
+  },
+  {
+   "text": "schooler",
+   "start": 40
+  },
+  {
+   "text": "has",
+   "start": 50
+  },
+  {
+   "text": "already",
+   "start": 57
+  },
+  {
+   "text": "won",
+   "start": 70
+  },
+  {
+   "text": "something.",
+   "start": 75
+  },
+  {
+   "text": null,
+   "start": 98
+  },
+  {
+   "text": "Priya:",
+   "start": 103
+  },
+  {
+   "text": "ISEF.",
+   "start": 121
+  },
+  {
+   "text": "Jake:",
+   "start": 143
+  },
+  {
+   "text": "three",
+   "start": 161
+  },
+  {
+   "text": "olympiads.",
+   "start": 166
+  },
+  {
+   "text": "Ava:",
+   "start": 191
+  },
+  {
+   "text": "ICDC.",
+   "start": 211
+  },
+  {
+   "text": null,
+   "start": 250
+  },
+  {
+   "text": "Me?",
+   "start": 256
+  },
+  {
+   "text": "Straight",
+   "start": 271
+  },
+  {
+   "text": "A's.",
+   "start": 279
+  },
+  {
+   "text": "Nothing",
+   "start": 294
+  },
+  {
+   "text": "else.",
+   "start": 302
+  },
+  {
+   "text": null,
+   "start": 317
+  },
+  {
+   "text": "At",
+   "start": 333
+  },
+  {
+   "text": "school",
+   "start": 336
+  },
+  {
+   "text": "I'm",
+   "start": 348
+  },
+  {
+   "text": "\"the",
+   "start": 358
+  },
+  {
+   "text": "transcript.\"",
+   "start": 363
+  },
+  {
+   "text": null,
+   "start": 388
+  },
+  {
+   "text": "At",
+   "start": 394
+  },
+  {
+   "text": "home",
+   "start": 397
+  },
+  {
+   "text": "I'm",
+   "start": 409
+  },
+  {
+   "text": "\"why",
+   "start": 420
+  },
+  {
+   "text": "can't",
+   "start": 426
+  },
+  {
+   "text": "you",
+   "start": 431
+  },
+  {
+   "text": "be",
+   "start": 434
+  },
+  {
+   "text": "more",
+   "start": 436
+  },
+  {
+   "text": "like",
+   "start": 442
+  },
+  {
+   "text": "Priya.\"",
+   "start": 445
+  },
+  {
+   "text": null,
+   "start": 464
+  },
+  {
+   "text": "I",
+   "start": 473
+  },
+  {
+   "text": "wasn't",
+   "start": 476
+  },
+  {
+   "text": "lazy.",
+   "start": 484
+  },
+  {
+   "text": "I",
+   "start": 505
+  },
+  {
+   "text": "was",
+   "start": 509
+  },
+  {
+   "text": "lost.",
+   "start": 513
+  },
+  {
+   "text": null,
+   "start": 539
+  },
+  {
+   "text": "Then",
+   "start": 555
+  },
+  {
+   "text": "I",
+   "start": 564
+  },
+  {
+   "text": "found",
+   "start": 571
+  },
+  {
+   "text": "Mentorable,",
+   "start": 576
+  },
+  {
+   "text": "an",
+   "start": 597
+  },
+  {
+   "text": "app",
+   "start": 602
+  },
+  {
+   "text": "that",
+   "start": 606
+  },
+  {
+   "text": "helps",
+   "start": 610
+  },
+  {
+   "text": "high",
+   "start": 616
+  },
+  {
+   "text": "schoolers",
+   "start": 620
+  },
+  {
+   "text": "get",
+   "start": 629
+  },
+  {
+   "text": "ready",
+   "start": 633
+  },
+  {
+   "text": "for",
+   "start": 639
+  },
+  {
+   "text": "college",
+   "start": 645
+  },
+  {
+   "text": "applications.",
+   "start": 656
+  },
+  {
+   "text": null,
+   "start": 673
+  },
+  {
+   "text": "You",
+   "start": 679
+  },
+  {
+   "text": "give",
+   "start": 682
+  },
+  {
+   "text": "it",
+   "start": 685
+  },
+  {
+   "text": "your",
+   "start": 688
+  },
+  {
+   "text": "grades,",
+   "start": 696
+  },
+  {
+   "text": "classes",
+   "start": 705
+  },
+  {
+   "text": "and",
+   "start": 717
+  },
+  {
+   "text": "activities.",
+   "start": 726
+  },
+  {
+   "text": "Its",
+   "start": 740
+  },
+  {
+   "text": "Quest",
+   "start": 746
+  },
+  {
+   "text": "turns",
+   "start": 757
+  },
+  {
+   "text": "one",
+   "start": 767
+  },
+  {
+   "text": "goal",
+   "start": 773
+  },
+  {
+   "text": "into",
+   "start": 780
+  },
+  {
+   "text": "milestones,",
+   "start": 788
+  },
+  {
+   "text": "with",
+   "start": 809
+  },
+  {
+   "text": "one",
+   "start": 813
+  },
+  {
+   "text": "small",
+   "start": 819
+  },
+  {
+   "text": "task",
+   "start": 826
+  },
+  {
+   "text": "a",
+   "start": 833
+  },
+  {
+   "text": "day.",
+   "start": 836
+  },
+  {
+   "text": null,
+   "start": 849
+  },
+  {
+   "text": "My",
+   "start": 855
+  },
+  {
+   "text": "goal:",
+   "start": 861
+  },
+  {
+   "text": "find",
+   "start": 877
+  },
+  {
+   "text": "out",
+   "start": 881
+  },
+  {
+   "text": "why",
+   "start": 885
+  },
+  {
+   "text": "the",
+   "start": 888
+  },
+  {
+   "text": "fountain",
+   "start": 893
+  },
+  {
+   "text": "water",
+   "start": 901
+  },
+  {
+   "text": "at",
+   "start": 906
+  },
+  {
+   "text": "school",
+   "start": 910
+  },
+  {
+   "text": "tastes",
+   "start": 920
+  },
+  {
+   "text": "like",
+   "start": 926
+  },
+  {
+   "text": "metal.",
+   "start": 931
+  },
+  {
+   "text": null,
+   "start": 952
+  },
+  {
+   "text": "It",
+   "start": 963
+  },
+  {
+   "text": "asked",
+   "start": 966
+  },
+  {
+   "text": "me",
+   "start": 970
+  },
+  {
+   "text": "a",
+   "start": 973
+  },
+  {
+   "text": "few",
+   "start": 975
+  },
+  {
+   "text": "questions,",
+   "start": 980
+  },
+  {
+   "text": "then",
+   "start": 996
+  },
+  {
+   "text": "made",
+   "start": 1001
+  },
+  {
+   "text": "the",
+   "start": 1004
+  },
+  {
+   "text": "plan:",
+   "start": 1007
+  },
+  {
+   "text": "test",
+   "start": 1026
+  },
+  {
+   "text": "every",
+   "start": 1032
+  },
+  {
+   "text": "fountain",
+   "start": 1043
+  },
+  {
+   "text": "in",
+   "start": 1053
+  },
+  {
+   "text": "my",
+   "start": 1055
+  },
+  {
+   "text": "district.",
+   "start": 1059
+  },
+  {
+   "text": null,
+   "start": 1083
+  },
+  {
+   "text": "Step",
+   "start": 1111
+  },
+  {
+   "text": "one:",
+   "start": 1118
+  },
+  {
+   "text": "learn",
+   "start": 1132
+  },
+  {
+   "text": "to",
+   "start": 1137
+  },
+  {
+   "text": "test",
+   "start": 1141
+  },
+  {
+   "text": "water.",
+   "start": 1149
+  },
+  {
+   "text": "That's",
+   "start": 1168
+  },
+  {
+   "text": "where",
+   "start": 1175
+  },
+  {
+   "text": "Mentorable's",
+   "start": 1177
+  },
+  {
+   "text": "agents",
+   "start": 1196
+  },
+  {
+   "text": "came",
+   "start": 1204
+  },
+  {
+   "text": "in,",
+   "start": 1209
+  },
+  {
+   "text": "AI",
+   "start": 1220
+  },
+  {
+   "text": "helpers",
+   "start": 1228
+  },
+  {
+   "text": "that",
+   "start": 1237
+  },
+  {
+   "text": "each",
+   "start": 1244
+  },
+  {
+   "text": "do",
+   "start": 1249
+  },
+  {
+   "text": "one",
+   "start": 1255
+  },
+  {
+   "text": "job.",
+   "start": 1260
+  },
+  {
+   "text": null,
+   "start": 1279
+  },
+  {
+   "text": "Talon,",
+   "start": 1285
+  },
+  {
+   "text": "the",
+   "start": 1297
+  },
+  {
+   "text": "opportunity",
+   "start": 1300
+  },
+  {
+   "text": "hawk,",
+   "start": 1313
+  },
+  {
+   "text": "found",
+   "start": 1327
+  },
+  {
+   "text": "me",
+   "start": 1331
+  },
+  {
+   "text": "an",
+   "start": 1334
+  },
+  {
+   "text": "internship",
+   "start": 1336
+  },
+  {
+   "text": "at",
+   "start": 1350
+  },
+  {
+   "text": "a",
+   "start": 1352
+  },
+  {
+   "text": "water",
+   "start": 1354
+  },
+  {
+   "text": "lab,",
+   "start": 1361
+  },
+  {
+   "text": "and",
+   "start": 1371
+  },
+  {
+   "text": "checked",
+   "start": 1376
+  },
+  {
+   "text": "it",
+   "start": 1381
+  },
+  {
+   "text": "on",
+   "start": 1383
+  },
+  {
+   "text": "the",
+   "start": 1385
+  },
+  {
+   "text": "lab's",
+   "start": 1389
+  },
+  {
+   "text": "own",
+   "start": 1396
+  },
+  {
+   "text": "site.",
+   "start": 1400
+  },
+  {
+   "text": null,
+   "start": 1423
+  },
+  {
+   "text": "Poise,",
+   "start": 1440
+  },
+  {
+   "text": "the",
+   "start": 1452
+  },
+  {
+   "text": "interview",
+   "start": 1455
+  },
+  {
+   "text": "heron,",
+   "start": 1465
+  },
+  {
+   "text": "ran",
+   "start": 1481
+  },
+  {
+   "text": "practice",
+   "start": 1486
+  },
+  {
+   "text": "interviews",
+   "start": 1495
+  },
+  {
+   "text": "with",
+   "start": 1507
+  },
+  {
+   "text": "me,",
+   "start": 1511
+  },
+  {
+   "text": "out",
+   "start": 1520
+  },
+  {
+   "text": "loud,",
+   "start": 1524
+  },
+  {
+   "text": "and",
+   "start": 1536
+  },
+  {
+   "text": "told",
+   "start": 1538
+  },
+  {
+   "text": "me",
+   "start": 1543
+  },
+  {
+   "text": "what",
+   "start": 1547
+  },
+  {
+   "text": "worked.",
+   "start": 1553
+  },
+  {
+   "text": null,
+   "start": 1572
+  },
+  {
+   "text": "I",
+   "start": 1577
+  },
+  {
+   "text": "got",
+   "start": 1581
+  },
+  {
+   "text": "in.",
+   "start": 1587
+  },
+  {
+   "text": null,
+   "start": 1602
+  },
+  {
+   "text": "Then",
+   "start": 1618
+  },
+  {
+   "text": "Beaker,",
+   "start": 1627
+  },
+  {
+   "text": "the",
+   "start": 1640
+  },
+  {
+   "text": "outreach",
+   "start": 1643
+  },
+  {
+   "text": "pelican,",
+   "start": 1652
+  },
+  {
+   "text": "read",
+   "start": 1668
+  },
+  {
+   "text": "up",
+   "start": 1673
+  },
+  {
+   "text": "on",
+   "start": 1676
+  },
+  {
+   "text": "our",
+   "start": 1679
+  },
+  {
+   "text": "district's",
+   "start": 1685
+  },
+  {
+   "text": "facilities",
+   "start": 1693
+  },
+  {
+   "text": "director",
+   "start": 1710
+  },
+  {
+   "text": "and",
+   "start": 1717
+  },
+  {
+   "text": "helped",
+   "start": 1721
+  },
+  {
+   "text": "me",
+   "start": 1725
+  },
+  {
+   "text": "email",
+   "start": 1729
+  },
+  {
+   "text": "her.",
+   "start": 1738
+  },
+  {
+   "text": null,
+   "start": 1754
+  },
+  {
+   "text": "I",
+   "start": 1759
+  },
+  {
+   "text": "hit",
+   "start": 1762
+  },
+  {
+   "text": "send.",
+   "start": 1766
+  },
+  {
+   "text": "She",
+   "start": 1785
+  },
+  {
+   "text": "said",
+   "start": 1790
+  },
+  {
+   "text": "yes.",
+   "start": 1797
+  },
+  {
+   "text": null,
+   "start": 1820
+  },
+  {
+   "text": "In",
+   "start": 1836
+  },
+  {
+   "text": "this",
+   "start": 1841
+  },
+  {
+   "text": "town,",
+   "start": 1845
+  },
+  {
+   "text": "everybody",
+   "start": 1861
+  },
+  {
+   "text": "went",
+   "start": 1872
+  },
+  {
+   "text": "out",
+   "start": 1876
+  },
+  {
+   "text": "partying.",
+   "start": 1881
+  },
+  {
+   "text": "Except",
+   "start": 1903
+  },
+  {
+   "text": "me.",
+   "start": 1909
+  },
+  {
+   "text": "I",
+   "start": 1922
+  },
+  {
+   "text": "had",
+   "start": 1925
+  },
+  {
+   "text": "a",
+   "start": 1927
+  },
+  {
+   "text": "streak",
+   "start": 1930
+  },
+  {
+   "text": "to",
+   "start": 1937
+  },
+  {
+   "text": "keep.",
+   "start": 1942
+  },
+  {
+   "text": null,
+   "start": 1962
+  },
+  {
+   "text": "Forty-six",
+   "start": 1970
+  },
+  {
+   "text": "days.",
+   "start": 1985
+  },
+  {
+   "text": "Nine",
+   "start": 2005
+  },
+  {
+   "text": "schools.",
+   "start": 2010
+  },
+  {
+   "text": "Two",
+   "start": 2029
+  },
+  {
+   "text": "hundred",
+   "start": 2035
+  },
+  {
+   "text": "and",
+   "start": 2043
+  },
+  {
+   "text": "twelve",
+   "start": 2049
+  },
+  {
+   "text": "fountains.",
+   "start": 2058
+  },
+  {
+   "text": null,
+   "start": 2085
+  },
+  {
+   "text": "Thirty-one",
+   "start": 2090
+  },
+  {
+   "text": "had",
+   "start": 2103
+  },
+  {
+   "text": "too",
+   "start": 2109
+  },
+  {
+   "text": "much",
+   "start": 2113
+  },
+  {
+   "text": "lead.",
+   "start": 2118
+  },
+  {
+   "text": null,
+   "start": 2143
+  },
+  {
+   "text": "Last",
+   "start": 2159
+  },
+  {
+   "text": "milestone:",
+   "start": 2163
+  },
+  {
+   "text": "the",
+   "start": 2184
+  },
+  {
+   "text": "school",
+   "start": 2186
+  },
+  {
+   "text": "board.",
+   "start": 2194
+  },
+  {
+   "text": null,
+   "start": 2215
+  },
+  {
+   "text": "They",
+   "start": 2221
+  },
+  {
+   "text": "voted",
+   "start": 2225
+  },
+  {
+   "text": "to",
+   "start": 2233
+  },
+  {
+   "text": "replace",
+   "start": 2236
+  },
+  {
+   "text": "every",
+   "start": 2249
+  },
+  {
+   "text": "one.",
+   "start": 2261
+  },
+  {
+   "text": null,
+   "start": 2284
+  },
+  {
+   "text": "Six",
+   "start": 2300
+  },
+  {
+   "text": "thousand",
+   "start": 2309
+  },
+  {
+   "text": "kids",
+   "start": 2321
+  },
+  {
+   "text": "drink",
+   "start": 2328
+  },
+  {
+   "text": "cleaner",
+   "start": 2335
+  },
+  {
+   "text": "water",
+   "start": 2342
+  },
+  {
+   "text": "now.",
+   "start": 2350
+  },
+  {
+   "text": null,
+   "start": 2369
+  },
+  {
+   "text": "I",
+   "start": 2374
+  },
+  {
+   "text": "made",
+   "start": 2377
+  },
+  {
+   "text": "the",
+   "start": 2381
+  },
+  {
+   "text": "news.",
+   "start": 2388
+  },
+  {
+   "text": "My",
+   "start": 2400
+  },
+  {
+   "text": "parents",
+   "start": 2404
+  },
+  {
+   "text": "framed",
+   "start": 2414
+  },
+  {
+   "text": "it.",
+   "start": 2422
+  },
+  {
+   "text": null,
+   "start": 2439
+  },
+  {
+   "text": "And",
+   "start": 2455
+  },
+  {
+   "text": "the",
+   "start": 2457
+  },
+  {
+   "text": "kids",
+   "start": 2462
+  },
+  {
+   "text": "who",
+   "start": 2466
+  },
+  {
+   "text": "called",
+   "start": 2469
+  },
+  {
+   "text": "me",
+   "start": 2474
+  },
+  {
+   "text": "\"the",
+   "start": 2481
+  },
+  {
+   "text": "transcript\"?",
+   "start": 2484
+  },
+  {
+   "text": "They",
+   "start": 2509
+  },
+  {
+   "text": "asked",
+   "start": 2513
+  },
+  {
+   "text": "how",
+   "start": 2519
+  },
+  {
+   "text": "I",
+   "start": 2524
+  },
+  {
+   "text": "did",
+   "start": 2527
+  },
+  {
+   "text": "it.",
+   "start": 2530
+  },
+  {
+   "text": null,
+   "start": 2551
+  },
+  {
+   "text": "Mentorable.",
+   "start": 2567
+  },
+  {
+   "text": "Link",
+   "start": 2590
+  },
+  {
+   "text": "in",
+   "start": 2593
+  },
+  {
+   "text": "bio.",
+   "start": 2596
+  },
+  {
+   "text": null,
+   "start": 2617
+  }
+ ],
+ "clips": [
+  {
+   "beat": 1,
+   "at": 0.12,
+   "from": 0.0,
+   "to": 3.6
+  },
+  {
+   "beat": 2,
+   "at": 3.42,
+   "from": 3.84,
+   "to": 9.68
+  },
+  {
+   "beat": 3,
+   "at": 8.52,
+   "from": 9.92,
+   "to": 12.16
+  },
+  {
+   "beat": 4,
+   "at": 11.087,
+   "from": 12.56,
+   "to": 14.56
+  },
+  {
+   "beat": 5,
+   "at": 13.12,
+   "from": 14.8,
+   "to": 17.44
+  },
+  {
+   "beat": 6,
+   "at": 15.753,
+   "from": 17.92,
+   "to": 20.36
+  },
+  {
+   "beat": 7,
+   "at": 18.487,
+   "from": 20.64,
+   "to": 25.28
+  },
+  {
+   "beat": 8,
+   "at": 22.62,
+   "from": 25.6,
+   "to": 32.4
+  },
+  {
+   "beat": 9,
+   "at": 28.487,
+   "from": 32.8,
+   "to": 36.56
+  },
+  {
+   "beat": 10,
+   "at": 32.087,
+   "from": 36.8,
+   "to": 41.52
+  },
+  {
+   "beat": 11,
+   "at": 37.02,
+   "from": 41.76,
+   "to": 48.48
+  },
+  {
+   "beat": 12,
+   "at": 42.82,
+   "from": 48.64,
+   "to": 54.08
+  },
+  {
+   "beat": 13,
+   "at": 47.987,
+   "from": 54.16,
+   "to": 59.36
+  },
+  {
+   "beat": 14,
+   "at": 52.553,
+   "from": 59.44,
+   "to": 60.2
+  },
+  {
+   "beat": 15,
+   "at": 53.92,
+   "from": 60.4,
+   "to": 65.76
+  },
+  {
+   "beat": 16,
+   "at": 58.62,
+   "from": 65.84,
+   "to": 68.08
+  },
+  {
+   "beat": 17,
+   "at": 61.187,
+   "from": 68.32,
+   "to": 73.28
+  },
+  {
+   "beat": 18,
+   "at": 65.653,
+   "from": 73.36,
+   "to": 77.84
+  },
+  {
+   "beat": 19,
+   "at": 69.653,
+   "from": 77.92,
+   "to": 79.84
+  },
+  {
+   "beat": 20,
+   "at": 71.953,
+   "from": 79.96,
+   "to": 82.0
+  },
+  {
+   "beat": 21,
+   "at": 74.02,
+   "from": 82.08,
+   "to": 84.4
+  },
+  {
+   "beat": 22,
+   "at": 76.653,
+   "from": 84.48,
+   "to": 87.04
+  },
+  {
+   "beat": 23,
+   "at": 79.12,
+   "from": 87.12,
+   "to": 89.547
+  },
+  {
+   "beat": 24,
+   "at": 81.82,
+   "from": 89.573,
+   "to": 93.28
+  },
+  {
+   "beat": 25,
+   "at": 85.553,
+   "from": 93.32,
+   "to": 95.12
+  }
+ ]
+}

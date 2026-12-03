@@ -1,7 +1,9 @@
 """Story 003, "The transcript": every beat of SCRIPT.md, staged in Blender.
 
-Timing comes from story.json (shared with the Remotion overlay), so re-timing
-to the recorded voice means editing that file, not this one. Frames that an
+Timing comes from story.json (shared with the Remotion overlay). Times here are
+in the authored seconds of story.authored.json; scripts/fit_voice.py fits the
+beats to the recorded voice and writes story.json with a `map` per beat, which
+F() follows, so re-timing never means editing this file. Frames that an
 app-screen insert covers are still rendered, but nobody sees them.
 
 Run from social/town:
@@ -33,9 +35,20 @@ TOTAL = STORY["totalFrames"]
 FPS = STORY["fps"]
 
 
+def remap(knots, x):
+    """Authored frame offset in a beat -> fitted offset (piecewise linear)."""
+    if not knots:
+        return x
+    for (x0, y0), (x1, y1) in zip(knots, knots[1:]):
+        if x <= x1:
+            return y0 + (x - x0) * (y1 - y0) / (x1 - x0) if x1 > x0 else y0
+    (x0, y0), (x1, y1) = knots[-2], knots[-1]
+    return y1 + (x - x1) * (y1 - y0) / (x1 - x0)
+
+
 def F(n, sec=0.0):
-    """The frame `sec` seconds into beat n."""
-    return BEAT[n]["start"] + round(sec * FPS)
+    """The frame `sec` authored seconds into beat n, on the fitted timeline."""
+    return BEAT[n]["start"] + round(remap(BEAT[n].get("map"), sec * FPS))
 
 
 def END(n):
