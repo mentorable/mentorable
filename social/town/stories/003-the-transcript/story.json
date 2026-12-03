@@ -2,13 +2,13 @@
  "fps": 30,
  "width": 1080,
  "height": 1920,
- "totalFrames": 2304,
+ "totalFrames": 2523,
  "beats": [
   {
    "id": 1,
    "line": "In this town, every high schooler has already won something.",
    "start": 1,
-   "frames": 85,
+   "frames": 94,
    "map": [
     [
      0,
@@ -16,7 +16,7 @@
     ],
     [
      126,
-     85.0
+     94.0
     ]
    ],
    "inserts": []
@@ -24,8 +24,8 @@
   {
    "id": 2,
    "line": "Priya: ISEF. Jake: three olympiads. Ava: ICDC.",
-   "start": 86,
-   "frames": 139,
+   "start": 95,
+   "frames": 153,
    "map": [
     [
      0,
@@ -33,7 +33,7 @@
     ],
     [
      138,
-     139.0
+     153.0
     ]
    ],
    "inserts": []
@@ -41,8 +41,8 @@
   {
    "id": 3,
    "line": "Me? Straight A's. Nothing else.",
-   "start": 225,
-   "frames": 65,
+   "start": 248,
+   "frames": 71,
    "map": [
     [
      0,
@@ -50,7 +50,7 @@
     ],
     [
      90,
-     65.0
+     71.0
     ]
    ],
    "inserts": []
@@ -58,41 +58,7 @@
   {
    "id": 4,
    "line": "At school I'm \"the transcript.\"",
-   "start": 290,
-   "frames": 53,
-   "map": [
-    [
-     0,
-     0.0
-    ],
-    [
-     78,
-     53.0
-    ]
-   ],
-   "inserts": []
-  },
-  {
-   "id": 5,
-   "line": "At home I'm \"why can't you be more like Priya.\"",
-   "start": 343,
-   "frames": 72,
-   "map": [
-    [
-     0,
-     0.0
-    ],
-    [
-     126,
-     72.0
-    ]
-   ],
-   "inserts": []
-  },
-  {
-   "id": 6,
-   "line": "I wasn't lazy. I was lost.",
-   "start": 415,
+   "start": 319,
    "frames": 59,
    "map": [
     [
@@ -100,8 +66,42 @@
      0.0
     ],
     [
-     96,
+     78,
      59.0
+    ]
+   ],
+   "inserts": []
+  },
+  {
+   "id": 5,
+   "line": "At home I'm \"why can't you be more like Priya.\"",
+   "start": 378,
+   "frames": 75,
+   "map": [
+    [
+     0,
+     0.0
+    ],
+    [
+     126,
+     75.0
+    ]
+   ],
+   "inserts": []
+  },
+  {
+   "id": 6,
+   "line": "I wasn't lazy. I was lost.",
+   "start": 453,
+   "frames": 69,
+   "map": [
+    [
+     0,
+     0.0
+    ],
+    [
+     96,
+     69.0
     ]
    ],
    "inserts": []
@@ -109,8 +109,8 @@
   {
    "id": 7,
    "line": "Then I found Mentorable, an app that helps high schoolers get ready for college applications.",
-   "start": 474,
-   "frames": 116,
+   "start": 522,
+   "frames": 128,
    "map": [
     [
      0,
@@ -118,18 +118,18 @@
     ],
     [
      60,
-     37.419
+     41.29
     ],
     [
      186,
-     116.0
+     128.0
     ]
    ],
    "inserts": [
     {
      "key": "intro",
-     "start": 511,
-     "frames": 79,
+     "start": 563,
+     "frames": 87,
      "sceneFrames": 126
     }
    ]
@@ -137,8 +137,8 @@
   {
    "id": 8,
    "line": "You give it your grades, classes and activities. Its Quest turns one goal into milestones, with one small task a day.",
-   "start": 590,
-   "frames": 169,
+   "start": 650,
+   "frames": 185,
    "map": [
     [
      0,
@@ -146,24 +146,24 @@
     ],
     [
      120,
-     76.818
+     84.091
     ],
     [
      264,
-     169.0
+     185.0
     ]
    ],
    "inserts": [
     {
      "key": "record",
-     "start": 590,
-     "frames": 77,
+     "start": 650,
+     "frames": 84,
      "sceneFrames": 120
     },
     {
      "key": "questSetup",
-     "start": 667,
-     "frames": 92,
+     "start": 734,
+     "frames": 101,
      "sceneFrames": 144
     }
    ]
@@ -171,8 +171,8 @@
   {
    "id": 9,
    "line": "My goal: find out why the fountain water at school tastes like metal.",
-   "start": 759,
-   "frames": 95,
+   "start": 835,
+   "frames": 99,
    "map": [
     [
      0,
@@ -180,18 +180,18 @@
     ],
     [
      84,
-     48.0
+     49.5
     ],
     [
      168,
-     95.0
+     99.0
     ]
    ],
    "inserts": [
     {
      "key": "questGoal",
-     "start": 807,
-     "frames": 47,
+     "start": 885,
+     "frames": 49,
      "sceneFrames": 84
     }
    ]
@@ -199,7 +199,7 @@
   {
    "id": 10,
    "line": "It asked me a few questions, then made the plan: test every fountain in my district.",
-   "start": 854,
+   "start": 934,
    "frames": 124,
    "map": [
     [
@@ -218,13 +218,13 @@
    "inserts": [
     {
      "key": "questTalk",
-     "start": 854,
+     "start": 934,
      "frames": 54,
      "sceneFrames": 96
     },
     {
      "key": "questPlan",
-     "start": 908,
+     "start": 988,
      "frames": 70,
      "sceneFrames": 126
     }
@@ -233,8 +233,8 @@
   {
    "id": 11,
    "line": "Step one: learn to test water. That's where Mentorable's agents came in, AI helpers that each do one job.",
-   "start": 978,
-   "frames": 150,
+   "start": 1058,
+   "frames": 177,
    "map": [
     [
      0,
@@ -242,18 +242,18 @@
     ],
     [
      72,
-     43.902
+     51.805
     ],
     [
      246,
-     150.0
+     177.0
     ]
    ],
    "inserts": [
     {
      "key": "agentsHub",
-     "start": 1022,
-     "frames": 106,
+     "start": 1110,
+     "frames": 125,
      "sceneFrames": 174
     }
    ]
@@ -261,8 +261,8 @@
   {
    "id": 12,
    "line": "Talon, the opportunity hawk, found me an internship at a water lab, and checked it on the lab's own site.",
-   "start": 1128,
-   "frames": 136,
+   "start": 1235,
+   "frames": 142,
    "map": [
     [
      0,
@@ -270,18 +270,18 @@
     ],
     [
      126,
-     72.0
+     74.55
     ],
     [
      240,
-     136.0
+     142.0
     ]
    ],
    "inserts": [
     {
      "key": "talonListing",
-     "start": 1200,
-     "frames": 64,
+     "start": 1310,
+     "frames": 67,
      "sceneFrames": 114
     }
    ]
@@ -289,8 +289,8 @@
   {
    "id": 13,
    "line": "Poise, the interview heron, ran practice interviews with me, out loud, and told me what worked.",
-   "start": 1264,
-   "frames": 120,
+   "start": 1377,
+   "frames": 138,
    "map": [
     [
      0,
@@ -298,18 +298,18 @@
     ],
     [
      108,
-     65.455
+     75.273
     ],
     [
      198,
-     120.0
+     138.0
     ]
    ],
    "inserts": [
     {
      "key": "poiseReport",
-     "start": 1329,
-     "frames": 55,
+     "start": 1452,
+     "frames": 63,
      "sceneFrames": 90
     }
    ]
@@ -317,7 +317,7 @@
   {
    "id": 14,
    "line": "I got in.",
-   "start": 1384,
+   "start": 1515,
    "frames": 35,
    "map": [
     [
@@ -334,8 +334,8 @@
   {
    "id": 15,
    "line": "Then Beaker, the outreach pelican, read up on our district's facilities director and helped me email her.",
-   "start": 1419,
-   "frames": 119,
+   "start": 1550,
+   "frames": 135,
    "map": [
     [
      0,
@@ -343,18 +343,18 @@
     ],
     [
      102,
-     58.286
+     65.571
     ],
     [
      210,
-     119.0
+     135.0
     ]
    ],
    "inserts": [
     {
      "key": "beakerDraft",
-     "start": 1477,
-     "frames": 61,
+     "start": 1616,
+     "frames": 69,
      "sceneFrames": 108
     }
    ]
@@ -362,8 +362,8 @@
   {
    "id": 16,
    "line": "I hit send. She said yes.",
-   "start": 1538,
-   "frames": 61,
+   "start": 1685,
+   "frames": 67,
    "map": [
     [
      0,
@@ -371,7 +371,7 @@
     ],
     [
      96,
-     61.0
+     67.0
     ]
    ],
    "inserts": []
@@ -379,8 +379,8 @@
   {
    "id": 17,
    "line": "In this town, everybody went out partying. Except me. I had a streak to keep.",
-   "start": 1599,
-   "frames": 119,
+   "start": 1752,
+   "frames": 128,
    "map": [
     [
      0,
@@ -388,18 +388,18 @@
     ],
     [
      144,
-     82.286
+     87.771
     ],
     [
      210,
-     119.0
+     128.0
     ]
    ],
    "inserts": [
     {
      "key": "questStreak",
-     "start": 1681,
-     "frames": 37,
+     "start": 1840,
+     "frames": 40,
      "sceneFrames": 66
     }
    ]
@@ -407,8 +407,8 @@
   {
    "id": 18,
    "line": "Forty-six days. Nine schools. Two hundred and twelve fountains.",
-   "start": 1718,
-   "frames": 106,
+   "start": 1880,
+   "frames": 119,
    "map": [
     [
      0,
@@ -416,7 +416,7 @@
     ],
     [
      138,
-     106.0
+     119.0
     ]
    ],
    "inserts": []
@@ -424,8 +424,8 @@
   {
    "id": 19,
    "line": "Thirty-one had too much lead.",
-   "start": 1824,
-   "frames": 55,
+   "start": 1999,
+   "frames": 59,
    "map": [
     [
      0,
@@ -433,7 +433,7 @@
     ],
     [
      96,
-     55.0
+     59.0
     ]
    ],
    "inserts": []
@@ -441,8 +441,8 @@
   {
    "id": 20,
    "line": "Last milestone: the school board.",
-   "start": 1879,
-   "frames": 48,
+   "start": 2058,
+   "frames": 56,
    "map": [
     [
      0,
@@ -450,7 +450,7 @@
     ],
     [
      84,
-     48.0
+     56.0
     ]
    ],
    "inserts": []
@@ -458,8 +458,8 @@
   {
    "id": 21,
    "line": "They voted to replace every one.",
-   "start": 1927,
-   "frames": 63,
+   "start": 2114,
+   "frames": 69,
    "map": [
     [
      0,
@@ -467,7 +467,7 @@
     ],
     [
      84,
-     63.0
+     69.0
     ]
    ],
    "inserts": []
@@ -475,8 +475,8 @@
   {
    "id": 22,
    "line": "Six thousand kids drink cleaner water now.",
-   "start": 1990,
-   "frames": 64,
+   "start": 2183,
+   "frames": 71,
    "map": [
     [
      0,
@@ -484,7 +484,7 @@
     ],
     [
      96,
-     64.0
+     71.0
     ]
    ],
    "inserts": []
@@ -492,8 +492,8 @@
   {
    "id": 23,
    "line": "I made the news. My parents framed it.",
-   "start": 2054,
-   "frames": 66,
+   "start": 2254,
+   "frames": 70,
    "map": [
     [
      0,
@@ -501,7 +501,7 @@
     ],
     [
      114,
-     66.0
+     70.0
     ]
    ],
    "inserts": []
@@ -509,7 +509,7 @@
   {
    "id": 24,
    "line": "And the kids who called me \"the transcript\"? They asked how I did it.",
-   "start": 2120,
+   "start": 2324,
    "frames": 103,
    "map": [
     [
@@ -526,8 +526,8 @@
   {
    "id": 25,
    "line": "Mentorable. Link in bio.",
-   "start": 2223,
-   "frames": 82,
+   "start": 2427,
+   "frames": 97,
    "map": [
     [
      0,
@@ -535,7 +535,7 @@
     ],
     [
      90,
-     82.0
+     97.0
     ]
    ],
    "inserts": []
@@ -544,88 +544,88 @@
  "overlays": [
   {
    "kind": "tag",
-   "start": 87,
-   "frames": 40,
+   "start": 96,
+   "frames": 44,
    "title": "Priya",
    "sub": "ISEF finalist"
   },
   {
    "kind": "tag",
-   "start": 127,
-   "frames": 48,
+   "start": 140,
+   "frames": 52,
    "title": "Jake",
    "sub": "three olympiad medals"
   },
   {
    "kind": "tag",
-   "start": 175,
-   "frames": 50,
+   "start": 192,
+   "frames": 56,
    "title": "Ava",
    "sub": "ICDC champion"
   },
   {
    "kind": "tag",
-   "start": 658,
-   "frames": 101,
+   "start": 724,
+   "frames": 111,
    "title": "Quest",
    "sub": "one goal, a few milestones, one small task a day"
   },
   {
    "kind": "tag",
-   "start": 1052,
-   "frames": 76,
+   "start": 1150,
+   "frames": 85,
    "title": "Agents",
    "sub": "AI helpers, each with one job"
   },
   {
    "kind": "tag",
-   "start": 1129,
-   "frames": 71,
+   "start": 1235,
+   "frames": 75,
    "title": "Talon",
    "sub": "finds internships, programs and scholarships, checked at the source"
   },
   {
    "kind": "tag",
-   "start": 1258,
-   "frames": 71,
+   "start": 1378,
+   "frames": 74,
    "title": "Poise",
    "sub": "practice interviews, out loud"
   },
   {
    "kind": "tag",
-   "start": 1419,
-   "frames": 58,
+   "start": 1555,
+   "frames": 61,
    "title": "Beaker",
    "sub": "helps you write to the right person"
   },
   {
    "kind": "tally",
-   "start": 1718,
-   "frames": 106,
+   "start": 1880,
+   "frames": 119,
    "title": "Day 46 \u00b7 9 schools \u00b7 212 fountains"
   },
   {
    "kind": "endcard",
-   "start": 2248,
-   "frames": 57
+   "start": 2456,
+   "frames": 68
   },
   {
    "kind": "captionTop",
-   "start": 2054,
-   "frames": 33,
+   "start": 2254,
+   "frames": 35,
    "note": "the news headline sits where captions usually go"
   },
   {
    "kind": "captionTop",
-   "start": 1128,
-   "frames": 72,
+   "start": 1235,
+   "frames": 75,
    "note": "the lab's sign sits where captions usually go"
   }
  ],
  "fitted": {
   "take": "voice/liam_take.mp3",
-  "speed": 1.25,
-  "gap": 0.16,
+  "speed": 1.15,
+  "gap": 0.22,
   "lead": 0.08,
   "jcut": 0.4
  }

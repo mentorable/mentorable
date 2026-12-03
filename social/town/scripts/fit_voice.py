@@ -146,8 +146,8 @@ def main():
     p.add_argument("story_dir")
     p.add_argument("--take", required=True, help="the narration take, relative to the story dir")
     p.add_argument("--words", required=True, help="its word timings (JSON), relative to the story dir")
-    p.add_argument("--speed", type=float, default=1.25)
-    p.add_argument("--gap", type=float, default=0.16, help="seconds of silence between lines, before `hold`")
+    p.add_argument("--speed", type=float, default=1.15)
+    p.add_argument("--gap", type=float, default=0.22, help="seconds of silence between lines, before `hold`")
     p.add_argument("--lead", type=float, default=0.08, help="seconds of picture before a line starts")
     p.add_argument("--jcut", type=float, default=0.4,
                    help="how early a line may start over the previous beat's picture when that beat needs the time")

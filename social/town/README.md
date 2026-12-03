@@ -77,39 +77,50 @@ the interpolation preference for keys added from Python, which is why
    the trend's voice. Transcribe it with Scribe on the same flow for per-word
    timings. Keep both in the story's `voice/` folder.
 2. **Fit the timing to it.** The trend plays the voice sped up (1.1 to 1.4
-   times); 1.25 is the default.
+   times). Story 003 uses 1.15 with 0.22 s between lines, the defaults (1.25
+   with 0.16 s read as too fast).
 
    ```bash
    python3 scripts/fit_voice.py stories/003-the-transcript --take voice/liam_take.mp3 \
-       --words voice/liam_words.json --speed 1.25 --audio ../public/town/story003_voice.m4a
+       --words voice/liam_words.json --audio ../public/town/story003_voice.m4a
    ```
 
    The voice goes first: each line cut out of the take inside the real
    silence around it (word stamps are a tenth of a second off, and cutting by
-   them clipped a sliver of the next line on), then line after line 0.16 s
+   them clipped a sliver of the next line on), then line after line `--gap`
    apart, plus the beat's `hold` after punchlines. Each beat's picture runs
    from just before its line to just before the next. Film plays at most 1.75
    times and an app screen at most 1.8 times faster; a beat that still needs
-   more time lets the next line start up to 0.4 s before the cut. It writes `story.json` (with a `map` per beat,
-   which `build.py`'s `F()` follows), `voice.json` (each caption word's frame)
-   and the narration track. A new speed is one re-run, but the film has to be
-   rendered again.
-3. **Render the film.**
+   more time lets the next line start up to 0.4 s before the cut. It writes
+   `story.json` (with a `map` per beat, which `build.py`'s `F()` follows),
+   `voice.json` (each caption word's frame) and the narration track.
+3. **Render the film** (only when the staging changes; see step 4).
 
    ```bash
    ./render.sh stories/003-the-transcript/build.py --stills 400,1600 --scale 25 --samples 8   # check beats
    ./render.sh stories/003-the-transcript/build.py --samples 20 --save
    ```
 
-   `--skip` takes frames nobody sees (they render black, instantly); app
-   screens now play on the phone in the shot, so nothing is skipped by
-   default. The MP4 goes to `out/story003/`; copy it to
-   `social/public/town/story003.mp4`.
-   The build also writes `phone_track.json`: for every frame of an app
-   screen, the four corners of the phone screen in his hands, in frame
-   pixels. Those shots are his view of the phone (`sets.phone` has the app
-   screens' 374:662 proportions).
-4. **Assemble** `Story003` in Remotion: captions, tags, the app screens
+   The MP4 goes to `out/story003/`, with `render.json` beside it: the timing
+   it was rendered at and, for every frame of an app screen, the four corners
+   of the phone screen in his hands (those shots are his view of the phone;
+   `sets.phone` has the app screens' 374:662 proportions). `--skip` takes
+   frames nobody sees (they render black, instantly). On battery, macOS
+   slows the GPU about ten times: render plugged in.
+4. **Fit the footage to the timing** (seconds, no Blender):
+
+   ```bash
+   python3 scripts/retime_film.py stories/003-the-transcript \
+       --film out/story003/story003.mp4 --out ../public/town/story003.mp4
+   ```
+
+   Each new frame shows the authored moment it stands for, so after a new
+   voice fit the footage plays a little slower or faster per beat, blending
+   neighbouring frames but never across a cut. It writes the film Remotion
+   plays and `phone_track.json` (the phone's corners in the new frames).
+   Run it after every render too (then it is a straight copy). Past 0.8x
+   slower it warns: a new render looks better.
+5. **Assemble** `Story003` in Remotion: captions, tags, the app screens
    (drawn by `PhoneFrame` in its `ScreenOnly` mode, mapped onto the tracked
    corners with a `matrix3d`, and played at `sceneFrames / frames` through
    `Sequence playbackRate`), the end card and the voice.

@@ -5,8 +5,9 @@ Theo, a student with perfect grades and nothing else on his record, who uses
 Mentorable to find an internship and build a project that gets the lead out of
 his district's drinking water.
 
-- **Length:** 262 words. Read by ElevenLabs' Liam and sped up 1.25 times, the
-  way the trend plays it, the film fitted to the voice runs 1:29.
+- **Length:** 262 words. Read by ElevenLabs' Liam and sped up 1.15 times, the
+  way the trend plays it (1.25 read as too fast), the film fitted to the voice
+  runs 1:24.
 - **Voice:** ElevenLabs' premade Liam, the trend's voice, first person. Short
   sentences, a beat after each joke (the `hold` on those beats).
 - **Captions:** burned in one word at a time (white, Raleway 800, thick black

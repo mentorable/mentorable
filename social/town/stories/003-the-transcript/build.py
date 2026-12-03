@@ -527,11 +527,14 @@ cam.bake()
 W, H = STORY["width"], STORY["height"]
 w2, h2 = sets.PHONE_SCREEN[0] / 2, sets.PHONE_SCREEN[1] / 2
 CORNERS = [Vector((-w2, -0.01, h2)), Vector((w2, -0.01, h2)), Vector((w2, -0.01, -h2)), Vector((-w2, -0.01, -h2))]
-track_path = os.path.join(HERE, "phone_track.json")
+# The render's record, next to its MP4: the timing it was rendered at and the
+# phone screen's corners on every app-screen frame. scripts/retime_film.py
+# maps that footage onto whatever timing story.json has now (the voice fit
+# can change without a new render) and writes phone_track.json for Remotion.
+out_dir = os.path.join(os.path.dirname(os.path.dirname(HERE)), "out", opts.name or "story003")
+os.makedirs(out_dir, exist_ok=True)
 want = None if not opts.stills else {int(x) for x in opts.stills.split(",")}
 track = {}
-if want is not None and os.path.exists(track_path):
-    track = json.load(open(track_path)).get("frames", {})
 for f0, f1, ph, _ in spans:
     scr = screen_of(ph)
     for f in range(f0, f1 + 1):
@@ -543,9 +546,12 @@ for f0, f1, ph, _ in spans:
             v = world_to_camera_view(bpy.context.scene, cam.cam, scr.matrix_world @ p)
             pts.append([round(v.x * W, 2), round((1 - v.y) * H, 2)])
         track[str(f)] = pts
-with open(track_path, "w") as fh:                      # one frame per line
+record = {"size": [W, H], "totalFrames": TOTAL, "fitted": STORY.get("fitted"),
+          "beats": [{k: b[k] for k in ("id", "start", "frames", "map") if k in b} for b in STORY["beats"]]}
+with open(os.path.join(out_dir, "render.json"), "w") as fh:      # the phone track one frame per line
     rows = [f"  {json.dumps(str(f))}: {json.dumps(track[str(f)])}" for f in sorted(map(int, track))]
-    fh.write('{"size": [%d, %d], "corners": "top-left, top-right, bottom-right, bottom-left", "frames": {\n' % (W, H)
+    head = json.dumps(record)[:-1]
+    fh.write(head + ', "corners": "top-left, top-right, bottom-right, bottom-left", "phone": {\n'
              + ",\n".join(rows) + "\n}}\n")
-print(f"TRACKED {len(track)} phone frames -> {track_path}")
+print(f"TRACKED {len(track)} phone frames -> {out_dir}/render.json")
 stage.render("story003", opts)
