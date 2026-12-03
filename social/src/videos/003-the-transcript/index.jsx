@@ -2,7 +2,7 @@ import { AbsoluteFill, Audio, OffthreadVideo, Sequence, interpolate, staticFile,
 import story from "../../../town/stories/003-the-transcript/story.json";
 import voiceFit from "../../../town/stories/003-the-transcript/voice.json";
 import phoneTrack from "../../../town/stories/003-the-transcript/phone_track.json";
-import { InkProvider, SANS, TEXT, TEXT_MUTED, WHITE, inkFor, lighten, useInk } from "../../brand/brand.js";
+import { COLUMN, InkProvider, RIGHT_RAIL, SANS, TEXT, TEXT_MUTED, WHITE, inkFor, lighten, useInk } from "../../brand/brand.js";
 import { BEAKER, TALON } from "../../brand/sprites.js";
 import { POISE } from "../../../../src/components/agents/sprites/poise.js";
 import { Wordmark } from "../../kit/Brand.jsx";
@@ -63,6 +63,12 @@ function OnPhone({ children }) {
   );
 }
 
+/** The centred column a block at `top` (up to `height` tall) may use: full
+ *  width above the share rail, the phone's 780 px column beside it. */
+function column(top, height) {
+  return top + height <= RIGHT_RAIL.top ? COLUMN.top : COLUMN.beside;
+}
+
 function insertAt(frame) {
   const f = frame + 1;
   return ALL_INSERTS.find((i) => f >= i.start && f < i.start + i.frames);
@@ -93,7 +99,7 @@ function Caption() {
   const hi = NAMES.has(current.text.toLowerCase());
   const top = insertAt(frame) || overlayAt(frame, "captionTop") ? 230 : 1100;
   return (
-    <div style={{ position: "absolute", left: 60, width: 870, top, height: 200, display: "flex",
+    <div style={{ position: "absolute", ...column(top, 200), top, height: 200, display: "flex",
       alignItems: "center", justifyContent: "center" }}>
       <span style={{ fontFamily: SANS, fontWeight: 800, fontSize: 132, lineHeight: 1, letterSpacing: "-0.01em",
         color: hi ? lighten(ink.accent, 0.3) : WHITE, WebkitTextStroke: "16px #121212", paintOrder: "stroke fill",
@@ -115,9 +121,10 @@ function Tag() {
     interpolate(left, [0, 5], [0, 1], { extrapolateRight: "clamp" }));
   const top = insertAt(frame) || overlayAt(frame, "captionTop") ? 425 : 1290;
   return (
-    <div style={{ position: "absolute", left: 60, width: 870, top, display: "flex", justifyContent: "center",
+    <div style={{ position: "absolute", ...COLUMN.beside, top, display: "flex", justifyContent: "center",
       opacity: shown, transform: `translateY(${(1 - shown) * 18}px)` }}>
-      <div style={{ background: WHITE, borderRadius: 26, padding: "18px 30px", maxWidth: 870, textAlign: "center",
+      <div style={{ background: WHITE, borderRadius: 26, padding: "18px 30px", maxWidth: COLUMN.beside.width,
+        boxSizing: "border-box", textAlign: "center",
         boxShadow: "0 10px 30px rgba(0,0,0,0.25)" }}>
         <div style={{ fontFamily: SANS, fontWeight: 800, fontSize: 46, color: ink.title, lineHeight: 1.1 }}>{o.title}</div>
         <div style={{ fontFamily: SANS, fontWeight: 600, fontSize: 34, color: TEXT, lineHeight: 1.25, marginTop: 6 }}>{o.sub}</div>
@@ -133,7 +140,7 @@ function Tally() {
   const since = frame + 1 - o.start;
   const shown = interpolate(since, [0, 6], [0, 1], { extrapolateRight: "clamp" });
   return (
-    <div style={{ position: "absolute", left: 60, width: 870, top: 300, display: "flex", justifyContent: "center", opacity: shown }}>
+    <div style={{ position: "absolute", ...COLUMN.top, top: 300, display: "flex", justifyContent: "center", opacity: shown }}>
       <div style={{ background: WHITE, borderRadius: 26, padding: "20px 34px", fontFamily: SANS, fontWeight: 800,
         fontSize: 50, color: TEXT, boxShadow: "0 10px 30px rgba(0,0,0,0.25)" }}>{o.title}</div>
     </div>
