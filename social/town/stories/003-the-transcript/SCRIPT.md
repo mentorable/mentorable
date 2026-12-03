@@ -268,7 +268,7 @@ New motions:
 - clapping
 - raising a hand
 - a gavel tap
-- hammering
+- hanging a frame
 
 App inserts: real screens captured from the app with demo data:
 - the record
