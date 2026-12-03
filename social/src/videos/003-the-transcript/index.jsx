@@ -2,11 +2,8 @@ import { AbsoluteFill, Audio, OffthreadVideo, Sequence, interpolate, staticFile,
 import story from "../../../town/stories/003-the-transcript/story.json";
 import voiceFit from "../../../town/stories/003-the-transcript/voice.json";
 import phoneTrack from "../../../town/stories/003-the-transcript/phone_track.json";
-import { COLUMN, InkProvider, RIGHT_RAIL, SANS, TEXT, TEXT_MUTED, WHITE, inkFor, lighten, useInk } from "../../brand/brand.js";
-import { BEAKER, TALON } from "../../brand/sprites.js";
-import { POISE } from "../../../../src/components/agents/sprites/poise.js";
-import { Wordmark } from "../../kit/Brand.jsx";
-import { FrameSprite } from "../../kit/FrameSprite.jsx";
+import { COLUMN, InkProvider, RIGHT_RAIL, SANS, TEXT, WHITE, inkFor, lighten, useInk } from "../../brand/brand.js";
+import { EndCard } from "./EndCards.jsx";
 import { SCREEN_PX, ScreenOnly } from "../../kit/PhoneFrame.jsx";
 import { ACCENT } from "./demoData.js";
 import { INSERTS } from "./inserts/index.js";
@@ -27,7 +24,7 @@ const NAMES = new Set(["mentorable", "mentorable's", "quest", "talon", "poise", 
 export const STORY_003 = {
   id: "Story003",
   durationInFrames: story.totalFrames,
-  defaultProps: { accent: ACCENT, voice: "town/story003_voice.m4a" },
+  defaultProps: { accent: ACCENT, voice: "town/story003_voice.m4a", endCard: "phone", endLabel: null },
 };
 
 /** CSS matrix3d taking a w x h box (origin at its top left) onto the quad q,
@@ -147,29 +144,14 @@ function Tally() {
   );
 }
 
-function EndCard() {
+function EndOfStory({ kind, label }) {
+  const o = story.overlays.find((x) => x.kind === "endcard");
   const frame = useCurrentFrame();
-  const o = overlayAt(frame, "endcard");
-  if (!o) return null;
-  const since = frame + 1 - o.start;
-  const shown = interpolate(since, [0, 10], [0, 1], { extrapolateRight: "clamp" });
-  return (
-    <AbsoluteFill style={{ background: `rgba(245,245,245,${0.96 * shown})`, alignItems: "center", justifyContent: "center" }}>
-      <div style={{ opacity: shown, display: "flex", flexDirection: "column", alignItems: "center", gap: 46, marginTop: -120 }}>
-        <Wordmark size={120} />
-        <div style={{ display: "flex", gap: 30, alignItems: "flex-end" }}>
-          <FrameSprite sprite={TALON} state="celebrating" scale={6} />
-          <FrameSprite sprite={POISE} state="celebrating" scale={6} offset={5} />
-          <FrameSprite sprite={BEAKER} state="celebrating" scale={6} offset={9} />
-        </div>
-        <div style={{ fontFamily: SANS, fontWeight: 700, fontSize: 58, color: TEXT }}>Link in bio</div>
-        <div style={{ fontFamily: SANS, fontWeight: 500, fontSize: 36, color: TEXT_MUTED }}>College applications, planned with you</div>
-      </div>
-    </AbsoluteFill>
-  );
+  if (!o || frame < o.start - 1) return null;
+  return <EndCard kind={kind} from={o.start - 1} label={label} />;
 }
 
-export function Story003({ accent = ACCENT, voice = STORY_003.defaultProps.voice }) {
+export function Story003({ accent = ACCENT, voice = STORY_003.defaultProps.voice, endCard = STORY_003.defaultProps.endCard, endLabel = null }) {
   return (
     <InkProvider value={inkFor(accent)}>
       <AbsoluteFill style={{ background: "#000" }}>
@@ -190,7 +172,7 @@ export function Story003({ accent = ACCENT, voice = STORY_003.defaultProps.voice
         <Tally />
         <Tag />
         <Caption />
-        <EndCard />
+        <EndOfStory kind={endCard} label={endLabel} />
         {voice ? <Audio src={staticFile(voice)} /> : null}
       </AbsoluteFill>
     </InkProvider>

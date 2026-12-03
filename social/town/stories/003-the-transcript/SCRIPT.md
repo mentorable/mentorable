@@ -223,10 +223,14 @@ Back to the hallway and the trophy case from beat 1. Priya, Jake and Ava crowd
 round Theo's locker, which now has the framed article on it.
 
 **25 · 1:51**
-> Mentorable. Link in bio.
+> Mentorable.
 
-Theo turns to camera and holds up his phone. End card: the Mentorable wordmark,
-the four birds (Quest's flame beside them), and **Link in bio**.
+Theo turns to camera and holds up his phone, and the website (mentorable.net,
+its first screen) loads on it. **mentorable.net** pops up above his head and
+holds to the end. No "link in bio", on screen or in the voice (the take says
+it; the fit leaves it out). The owner picked this from five end cards in the
+website's look; the others (`sky`, `wave`, `browser`, `logo`) are still in
+`EndCards.jsx`.
 
 ---
 

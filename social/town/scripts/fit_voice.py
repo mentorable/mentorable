@@ -162,18 +162,27 @@ def main():
     raw = json.load(open(os.path.join(d, a.words)))
     words = [w for w in (raw["words"] if isinstance(raw, dict) else raw) if w.get("type", "word") == "word"]
 
-    # Split the take's words by beat, by the script's word counts.
-    lines, i = [], 0
+    # Split the take's words by beat, by the script's word counts. A beat whose
+    # line was cut after recording keeps what the take said as `recorded`; its
+    # line is the start of that, and the rest of the recording is left out
+    # (still split off at its real silence, below).
+    lines, stamped, i = [], [], 0
     for b in A["beats"]:
         toks = b["line"].split()
-        seg = words[i:i + len(toks)]
-        i += len(toks)
-        if len(seg) != len(toks):
+        said = b.get("recorded", b["line"]).split()
+        if [norm(t) for t in said[:len(toks)]] != [norm(t) for t in toks]:
+            sys.exit(f"beat {b['id']}: its line must be the start of what was recorded")
+        seg = words[i:i + len(said)]
+        i += len(said)
+        if len(seg) != len(said):
             sys.exit(f"beat {b['id']}: the take has fewer words than the script")
-        off = [(t, w["text"]) for t, w in zip(toks, seg) if norm(t) != norm(w["text"])]
+        off = [(t, w["text"]) for t, w in zip(said, seg) if norm(t) != norm(w["text"])]
         if off:
             print(f"  beat {b['id']}: script and take differ on {off}")
-        lines.append((toks, seg))
+        lines.append((toks, seg[:len(toks)]))
+        stamped.append((seg[0]["start"], seg[len(toks) - 1]["end"], True))
+        if len(said) > len(toks):
+            stamped.append((seg[len(toks)]["start"], seg[-1]["end"], False))    # recorded, left out
     if i != len(words):
         sys.exit(f"the take has {len(words) - i} words more than the script")
 
@@ -191,7 +200,7 @@ def main():
     # silence between them is shorter than that, so cutting by the stamps
     # clipped a sliver of the next line onto the end of this one. The cut goes
     # in the silence the audio actually has.
-    spans = speech_spans(x, sr, [(seg[0]["start"], seg[-1]["end"]) for _, seg in lines])
+    spans = [sp for sp, (_, _, kept) in zip(speech_spans(x, sr, [st[:2] for st in stamped]), stamped) if kept]
 
     # Lay the voice out first: line after line, `gap` (plus the beat's hold)
     # apart. Then each beat's picture runs from just before its line to just

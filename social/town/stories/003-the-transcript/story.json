@@ -2,7 +2,7 @@
  "fps": 30,
  "width": 1080,
  "height": 1920,
- "totalFrames": 2523,
+ "totalFrames": 2512,
  "beats": [
   {
    "id": 1,
@@ -525,9 +525,10 @@
   },
   {
    "id": 25,
-   "line": "Mentorable. Link in bio.",
+   "line": "Mentorable.",
+   "recorded": "Mentorable. Link in bio.",
    "start": 2427,
-   "frames": 97,
+   "frames": 86,
    "map": [
     [
      0,
@@ -535,7 +536,7 @@
     ],
     [
      90,
-     97.0
+     86.0
     ]
    ],
    "inserts": []
@@ -606,8 +607,10 @@
   },
   {
    "kind": "endcard",
-   "start": 2456,
-   "frames": 68
+   "start": 2429,
+   "frames": 84,
+   "note": "comes in on \"Mentorable.\", the last word",
+   "findScreen": true
   },
   {
    "kind": "captionTop",

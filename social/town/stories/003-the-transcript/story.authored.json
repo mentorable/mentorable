@@ -246,11 +246,12 @@
   },
   {
    "id": 25,
-   "line": "Mentorable. Link in bio.",
+   "line": "Mentorable.",
    "start": 3547,
    "frames": 90,
    "inserts": [],
-   "hold": 1.7
+   "hold": 2.2,
+   "recorded": "Mentorable. Link in bio."
   }
  ],
  "overlays": [
@@ -318,8 +319,10 @@
   },
   {
    "kind": "endcard",
-   "start": 3574,
-   "frames": 63
+   "start": 3549,
+   "frames": 88,
+   "note": "comes in on \"Mentorable.\", the last word",
+   "findScreen": true
   },
   {
    "kind": "captionTop",

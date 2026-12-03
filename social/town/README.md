@@ -93,7 +93,9 @@ the interpolation preference for keys added from Python, which is why
    times and an app screen at most 1.8 times faster; a beat that still needs
    more time lets the next line start up to 0.4 s before the cut. It writes
    `story.json` (with a `map` per beat, which `build.py`'s `F()` follows),
-   `voice.json` (each caption word's frame) and the narration track.
+   `voice.json` (each caption word's frame) and the narration track. A beat
+   can drop words the take recorded: keep the recording as `recorded` and the
+   line as its start (story 003 ends on "Mentorable." without "Link in bio.").
 3. **Render the film** (only when the staging changes; see step 4).
 
    ```bash
@@ -119,7 +121,10 @@ the interpolation preference for keys added from Python, which is why
    neighbouring frames but never across a cut. It writes the film Remotion
    plays and `phone_track.json` (the phone's corners in the new frames).
    Run it after every render too (then it is a straight copy). Past 0.8x
-   slower it warns: a new render looks better.
+   slower it warns: a new render looks better. For an overlay marked
+   `findScreen` (story 003's end card) it also finds the glowing screen of
+   the phone a character holds up and writes `held_phone.json`, so the end
+   card can put the website on it.
 5. **Assemble** `Story003` in Remotion: captions, tags, the app screens
    (drawn by `PhoneFrame` in its `ScreenOnly` mode, mapped onto the tracked
    corners with a `matrix3d`, and played at `sceneFrames / frames` through

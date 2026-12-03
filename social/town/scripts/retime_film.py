@@ -17,7 +17,10 @@ footage onto the new timing instead of rendering it again:
   - the phone track is carried over, blended the same way.
 
 It writes the film Remotion plays (public/town/<name>.mp4) and
-phone_track.json (story frames of the current timing). With unchanged timing
+phone_track.json (story frames of the current timing). For an overlay marked
+`findScreen` (story 003's end card, which puts the website on the phone Theo
+holds up), it also finds the glowing phone screen in those frames of the new
+film and writes held_phone.json. With unchanged timing
 it is a straight copy. Slowing footage much below 0.8x starts to show (the
 blends soften motion); it warns, and a new render is better past that.
 
@@ -35,7 +38,7 @@ import shutil
 import subprocess
 import sys
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 CUT = 0.1          # ffmpeg scene score above which two frames are different shots
 
@@ -108,6 +111,39 @@ def plan(render, story, cuts):
     return frames, fixes, rates
 
 
+def find_screens(film, W, H, ranges, region=(150, 1000, 930, 1920), bright=232):
+    """The glowing phone screen in each frame of `ranges` (story frames, inclusive):
+    the box around the near-white pixels in `region` (the lower middle of the
+    frame, where a held phone sits), as four corners."""
+    want = sorted({f for a, b in ranges for f in range(a, b + 1)})
+    if not want:
+        return {}
+    dec = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-i", film, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                           stdout=subprocess.PIPE)
+    out, size, f = {}, W * H * 3, 0
+    try:
+        while f < want[-1]:
+            buf = dec.stdout.read(size)
+            if len(buf) < size:
+                break
+            f += 1                                        # story frames count from 1
+            if f not in want:
+                continue
+            r, g, b = Image.frombytes("RGB", (W, H), buf).split()
+            lit = ImageChops.darker(r, ImageChops.darker(g, b)).crop(region).point(lambda v: 255 if v > bright else 0)
+            box = lit.getbbox()
+            if box:
+                x0, y0, x1, y1 = box[0] + region[0], box[1] + region[1], box[2] + region[0], box[3] + region[1]
+                out[str(f)] = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    finally:
+        dec.stdout.close()
+        dec.wait()
+    missing = len(want) - len(out)
+    if missing:
+        print(f"  warning: no phone screen found on {missing} of {len(want)} frames")
+    return out
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("story_dir")
@@ -166,6 +202,15 @@ def main():
                 sys.exit("encoding failed")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+    held = [(o["start"], o["start"] + o["frames"] - 1) for o in story["overlays"] if o.get("findScreen")]
+    if held:
+        screens = find_screens(a.out, W, H, held)
+        with open(os.path.join(d, "held_phone.json"), "w") as fh:     # one frame per line
+            rows = [f"  {json.dumps(k)}: {json.dumps(screens[k])}" for k in sorted(screens, key=int)]
+            fh.write('{"note": "the glowing screen of the phone Theo holds up, found in the retimed film by '
+                     'scripts/retime_film.py (story frames)", "frames": {\n' + ",\n".join(rows) + "\n}}\n")
+        print(f"found the held phone's screen on {len(screens)} frames -> held_phone.json")
 
     track = {str(i + 1): c for i, (_, _, _, c) in enumerate(frames) if c}
     with open(os.path.join(d, "phone_track.json"), "w") as fh:          # one frame per line
