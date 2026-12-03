@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import { useCurrentFrame } from "remotion";
 import { noise2D } from "@remotion/noise";
 import { BG, BORDER, H, LAYOUT, SANS, TEXT, TEXT_MUTED, WHITE } from "../brand/brand.js";
@@ -50,8 +51,27 @@ export function handheld(frame, seed = "phone", amount = 1) {
   };
 }
 
+/** Inside one, a PhoneFrame draws only its screen, at the top left and 2x
+ *  (SCREEN.width x SCREEN.height, times PHONE.scale), with no body, drift or
+ *  tag: for putting the app on a phone that is part of a filmed scene. */
+export const ScreenOnly = createContext(false);
+export const SCREEN_PX = { width: SCREEN.width * PHONE.scale, height: SCREEN.height * PHONE.scale };
+
 export function PhoneFrame({ children, seed = "phone", drift = 1, time, screenBg = BG, demoTag = false, style }) {
   const frame = useCurrentFrame();
+  const screenOnly = useContext(ScreenOnly);
+  if (screenOnly) {
+    return (
+      <div style={{ position: "absolute", left: 0, top: 0, width: SCREEN_PX.width, height: SCREEN_PX.height,
+        overflow: "hidden", background: screenBg }}>
+        <div style={{ position: "absolute", left: 0, top: 0, width: SCREEN.width, height: SCREEN.height + 140,
+          transform: `scale(${PHONE.scale})`, transformOrigin: "0 0" }}>
+          <StatusBar time={time} />
+          {children}
+        </div>
+      </div>
+    );
+  }
   const d = handheld(frame, seed, drift);
   const bodyH = H - PHONE.top + 260; // runs well past the bottom edge
   return (

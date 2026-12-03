@@ -10,9 +10,12 @@ import TalonListing from "./TalonListing.jsx";
 import PoiseReport from "./PoiseReport.jsx";
 import BeakerDraft from "./BeakerDraft.jsx";
 import QuestStreak from "./QuestStreak.jsx";
+import AgentsHub from "./AgentsHub.jsx";
 
-// Story 003's app inserts: one full 1080x1920 frame each (the app on a phone,
-// with one light action), keyed as story.json keys them. Each is timed for
+// Story 003's app inserts: the app on a phone, with one light action, keyed
+// as story.json keys them. Story003 draws each on the phone in Theo's hands
+// (PhoneFrame's ScreenOnly mode, mapped onto the tracked screen); on their
+// own (Story003Inserts) they are full 1080x1920 frames. Each is timed for
 // exactly its `frames`; render it inside a <Sequence> of that length so its
 // clock starts at 0. Theo's demo data is in ../demoData.js.
 
@@ -23,6 +26,7 @@ export const INSERTS = {
   questGoal: { component: QuestGoal, frames: 84 },
   questTalk: { component: QuestTalk, frames: 96 },
   questPlan: { component: QuestPlan, frames: 126 },
+  agentsHub: { component: AgentsHub, frames: 174 },
   talonListing: { component: TalonListing, frames: 114 },
   poiseReport: { component: PoiseReport, frames: 90 },
   beakerDraft: { component: BeakerDraft, frames: 108 },

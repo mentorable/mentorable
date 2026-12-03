@@ -109,7 +109,7 @@ def _g_type(t):
 
 
 def _g_phone(t):
-    return {"r_arm": -1.5, "l_arm": -1.5, "r_arm_out": -0.3, "l_arm_out": -0.3, "head_x": 0.22}, {}
+    return {"r_arm": -1.5, "l_arm": -1.5, "r_arm_out": 0.42, "l_arm_out": 0.42, "head_x": 0.22}, {}
 
 
 def _g_drink(t):

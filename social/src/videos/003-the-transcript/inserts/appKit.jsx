@@ -1,5 +1,5 @@
 import "./reactGlobal.js";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AbsoluteFill, continueRender, delayRender, useCurrentFrame } from "remotion";
 import { getInfo as outfitInfo } from "@remotion/google-fonts/Outfit";
 import {
@@ -8,7 +8,7 @@ import {
 } from "../../../brand/brand.js";
 import { waitUntilDone as ralewayReady } from "../../../brand/fonts.js";
 import { FrameSprite } from "../../../kit/FrameSprite.jsx";
-import { SCREEN } from "../../../kit/PhoneFrame.jsx";
+import { SCREEN, ScreenOnly } from "../../../kit/PhoneFrame.jsx";
 import { ACCENT } from "../demoData.js";
 // The line icons are pure, so they come straight from the app.
 import { ArrowGlyph, Glyph } from "../../../../../src/components/ui/Icons.jsx";
@@ -70,6 +70,13 @@ function useWaitFor(label, start) {
  *  is taken. Every insert renders inside one. */
 export function Insert({ children }) {
   useWaitFor("Outfit digits", () => outfitDigits());
+  if (useContext(ScreenOnly)) {          // the phone's screen only, for a filmed phone
+    return (
+      <InkProvider value={INK}>
+        <div style={{ position: "relative", fontFamily: SANS }}>{children}</div>
+      </InkProvider>
+    );
+  }
   return (
     <InkProvider value={INK}>
       <AbsoluteFill style={{ background: BG, fontFamily: SANS }}>{children}</AbsoluteFill>

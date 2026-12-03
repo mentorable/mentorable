@@ -21,13 +21,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
 
 import bpy                                                   # noqa: E402
+from bpy_extras.object_utils import world_to_camera_view     # noqa: E402
+from mathutils import Vector                                 # noqa: E402
 from lib import sets, stage                                  # noqa: E402
 from lib.actor import Actor                                  # noqa: E402
 from lib.kit import box, cylinder, plastic                   # noqa: E402
-from lib.motion import smooth                                # noqa: E402
-from lib.rig import R6, set_interpolation                    # noqa: E402
+from lib.rig import R6                                       # noqa: E402
 from lib.town import SIDEWALK_TOP, street                    # noqa: E402
-from lib.voxel import Mascot                                 # noqa: E402
 
 STORY = json.load(open(os.path.join(HERE, "story.json")))
 BEAT = {b["id"]: b for b in STORY["beats"]}
@@ -129,28 +129,6 @@ def visible_only(obj, ranges):
     sets.hide_between(objs, hidden, TOTAL)
 
 
-def key_scale(obj, frames_scales):
-    for f, s in frames_scales:
-        obj.scale = (s, s, s)
-        obj.keyframe_insert("scale", frame=f)
-
-
-def key_loc(obj, frames_locs):
-    for f, loc in frames_locs:
-        obj.location = loc
-        obj.keyframe_insert("location", frame=f)
-
-
-def key_yaw(obj, frames_yaws):
-    for f, y in frames_yaws:
-        obj.rotation_euler.z = y
-        obj.keyframe_insert("rotation_euler", frame=f)
-
-
-def pop_in(obj, f):
-    key_scale(obj, [(1, 0.0), (f - 1, 0.0), (f + 4, 1.15), (f + 8, 1.0)])
-
-
 # ── build ────────────────────────────────────────────────────────────────────
 opts = stage.args()
 stage.reset()
@@ -175,8 +153,8 @@ actors = {}          # actor -> the set it is baked over
 SET_RANGES = {
     "hall": [R(1), R(2), R(3), R(4), R(9, 0, 2.8), R(18, 0, 1.53), R(22), R(24), R(25)],
     "home": [R(5), R(23, 1.9)],
-    "bed": [(F(6), END(11)), R(12, 0, 1.4), R(13), R(15), R(16, 0, 1.5)],
-    "street": [R(12, 1.4), R(17), R(18, 3.07)],
+    "bed": [(F(6), END(11)), R(12, 4.2), R(13), R(15), R(16, 0, 1.5)],
+    "street": [R(12, 0, 4.2), R(17), R(18, 3.07)],
     "lab": [R(14), R(18, 1.53, 3.07)],
     "office": [R(16, 1.5)],
     "map": [R(19)],
@@ -192,8 +170,8 @@ def cast(name, look, pos, yaw, where):
 
 
 # ── lighting ─────────────────────────────────────────────────────────────────
-for f, mode in [(1, "day"), (F(6), "night"), (F(9), "day"), (F(9, 2.8), "night"), (F(12, 1.4), "day"),
-                (F(13), "night"), (F(14), "day"), (F(15), "night"), (F(16, 1.5), "day"), (F(17), "night"),
+for f, mode in [(1, "day"), (F(6), "night"), (F(9), "day"), (F(9, 2.8), "night"), (F(12), "day"),
+                (F(12, 4.2), "night"), (F(14), "day"), (F(15), "night"), (F(16, 1.5), "day"), (F(17), "night"),
                 (F(18), "day")]:
     light.key(f, mode)
 light.finish()
@@ -336,120 +314,64 @@ cam.shot(*R(5, 2.8), (KX + 13, -4.6, 5.0), (seats["theo"][0], seats["theo"][1], 
 cam.shot(*R(23, 1.9), (KX - 7.5, -4.5, 6.2), (KX - 10, 6.5, 5.0), (KX - 7.8, -3.5, 6.0), (KX - 10, 6.5, 5.0), fov=45)
 
 # ═════════════════════════════════════════════════════════════════════════════
-# Bedroom: beats 6 to 11, 12a, 13, 15, 16a
+# Bedroom: beats 6 to 11, 13, 15, 16a, and the app screens he reads at home
 # ═════════════════════════════════════════════════════════════════════════════
+# The agents live in the app, so they only ever appear on his phone.
 BX = bed["ox"]
 bed_seat = (BX - 7.5, 1.6, 2.5)
 theo_b = cast("theo_b", THEO, (bed_seat[0], bed_seat[1], 1.0), 0.0, "bed")
 theo_b.sit(1, bed_seat, 0.0)
 theo_b.gesture(F(6), END(6), "sad").mouth(F(6), "frown")
-theo_b.gesture(F(7), F(11, 0.8), "phone").mouth(F(7, 0.3), "small").mouth(F(7, 1.2), "smile")
+theo_b.gesture(F(7), END(13), "phone").mouth(F(7, 0.3), "small").mouth(F(7, 1.2), "smile")
+theo_b.mouth(F(11, 0.3), "big").mouth(F(11, 1.6), "smile")
+theo_b.talk(F(13, 0.3), F(13, 3.4))                 # 13: a practice interview, out loud, into the phone
+theo_b.place(F(15), (BX + 6.5, 4.5, 0.1), FACE_PY)  # 15 and 16a: at the desk
+theo_b.sit(F(15), bed["desk_seat"], FACE_PY)
+theo_b.gesture(F(15), F(16, 1.5), "phone").mouth(F(15), "small")
+theo_b.mouth(F(16, 0.25), "big")
 b_phone = sets.phone("b_phone")
 b_phone.parent = theo_b.rig.body
-b_phone.location = (0, -1.8, 3.2)
+b_phone.location = (0, -1.65, 3.3)
 b_phone.rotation_euler = (-0.6, 0, PI)
-visible_only(b_phone, [(F(7), F(11, 1.0))])
+visible_only(b_phone, [(F(7), END(13)), (F(15), F(16, 1.5))])
 phone_light = sets.light("phone_glow", "POINT", (0, 0, 0), 25, (190, 215, 255), size=0.3)
 phone_light.parent = b_phone
 phone_light.location = (0, 0.6, 0.1)
 
-TALON_PERCH, POISE_SPOT, BEAKER_PERCH = (BX - 5.6, 5.5, 2.5), (BX - 2.4, 0.3, 0), (BX - 5.2, -0.5, 2.4)
-talon_b = Mascot("talon_b", "talon", height=3.2, loc=TALON_PERCH)
-poise_b = Mascot("poise_b", "poise", height=4.6, loc=POISE_SPOT)
-beaker_b = Mascot("beaker_b", "beaker", height=3.0, loc=BEAKER_PERCH)
-for bird, f in ((talon_b, F(11, 1.0)), (poise_b, F(11, 2.6)), (beaker_b, F(11, 4.2))):
-    pop_in(bird.root, f)
-    bird.play("idle", 1, TOTAL)
-theo_b.turn(F(11, 1.1), towards=(TALON_PERCH[0], TALON_PERCH[1] - 30, 0), frames=6).mouth(F(11, 1.1), "big")
-theo_b.turn(F(11, 2.7), towards=(POISE_SPOT[0], POISE_SPOT[1] - 3, 0), frames=6).mouth(F(11, 2.7), "small")
-theo_b.turn(F(11, 4.3), towards=(BEAKER_PERCH[0], BEAKER_PERCH[1] - 3, 0), frames=6).mouth(F(11, 4.3), "big")
-theo_b.turn(F(11, 6.0), yaw=0.0, frames=8).mouth(F(11, 6.0), "smile")
-talon_b.play("celebrating", F(11, 1.0), F(11, 2.2))
-poise_b.play("celebrating", F(11, 2.6), F(11, 3.8))
-beaker_b.play("celebrating", F(11, 4.2), F(11, 5.4))
-for bird, f in ((talon_b, F(11, 5.5)), (poise_b, F(11, 5.5)), (beaker_b, F(11, 5.5))):
-    bird.play("idle", f, F(12))
-# 12a: Talon takes off through the window
-win = bed["window"]
-talon_b.play("flying", F(12), F(12, 1.4))
-key_loc(talon_b.root, [(F(12), TALON_PERCH), (F(12, 0.5), (BX - 3, 6, 7.5)),
-                       (F(12, 1.35), (win[0], win[1] + 2, win[2] - 1))])
-key_scale(talon_b.root, [(F(12, 1.36), 1.0), (F(12, 1.4), 0.0)])
-# 13: Poise interviews Theo
-theo_b.place(F(13), (BX - 1.5, 0, 0.1), FACE_PX)
-theo_b.sit(F(13), bed["guest_seat"], FACE_PX)
-theo_b.talk(F(13, 1.7), F(13, 3.4)).gesture(F(13, 1.7), F(13, 3.4), "talk_hands")
-key_loc(poise_b.root, [(F(13) - 1, POISE_SPOT), (F(13), (BX + 3.4, -0.2, 0))])
-key_yaw(poise_b.root, [(F(13) - 1, 0.0), (F(13), PI)])
-poise_b.play("talking", F(13), F(13, 1.6))
-poise_b.play("listening", F(13, 1.6), F(13, 3.6))
-key_loc(beaker_b.root, [(F(13) - 1, BEAKER_PERCH), (F(13), (BX + 3.4, 9.2, 8.55))])   # up on the shelf
-key_scale(beaker_b.root, [(F(13) - 1, 1.0), (F(13), 0.8)])
-# 15: Beaker drafts the email; Theo at the desk
-key_loc(poise_b.root, [(F(15) - 1, (BX + 3.4, -0.2, 0)), (F(15), POISE_SPOT)])
-key_yaw(poise_b.root, [(F(15) - 1, PI), (F(15), 0.0)])
-key_loc(beaker_b.root, [(F(15) - 1, (BX + 3.4, 9.2, 8.55)), (F(15), (BX + 9.6, 6.0, bed["desk_top"]))])
-key_scale(beaker_b.root, [(F(15) - 1, 0.8), (F(15), 1.0)])
-key_yaw(beaker_b.root, [(F(15) - 1, 0.0), (F(15), PI)])
-beaker_b.play("delivering", F(15), F(16))
-theo_b.place(F(15), (BX + 6.5, 4.5, 0.1), FACE_PY)
-theo_b.sit(F(15), bed["desk_seat"], FACE_PY)
-theo_b.gesture(F(15, 0.1), F(15, 3.4), "type")
-# 16a: Beaker carries the letter out of the window
-beaker_b.play("flying", F(16), F(16, 1.5))
-key_loc(beaker_b.root, [(F(16), (BX + 9.6, 6.0, bed["desk_top"])), (F(16, 0.5), (BX + 6, 6.5, 7.5)),
-                        (F(16, 1.45), (win[0], win[1] + 2, win[2] - 1))])
-key_scale(beaker_b.root, [(F(16, 1.46), 1.0), (F(16, 1.5), 0.0)])
-theo_b.turn(F(16, 0.3), towards=(win[0], win[1], 0), frames=8)
-for bird in (talon_b, poise_b, beaker_b):
-    set_interpolation(bird.root, "LINEAR")
 cam.shot(*R(6), (BX - 7, -2.5, 5.2), (bed_seat[0], bed_seat[1], 4.2), (BX - 5.5, -11, 6.8), (bed_seat[0], bed_seat[1], 4.0), fov=50)
 cam.shot(F(7), END(10), (bed_seat[0] + 0.3, -3.8, 5.0), (bed_seat[0], bed_seat[1], 4.6), (bed_seat[0] + 0.3, -3.2, 5.0), (bed_seat[0], bed_seat[1], 4.6), fov=40)
-cam.shot(*R(11), (BX - 4.2, -13, 7.2), (BX - 4.4, 2.2, 3.8), (BX - 4.2, -11, 6.8), (BX - 4.4, 2.2, 3.8), fov=55)
-cam.shot(*R(12, 0, 1.4), (BX - 4, -9, 6.5), (BX - 4.5, 6, 5.5), (BX - 3, -8, 7.0), (BX - 1.5, 9, 7.0), fov=55)
-cam.shot(*R(13), (BX + 1.0, -14, 5.6), (BX + 1.0, 0, 3.8), (BX + 1.0, -12.5, 5.4), (BX + 1.0, 0, 3.8), fov=50)
+cam.shot(*R(11), (BX - 3.5, -9, 6.4), (bed_seat[0], bed_seat[1], 4.2), (BX - 4.0, -8, 6.2), (bed_seat[0], bed_seat[1], 4.2), fov=45)
+cam.shot(*R(13), (bed_seat[0] + 4.5, -6, 5.4), (bed_seat[0], bed_seat[1], 4.4), (bed_seat[0] + 4.0, -5.2, 5.3), (bed_seat[0], bed_seat[1], 4.4), fov=42)
 cam.shot(*R(15), (BX + 12, 0, 7.0), (BX + 8, 5.4, 4.4), (BX + 11.5, 1, 6.8), (BX + 8, 5.4, 4.4), fov=52)
-cam.shot(*R(16, 0, 1.5), (BX + 5, -6, 7.0), (BX + 5, 7, 6.0), (BX + 3, -6, 7.2), (BX, 9, 6.8), fov=55)
+cam.shot(*R(16, 0, 1.5), (BX + 10, 1.5, 6.2), (BX + 7, 5.2, 4.6), (BX + 9.4, 2.0, 6.0), (BX + 7, 5.2, 4.6), fov=44)
 
 # ═════════════════════════════════════════════════════════════════════════════
-# Street: 12b (Talon's flyover, day), 17 (the party, night), 18c (day)
+# Street: 12 (the water lab, day), 17 (the party, night), 18c (day)
 # ═════════════════════════════════════════════════════════════════════════════
-talon_s = Mascot("talon_s", "talon", height=3.6, loc=(10, -6, 16))
-talon_s.play("flying", 1, TOTAL)
-key_scale(talon_s.root, [(1, 0.0), (F(12, 1.4) - 1, 0.0), (F(12, 1.4), 1.0), (F(12, 4.2) - 1, 1.0), (F(12, 4.2), 0.0)])
 lab_x, lab_y = labb["roof"][0], labb["roof"][1]
-fly0, fly1 = F(12, 1.4), F(12, 4.2) - 1
-
-
-def talon_path(f):
-    u = (f - fly0) / (fly1 - fly0)
-    if u < 0.55:                                  # across the town to the lab
-        k = smooth(u / 0.55)
-        return (10 + (lab_x - 10) * k, -6 + (lab_y - 5 + 6) * k, 16 - 1.0 * k), 0.0
-    a = -PI / 2 + (u - 0.55) / 0.45 * PI * 1.2     # then round the roof
-    return (lab_x + 7 * math.cos(a), lab_y + 2 + 7 * math.sin(a), 15), a + PI / 2
-
-
-for f in range(fly0, fly1 + 1):
-    loc, yaw = talon_path(f)
-    talon_s.root.location = loc
-    talon_s.root.rotation_euler.z = yaw
-    talon_s.root.keyframe_insert("location", frame=f)
-    talon_s.root.keyframe_insert("rotation_euler", frame=f)
-    if (f - fly0) / (fly1 - fly0) < 0.55:         # a chase behind Talon, the lab ahead
-        cam.shot(f, f, (loc[0] - 7, loc[1] - 4, loc[2] + 2.5), (loc[0] + 6, loc[1] + 3, loc[2] - 1.5), fov=55)
-    else:                                          # cut wide: Talon circles the lab's roof
-        cam.shot(f, f, (lab_x - 3, lab_y - 33, 20), (lab_x, lab_y, 10.5), fov=55)
-set_interpolation(talon_s.root, "LINEAR")
+cam.shot(*R(12, 0, 4.2), (lab_x - 3, lab_y - 36, 19), (lab_x, lab_y, 10.5), (lab_x - 2, lab_y - 29, 16.5), (lab_x, lab_y, 10), fov=55)
 
 theo_s = cast("theo_s", THEO, (44, 300, SIDEWALK_TOP), FACE_NX, "street")    # off set until beat 17
 theo_s.place(F(17), (44, 0, SIDEWALK_TOP), FACE_NX)
 cool = sets.cooler("theo_cooler")
 cool.parent = theo_s.rig.body
 cool.location = (0, -1.7, 2.1)
+visible_only(cool, [R(17, 0, 4.8), R(18, 3.07)])
+cool_down = sets.cooler("theo_cooler_down")         # set down while he checks his streak
+cool_down.location = (-6 - 0.4, -1.6, SIDEWALK_TOP + 0.5)
+visible_only(cool_down, [R(17, 4.8)])
 walk0, walk1 = F(17), F(17, 4.8)
 theo_s.walk(walk0, walk1, (-6, 0, SIDEWALK_TOP))
-theo_s.gesture(walk0, END(17), "hold_both", ease=0)
+theo_s.gesture(walk0, walk1, "hold_both", ease=0)
+theo_s.gesture(walk1, END(17), "phone").mouth(walk1, "smile")
+s_phone = sets.phone("s_phone")
+s_phone.parent = theo_s.rig.body
+s_phone.location = (0, -1.65, 3.3)
+s_phone.rotation_euler = (-0.6, 0, PI)
+visible_only(s_phone, [R(17, 4.8)])
+s_light = sets.light("s_phone_glow", "POINT", (0, 0, 0), 25, (190, 215, 255), size=0.3)
+s_light.parent = s_phone
+s_light.location = (0, 0.6, 0.1)
 for f in range(walk0, END(17) + 1):
     x = 44 + (-6 - 44) * min(1.0, (f - walk0) / (walk1 - walk0))
     cam.shot(f, f, (x - 1, -13, 5.2), (x - 3, 3, 4.0), fov=50)
@@ -489,11 +411,6 @@ reyes = cast("reyes", REYES, (OX, 7.1, 0), 0.0, "office")
 reyes.sit(1, office["seat"], 0.0)
 reyes.gesture(F(16, 1.5), F(16, 2.3), "look_down")
 reyes.gesture(F(16, 2.3), END(16), "nod").mouth(F(16, 2.3), "big")
-beaker_o = Mascot("beaker_o", "beaker", height=3.0, loc=(OX + 12, 0, 9))
-beaker_o.play("flying", F(16, 1.5), F(16, 2.2))
-beaker_o.play("delivering", F(16, 2.2), TOTAL)
-key_loc(beaker_o.root, [(F(16, 1.5), (OX + 12, 0, 9)), (F(16, 2.2), (OX + 2.6, 3.6, office["desk_top"]))])
-key_yaw(beaker_o.root, [(F(16, 1.5), PI), (F(16, 2.2), PI)])
 cam.shot(*R(16, 1.5), (OX + 1, -7, 6.2), (OX + 1, 5, 4.6), (OX + 1, -5.5, 6.0), (OX + 1, 5, 4.6), fov=46)
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -552,5 +469,83 @@ cam.shot(*R(23, 0, 1.9), (NX, -15, 5.0), (NX, 0, 4.0), (NX, -14, 5.0), (NX, 0, 4
 # ── bake ─────────────────────────────────────────────────────────────────────
 for a, where in actors.items():
     a.bake(SET_RANGES[where])
+
+# ── the app on his phone ─────────────────────────────────────────────────────
+# Each app-screen insert is his view of the phone in his hands: the camera
+# just in front of his face, looking down at the screen, his arms coming in
+# from the corners, the room behind, held a little unsteadily. The screen's
+# corners are tracked so Remotion can draw the app on it (phone_track.json,
+# story frames).
+INSERT_PHONE = {"questStreak": s_phone}
+EYE = Vector((0, -0.95, 4.7))                         # body-local: just in front of his face
+spans = []
+for b in STORY["beats"]:
+    for ins in b["inserts"]:
+        f0, f1 = ins["start"], ins["start"] + ins["frames"] - 1
+        ph = INSERT_PHONE.get(ins["key"], b_phone)
+        if spans and spans[-1][2] is ph and spans[-1][1] == f0 - 1:
+            spans[-1][1] = f1                             # back to back on one phone: one shot
+        else:
+            spans.append([f0, f1, ph, b["id"]])
+
+
+def screen_of(ph):
+    return next(c for c in ph.children if c.name.endswith("_screen"))
+
+
+# From his eyes the portrait frame is too narrow for his real arms, so in
+# these shots the phone gets a pair of blocky hands of its own, gripping its
+# lower sides from behind (never over the screen).
+for ph in {sp[2] for sp in spans}:
+    grip = plastic("pov_hand", (245, 205, 48))
+    hands = []
+    for side in (-1, 1):
+        hd = box(f"{ph.name}_hand{side}", (0.5, 0.4, 0.75), (0, 0, 0), grip)
+        hd.parent = ph
+        hd.location = (side * 0.55, 0.3, -0.22)
+        hands.append(hd)
+    for hd in hands:
+        visible_only(hd, [(f0, f1) for f0, f1, p2, _ in spans if p2 is ph])
+
+
+for f0, f1, ph, beat in spans:
+    bpy.context.scene.frame_set(f0)
+    m = screen_of(ph).matrix_world
+    up = (m.to_3x3() @ Vector((0, 0, 1))).normalized()
+    eye = ph.parent.matrix_world @ EYE
+    at = m.translation + up * 0.26                    # aim above the screen: it sits low, under the caption and tag
+    seed = random.Random(f"pov{f0}")
+    ph1, ph2, ph3 = (seed.uniform(0, 6.3) for _ in range(3))
+    for f in range(f0, f1 + 1):
+        t = (f - f0) / 30
+        u = (f - f0) / max(1, f1 - f0)
+        wob = Vector((0.018 * math.sin(t * 1.7 + ph1), 0.012 * math.sin(t * 1.3 + ph2), 0.016 * math.sin(t * 2.1 + ph3)))
+        loc = eye + (at - eye) * (0.06 * u) + wob     # a slow lean in, held by hand
+        cam.shot(f, f, tuple(loc), tuple(at), fov=56, pri=1)
 cam.bake()
+
+W, H = STORY["width"], STORY["height"]
+w2, h2 = sets.PHONE_SCREEN[0] / 2, sets.PHONE_SCREEN[1] / 2
+CORNERS = [Vector((-w2, -0.01, h2)), Vector((w2, -0.01, h2)), Vector((w2, -0.01, -h2)), Vector((-w2, -0.01, -h2))]
+track_path = os.path.join(HERE, "phone_track.json")
+want = None if not opts.stills else {int(x) for x in opts.stills.split(",")}
+track = {}
+if want is not None and os.path.exists(track_path):
+    track = json.load(open(track_path)).get("frames", {})
+for f0, f1, ph, _ in spans:
+    scr = screen_of(ph)
+    for f in range(f0, f1 + 1):
+        if want is not None and f not in want:
+            continue
+        bpy.context.scene.frame_set(f)
+        pts = []
+        for p in CORNERS:
+            v = world_to_camera_view(bpy.context.scene, cam.cam, scr.matrix_world @ p)
+            pts.append([round(v.x * W, 2), round((1 - v.y) * H, 2)])
+        track[str(f)] = pts
+with open(track_path, "w") as fh:                      # one frame per line
+    rows = [f"  {json.dumps(str(f))}: {json.dumps(track[str(f)])}" for f in sorted(map(int, track))]
+    fh.write('{"size": [%d, %d], "corners": "top-left, top-right, bottom-right, bottom-left", "frames": {\n' % (W, H)
+             + ",\n".join(rows) + "\n}}\n")
+print(f"TRACKED {len(track)} phone frames -> {track_path}")
 stage.render("story003", opts)

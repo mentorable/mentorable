@@ -1,11 +1,13 @@
 import { AbsoluteFill, Audio, OffthreadVideo, Sequence, interpolate, staticFile, useCurrentFrame } from "remotion";
 import story from "../../../town/stories/003-the-transcript/story.json";
 import voiceFit from "../../../town/stories/003-the-transcript/voice.json";
+import phoneTrack from "../../../town/stories/003-the-transcript/phone_track.json";
 import { InkProvider, SANS, TEXT, TEXT_MUTED, WHITE, inkFor, lighten, useInk } from "../../brand/brand.js";
 import { BEAKER, TALON } from "../../brand/sprites.js";
 import { POISE } from "../../../../src/components/agents/sprites/poise.js";
 import { Wordmark } from "../../kit/Brand.jsx";
 import { FrameSprite } from "../../kit/FrameSprite.jsx";
+import { SCREEN_PX, ScreenOnly } from "../../kit/PhoneFrame.jsx";
 import { ACCENT } from "./demoData.js";
 import { INSERTS } from "./inserts/index.js";
 
@@ -27,6 +29,39 @@ export const STORY_003 = {
   durationInFrames: story.totalFrames,
   defaultProps: { accent: ACCENT, voice: "town/story003_voice.m4a" },
 };
+
+/** CSS matrix3d taking a w x h box (origin at its top left) onto the quad q,
+ *  [top-left, top-right, bottom-right, bottom-left] in frame pixels: the
+ *  square-to-quad projective map, scaled down to the box. */
+function quadMatrix(w, h, q) {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3;
+  const dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+  const den = dx1 * dy2 - dx2 * dy1;
+  const g = (dx3 * dy2 - dx2 * dy3) / den;
+  const k = (dx1 * dy3 - dx3 * dy1) / den;
+  const a = x1 - x0 + g * x1, b = x3 - x0 + k * x3;
+  const d = y1 - y0 + g * y1, e = y3 - y0 + k * y3;
+  return `matrix3d(${[a / w, d / w, 0, g / w, b / h, e / h, 0, k / h, 0, 0, 1, 0, x0, y0, 0, 1].join(",")})`;
+}
+
+/** An app insert drawn on the phone in Theo's hands: Blender tracks the
+ *  screen's corners every frame (phone_track.json), and the insert's screen
+ *  is mapped onto them. A frame with no track shows the insert full frame. */
+function OnPhone({ children }) {
+  const frame = useCurrentFrame();
+  const q = phoneTrack.frames[String(frame + 1)];
+  if (!q) return children;
+  return (
+    <div style={{ position: "absolute", left: 0, top: 0, width: SCREEN_PX.width, height: SCREEN_PX.height,
+      transformOrigin: "0 0", transform: quadMatrix(SCREEN_PX.width, SCREEN_PX.height, q), overflow: "hidden" }}>
+      <ScreenOnly.Provider value>{children}</ScreenOnly.Provider>
+      {/* a little glass: a soft sheen from the top left */}
+      <div style={{ position: "absolute", inset: 0, pointerEvents: "none",
+        background: "linear-gradient(150deg, rgba(255,255,255,0.12), rgba(255,255,255,0) 38%)" }} />
+    </div>
+  );
+}
 
 function insertAt(frame) {
   const f = frame + 1;
@@ -78,7 +113,7 @@ function Tag() {
   const left = o.start + o.frames - 1 - (frame + 1);
   const shown = Math.min(interpolate(since, [0, 6], [0, 1], { extrapolateRight: "clamp" }),
     interpolate(left, [0, 5], [0, 1], { extrapolateRight: "clamp" }));
-  const top = insertAt(frame) ? 425 : 1290;
+  const top = insertAt(frame) || overlayAt(frame, "captionTop") ? 425 : 1290;
   return (
     <div style={{ position: "absolute", left: 60, width: 870, top, display: "flex", justifyContent: "center",
       opacity: shown, transform: `translateY(${(1 - shown) * 18}px)` }}>
@@ -138,9 +173,11 @@ export function Story003({ accent = ACCENT, voice = STORY_003.defaultProps.voice
           const Insert = INSERTS[i.key].component;
           const scene = i.sceneFrames ?? i.frames;
           return (
-            <Sequence key={i.key} from={i.start - 1} durationInFrames={scene} playbackRate={scene / i.frames}>
-              <Insert />
-            </Sequence>
+            <OnPhone key={i.key}>
+              <Sequence from={i.start - 1} durationInFrames={scene} playbackRate={scene / i.frames}>
+                <Insert />
+              </Sequence>
+            </OnPhone>
           );
         })}
         <Tally />

@@ -49,6 +49,8 @@ Frames are JPEGs, deleted once the MP4 is made (`--keep-frames` keeps them).
 - `lib/voxel.py`: `Mascot`, the app's pixel mascots (Talon, Poise, Beaker)
   as voxel toys, one mesh per sprite frame, played at the sprite's own fps.
   `scripts/export_sprites.mjs` refreshes `sprites/*.json` from the app.
+  Story 003 no longer uses them: the owner found agents coming to life in
+  the room weird, so agents appear only in the app, on a character's phone.
 - `lib/stage.py` also has `Lighting` (day and night, keyed per cut) and
   `CameraRig` (one camera for a whole film, baked every frame).
 - `stories/<number>-<slug>/`: a whole film. `story.authored.json` holds the
@@ -82,26 +84,35 @@ the interpolation preference for keys added from Python, which is why
        --words voice/liam_words.json --speed 1.25 --audio ../public/town/story003_voice.m4a
    ```
 
-   Each beat becomes its line plus a short lead and tail (and the beat's
-   `hold` for punchlines and the end card). Film plays at most 1.6 times and
-   an app screen at most 1.5 times faster, so a beat full of screens keeps a
-   pause rather than racing. It writes `story.json` (with a `map` per beat,
+   The voice goes first: each line cut out of the take inside the real
+   silence around it (word stamps are a tenth of a second off, and cutting by
+   them clipped a sliver of the next line on), then line after line 0.16 s
+   apart, plus the beat's `hold` after punchlines. Each beat's picture runs
+   from just before its line to just before the next. Film plays at most 1.75
+   times and an app screen at most 1.8 times faster; a beat that still needs
+   more time lets the next line start up to 0.4 s before the cut. It writes `story.json` (with a `map` per beat,
    which `build.py`'s `F()` follows), `voice.json` (each caption word's frame)
-   and the narration track, and prints the `--skip` list. A new speed is one
-   re-run, but the film has to be rendered again.
+   and the narration track. A new speed is one re-run, but the film has to be
+   rendered again.
 3. **Render the film.**
 
    ```bash
    ./render.sh stories/003-the-transcript/build.py --stills 400,1600 --scale 25 --samples 8   # check beats
-   ./render.sh stories/003-the-transcript/build.py --samples 20 --save --skip "<printed list>"
+   ./render.sh stories/003-the-transcript/build.py --samples 20 --save
    ```
 
-   `--skip` takes the frames an app-screen insert covers (they render black,
-   instantly). The MP4 goes to `out/story003/`; copy it to
+   `--skip` takes frames nobody sees (they render black, instantly); app
+   screens now play on the phone in the shot, so nothing is skipped by
+   default. The MP4 goes to `out/story003/`; copy it to
    `social/public/town/story003.mp4`.
-4. **Assemble** `Story003` in Remotion: captions, tags, inserts (played at
-   `sceneFrames / frames` through `Sequence playbackRate`), the end card and
-   the voice.
+   The build also writes `phone_track.json`: for every frame of an app
+   screen, the four corners of the phone screen in his hands, in frame
+   pixels. Those shots are his view of the phone (`sets.phone` has the app
+   screens' 374:662 proportions).
+4. **Assemble** `Story003` in Remotion: captions, tags, the app screens
+   (drawn by `PhoneFrame` in its `ScreenOnly` mode, mapped onto the tracked
+   corners with a `matrix3d`, and played at `sceneFrames / frames` through
+   `Sequence playbackRate`), the end card and the voice.
 
 Portrait framing is narrow: at 15 studs a 50 degree camera sees about 8
 studs across, so keep everyone in a shot within that, and never point a

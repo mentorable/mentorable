@@ -288,13 +288,15 @@ class CameraRig:
         bpy.context.scene.camera = self.cam
         self.shots = []
 
-    def shot(self, f0, f1, loc0, at0, loc1=None, at1=None, fov=50, fov1=None, ease="inout"):
-        self.shots.append((f0, f1, loc0, at0, loc1 or loc0, at1 or at0, fov, fov1 or fov, ease))
+    def shot(self, f0, f1, loc0, at0, loc1=None, at1=None, fov=50, fov1=None, ease="inout", pri=0):
+        """`pri`: where shots overlap, the higher one wins (an insert's phone
+        shot over the scene's wider shot)."""
+        self.shots.append((pri, f0, f1, loc0, at0, loc1 or loc0, at1 or at0, fov, fov1 or fov, ease))
 
     def bake(self):
         from .motion import smooth
         from .rig import set_interpolation
-        for f0, f1, l0, a0, l1, a1, v0, v1, ease in sorted(self.shots):
+        for _, f0, f1, l0, a0, l1, a1, v0, v1, ease in sorted(self.shots, key=lambda s: (s[0], s[1])):
             for f in range(f0, f1 + 1):
                 u = (f - f0) / max(1, f1 - f0)
                 u = smooth(u) if ease == "inout" else (1 - (1 - u) ** 2 if ease == "out" else u)

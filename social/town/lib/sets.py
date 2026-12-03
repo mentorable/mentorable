@@ -123,12 +123,21 @@ def bottle(name, loc, color=(120, 190, 235), label=True, height=0.8):
     return objs
 
 
+# The screen's proportions are the app screens' (374 x 662 CSS px, the part of
+# the phone a Remotion insert draws), so an insert maps onto it edge to edge.
+PHONE_SCREEN = (0.62, 1.0975)
+
+
 def phone(name, glow=True):
-    """A phone held flat in front of a hand: built at the origin."""
-    body = box(f"{name}_body", (0.7, 0.12, 1.3), (0, 0, 0), plastic("phone_body", (30, 30, 36), rough=0.3))
-    screen = box(f"{name}_screen", (0.6, 0.02, 1.15), (0, -0.07, 0), plastic("phone_screen", (210, 230, 255), emit=1.6 if glow else 0), round=0)
+    """A phone held flat in front of a hand: built at the origin, screen
+    facing -Y. Its screen is the child `<name>_screen`; story films track its
+    corners so Remotion can put the app on it."""
+    w, h = PHONE_SCREEN
+    body = box(f"{name}_body", (w + 0.1, 0.1, h + 0.14), (0, 0, 0), plastic("phone_body", (30, 30, 36), rough=0.3))
+    screen = box(f"{name}_screen", (w, 0.02, h), (0, -0.06, 0),
+                 plastic("phone_screen", (236, 238, 242), emit=1.4 if glow else 0), round=0)
     screen.parent = body
-    screen.location = (0, -0.07, 0)
+    screen.location = (0, -0.06, 0)
     return body
 
 

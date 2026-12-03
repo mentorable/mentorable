@@ -24,7 +24,7 @@
    "start": 265,
    "frames": 90,
    "inserts": [],
-   "hold": 0.35
+   "hold": 0.2
   },
   {
    "id": 4,
@@ -46,7 +46,7 @@
    "start": 559,
    "frames": 96,
    "inserts": [],
-   "hold": 0.35
+   "hold": 0.2
   },
   {
    "id": 7,
@@ -115,7 +115,13 @@
    "line": "Step one: learn to test water. That's where Mentorable's agents came in, AI helpers that each do one job.",
    "start": 1495,
    "frames": 246,
-   "inserts": []
+   "inserts": [
+    {
+     "key": "agentsHub",
+     "start": 1567,
+     "frames": 174
+    }
+   ]
   },
   {
    "id": 12,
@@ -149,7 +155,7 @@
    "start": 2179,
    "frames": 60,
    "inserts": [],
-   "hold": 0.35
+   "hold": 0.2
   },
   {
    "id": 15,
@@ -170,7 +176,7 @@
    "start": 2449,
    "frames": 96,
    "inserts": [],
-   "hold": 0.35
+   "hold": 0.2
   },
   {
    "id": 17,
@@ -198,7 +204,7 @@
    "start": 2893,
    "frames": 96,
    "inserts": [],
-   "hold": 0.35
+   "hold": 0.2
   },
   {
    "id": 20,
@@ -213,7 +219,7 @@
    "start": 3073,
    "frames": 84,
    "inserts": [],
-   "hold": 0.35
+   "hold": 0.2
   },
   {
    "id": 22,
@@ -228,7 +234,7 @@
    "start": 3253,
    "frames": 114,
    "inserts": [],
-   "hold": 0.35
+   "hold": 0.2
   },
   {
    "id": 24,
@@ -236,7 +242,7 @@
    "start": 3367,
    "frames": 180,
    "inserts": [],
-   "hold": 0.35
+   "hold": 0.2
   },
   {
    "id": 25,
@@ -320,6 +326,12 @@
    "start": 3253,
    "frames": 57,
    "note": "the news headline sits where captions usually go"
+  },
+  {
+   "kind": "captionTop",
+   "start": 1741,
+   "frames": 126,
+   "note": "the lab's sign sits where captions usually go"
   }
  ]
 }

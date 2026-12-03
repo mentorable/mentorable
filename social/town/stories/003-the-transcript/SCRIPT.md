@@ -80,9 +80,10 @@ camera pulls back slowly. The town is dark outside the window.
 **7 · 0:20**
 > Then I found Mentorable, an app that helps high schoolers get ready for college applications.
 
-Close on Theo's phone lighting up his face. Cut to the screen itself: the real
-Mentorable app (an insert of real screens, not a mock-up). Text on screen:
-**Mentorable · college applications, planned with you**.
+Close on Theo's phone lighting up his face. Cut to his view of the phone in
+his hands: the real Mentorable app on its screen (real screens, not a
+mock-up). Every app screen in the film is shown this way, on the phone he is
+holding, never as a cutaway on a blank background.
 
 **8 · 0:26**
 > You give it your grades, classes and activities. Its Quest turns one goal into milestones, with one small task a day.
@@ -117,26 +118,25 @@ Hold it long enough to read.
 **11 · 0:47**
 > Step one: learn to test water. That's where Mentorable's agents came in, AI helpers that each do one job.
 
-Back in the bedroom. Three blocky birds pop into the room one after another,
-landing on the desk, the shelf and the bed frame: a hawk, a heron and a
-pelican. These are the app's own mascots built as 3D voxel figures. Text on
-screen: **Agents · AI helpers, each with one job**.
+Back in the bedroom, Theo grinning at his phone. His view: the app's Agents
+hub, scrolling past the four agents' cards (Beaker, Talon, Quill, Poise), each
+mascot idling on its tile. The agents only ever appear in the app, never as
+creatures in the room. Text on screen: **Agents · AI helpers, each with one job**.
 
 **12 · 0:55**
 > Talon, the opportunity hawk, found me an internship at a water lab, and checked it on the lab's own site.
 
-Talon takes off through the window. Aerial over the town; it circles a building
-with a water-drop sign, **Brickvale Water Lab**. Insert of the real Talon board:
-a listing card with its deadline and a "why it fits you" line pointing to his
-chemistry grade.
+Outside a building with a water-drop sign, **Brickvale Water Lab**, the camera
+drifting in. Then his phone: the real Talon listing, verified on the lab's own
+page, with a "why it fits you" line pointing to his chemistry grade.
 
 Name tag: **Talon · finds internships, programs and scholarships, checked at the source**.
 
 **13 · 1:03**
 > Poise, the interview heron, ran practice interviews with me, out loud, and told me what worked.
 
-Theo sits facing Poise across two chairs. Poise asks; Theo answers, gesturing.
-Insert of the real Poise report: notes on his own answers.
+Theo on his bed, talking out loud into his phone: a practice interview. Then
+his phone: the real Poise report, notes on his own answers.
 
 Name tag: **Poise · practice interviews, out loud**.
 
@@ -149,8 +149,8 @@ A scientist gives him a thumbs up.
 **15 · 1:11**
 > Then Beaker, the outreach pelican, read up on our district's facilities director and helped me email her.
 
-Beaker in its postal cap, its pouch full of letters. Insert of the real Beaker
-draft screen: a short email with its sources marked.
+Theo at his desk, on his phone. His view: the real Beaker draft screen, a
+short email with its sources marked.
 
 Name tag: **Beaker · helps you write to the right person**.
 
@@ -167,8 +167,8 @@ the email at her desk and nods.
 
 The nod to the trend's original. Night street: a house pulsing with party
 lights, classmates dancing in the window. Theo walks past the other way with
-a cooler of sample bottles and doesn't look up. Over his shoulder, Quest's
-streak flame grows on his phone.
+a cooler of sample bottles and doesn't look up. He sets it down and checks his
+phone: his view of Quest's streak flame growing.
 
 The trending "huss huss huss" sound could sit under this beat. It's another
 creator's original sound, so add it inside TikTok when posting if the account
@@ -254,9 +254,9 @@ Characters (R6, like the test shot):
 
 Distinctive props mark who is who: medals, the lab coat, the blazer and trophy.
 
-Agents: Talon, Poise and Beaker as voxel figures built straight from the app's
-sprite grids (`src/components/agents/sprites/*.js`), so they match the app
-exactly. They need perch, hop, fly and talk motions.
+Agents: only in the app, on his phone (the owner, 2026-12-03: birds that come
+to life in the room read as weird). `lib/voxel.py` can still build them as
+voxel figures for another story.
 
 New motions:
 - point and laugh
@@ -270,10 +270,13 @@ New motions:
 - a gavel tap
 - hanging a frame
 
-App inserts: real screens captured from the app with demo data:
+App screens: real screens rebuilt from the app with demo data, drawn on the
+phone in his hands (Blender tracks the screen's corners, Remotion maps the
+screen onto them):
 - the record
 - Quest's questions and plan
 - the streak
+- the Agents hub
 - a Talon listing
 - a Poise report
 - a Beaker draft
