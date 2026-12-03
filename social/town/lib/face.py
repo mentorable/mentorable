@@ -6,8 +6,8 @@ edges. The head material projects them onto the front of the head along Y
 and mixes them with three keyable values:
 
     blink        0 open eyes, 1 closed
-    mouth_small  1 shows the small open mouth
-    mouth_big    1 shows the big open mouth (the smile shows when both are 0)
+    mouth_<name> 1 shows that mouth (small, big, flat, frown); the smile
+                 shows when they are all 0
 
 Swap a feature by drawing a different mask; the material does not change.
 Texture space is the front 1.2 x 1.2 studs of the head, u right, v up.
@@ -43,29 +43,48 @@ def _arc(u, v, cx, cy, r, thick, a0, a1):
     return band
 
 
+_IMAGES = {}
+
+
 def _image(name, mask):
+    """Drawn once per feature and shared by every head."""
+    if name in _IMAGES:
+        return _IMAGES[name]
     alpha = mask.astype(np.float32).reshape(RES, SS, RES, SS).mean(axis=(1, 3))
     px = np.zeros((RES, RES, 4), np.float32)
     px[..., 3] = alpha
     img = bpy.data.images.new(name, RES, RES, alpha=True)
     img.pixels.foreach_set(px.ravel())
     img.pack()
+    _IMAGES[name] = img
     return img
 
 
+_CLASSIC = {}
+
+
 def classic_masks():
-    """The classic smile face plus the frames it needs to blink and talk."""
+    """The classic smile face plus the frames it needs to blink and talk.
+    Drawn once per run."""
+    if _CLASSIC:
+        return _CLASSIC
     u, v = _grid()
     eye_y = 0.60
     eyes = [(0.39, eye_y), (0.61, eye_y)]
-    return {
+    _CLASSIC.update({
         "eyes_open": _ellipse(u, v, *eyes[0], 0.036, 0.075) | _ellipse(u, v, *eyes[1], 0.036, 0.075),
         "eyes_shut": _ellipse(u, v, eyes[0][0], eye_y - 0.02, 0.046, 0.013)
                      | _ellipse(u, v, eyes[1][0], eye_y - 0.02, 0.046, 0.013),
         "smile": _arc(u, v, 0.5, 0.52, 0.165, 0.03, 208, 332),
         "mouth_small": _ellipse(u, v, 0.5, 0.40, 0.065, 0.045),
         "mouth_big": (v <= 0.45) & _ellipse(u, v, 0.5, 0.45, 0.14, 0.12),
-    }
+        "mouth_flat": ((np.abs(v - 0.42) <= 0.015) & (np.abs(u - 0.5) <= 0.09))
+                      | _ellipse(u, v, 0.41, 0.42, 0.015, 0.015) | _ellipse(u, v, 0.59, 0.42, 0.015, 0.015),
+        "mouth_frown": _arc(u, v, 0.5, 0.30, 0.13, 0.028, 40, 140),
+    })
+    return _CLASSIC
+
+MOUTHS = ("small", "big", "flat", "frown")
 
 
 def head_material(name, skin, masks=None):
@@ -93,7 +112,7 @@ def head_material(name, skin, masks=None):
 
     def tex(key):
         t = N.new("ShaderNodeTexImage")
-        t.image = _image(f"{name}_{key}", masks[key])
+        t.image = _image(f"face_{key}", masks[key])
         t.extension = "CLIP"
         t.interpolation = "Linear"
         L.new(mp.outputs["Vector"], t.inputs["Vector"])
@@ -118,14 +137,20 @@ def head_material(name, skin, masks=None):
         n.outputs[0].default_value = 0.0
         return n
 
-    keys = {k: value(k) for k in ("blink", "mouth_small", "mouth_big")}
-    blink, small, big = (keys[k].outputs[0] for k in ("blink", "mouth_small", "mouth_big"))
+    keys = {"blink": value("blink")}
+    keys.update({f"mouth_{k}": value(f"mouth_{k}") for k in MOUTHS})
+    blink = keys["blink"].outputs[0]
 
     eo, es = tex("eyes_open"), tex("eyes_shut")
     eyes = m("ADD", eo, m("MULTIPLY", m("SUBTRACT", es, eo), blink))
-    closed = m("SUBTRACT", m("SUBTRACT", 1.0, small), big, clamp=True)
-    mouth = m("ADD", m("MULTIPLY", tex("smile"), closed),
-              m("ADD", m("MULTIPLY", tex("mouth_small"), small), m("MULTIPLY", tex("mouth_big"), big)))
+    closed = 1.0
+    mouth = None
+    for k in MOUTHS:
+        on = keys[f"mouth_{k}"].outputs[0]
+        closed = m("SUBTRACT", closed, on, clamp=True)
+        part = m("MULTIPLY", tex(f"mouth_{k}"), on)
+        mouth = part if mouth is None else m("ADD", mouth, part)
+    mouth = m("ADD", mouth, m("MULTIPLY", tex("smile"), closed))
     face = m("MAXIMUM", eyes, mouth)
 
     nsep = N.new("ShaderNodeSeparateXYZ")

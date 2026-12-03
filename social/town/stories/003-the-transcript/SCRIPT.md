@@ -126,7 +126,7 @@ screen: **Agents · AI helpers, each with one job**.
 > Talon, the opportunity hawk, found me an internship at a water lab, and checked it on the lab's own site.
 
 Talon takes off through the window. Aerial over the town; it circles a building
-with a water-drop sign, **Riverside Water Lab**. Insert of the real Talon board:
+with a water-drop sign, **Brickvale Water Lab**. Insert of the real Talon board:
 a listing card with its deadline and a "why it fits you" line pointing to his
 chemistry grade.
 

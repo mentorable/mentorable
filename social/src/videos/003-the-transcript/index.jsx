@@ -1,0 +1,163 @@
+import { AbsoluteFill, Audio, OffthreadVideo, Sequence, interpolate, staticFile, useCurrentFrame } from "remotion";
+import story from "../../../town/stories/003-the-transcript/story.json";
+import { InkProvider, SANS, TEXT, TEXT_MUTED, WHITE, inkFor, lighten, useInk } from "../../brand/brand.js";
+import { BEAKER, TALON } from "../../brand/sprites.js";
+import { POISE } from "../../../../src/components/agents/sprites/poise.js";
+import { Wordmark } from "../../kit/Brand.jsx";
+import { FrameSprite } from "../../kit/FrameSprite.jsx";
+import { ACCENT } from "./demoData.js";
+import { INSERTS } from "./inserts/index.js";
+
+// Video #3, "The transcript": the In this town story. The picture is the
+// Blender render (social/town/stories/003-the-transcript, copied to
+// public/town/story003.mp4); on top go the app-screen cutaways, the captions
+// (one word at a time, the trend's style), the name tags, the day tally and
+// the end card. Every frame number comes from story.json, which the Blender
+// build reads too, so the two never drift. Story frames count from 1;
+// Remotion's from 0.
+
+const ALL_INSERTS = story.beats.flatMap((b) => b.inserts);
+const NAMES = new Set(["mentorable", "mentorable's", "quest", "talon", "poise", "beaker", "agents"]);
+
+export const STORY_003 = {
+  id: "Story003",
+  durationInFrames: story.totalFrames,
+  defaultProps: { accent: ACCENT, voice: null },
+};
+
+function insertAt(frame) {
+  const f = frame + 1;
+  return ALL_INSERTS.find((i) => f >= i.start && f < i.start + i.frames);
+}
+
+function overlayAt(frame, kind) {
+  const f = frame + 1;
+  return story.overlays.find((o) => o.kind === kind && f >= o.start && f < o.start + o.frames);
+}
+
+// Each word gets a share of its beat by length, plus a pause after
+// punctuation, and holds until the next word.
+function wordTimings() {
+  const words = [];
+  for (const b of story.beats) {
+    const raw = b.line.split(/\s+/).filter(Boolean);
+    const weight = (w) => w.replace(/[^\w']/g, "").length + 2 + (/[.,?:!]["”]?$/.test(w) ? 4 : 0);
+    const total = raw.reduce((s, w) => s + weight(w), 0);
+    const span = b.frames - 12;
+    let t = b.start - 1 + 3;
+    for (const w of raw) {
+      words.push({ text: w.replace(/^["“]|["”.,:!]+$/g, "").replace(/["”]$/, ""), start: Math.round(t) });
+      t += (span * weight(w)) / total;
+    }
+    words.push({ text: null, start: b.start - 1 + b.frames - 4 });
+  }
+  return words;
+}
+const WORDS = wordTimings();
+
+function Caption() {
+  const frame = useCurrentFrame();
+  const ink = useInk();
+  if (overlayAt(frame, "endcard")) return null;
+  let current = null;
+  for (const w of WORDS) {
+    if (w.start <= frame) current = w;
+    else break;
+  }
+  if (!current || !current.text) return null;
+  const since = frame - current.start;
+  const scale = interpolate(since, [0, 3], [0.84, 1], { extrapolateRight: "clamp" });
+  const hi = NAMES.has(current.text.toLowerCase());
+  const top = insertAt(frame) || overlayAt(frame, "captionTop") ? 230 : 1100;
+  return (
+    <div style={{ position: "absolute", left: 60, width: 870, top, height: 200, display: "flex",
+      alignItems: "center", justifyContent: "center" }}>
+      <span style={{ fontFamily: SANS, fontWeight: 800, fontSize: 132, lineHeight: 1, letterSpacing: "-0.01em",
+        color: hi ? lighten(ink.accent, 0.3) : WHITE, WebkitTextStroke: "16px #121212", paintOrder: "stroke fill",
+        textShadow: "0 9px 0 rgba(0,0,0,0.35)", transform: `scale(${scale})`, whiteSpace: "nowrap" }}>
+        {current.text}
+      </span>
+    </div>
+  );
+}
+
+function Tag() {
+  const frame = useCurrentFrame();
+  const ink = useInk();
+  const o = overlayAt(frame, "tag");
+  if (!o) return null;
+  const since = frame + 1 - o.start;
+  const left = o.start + o.frames - 1 - (frame + 1);
+  const shown = Math.min(interpolate(since, [0, 6], [0, 1], { extrapolateRight: "clamp" }),
+    interpolate(left, [0, 5], [0, 1], { extrapolateRight: "clamp" }));
+  const top = insertAt(frame) ? 425 : 1290;
+  return (
+    <div style={{ position: "absolute", left: 60, width: 870, top, display: "flex", justifyContent: "center",
+      opacity: shown, transform: `translateY(${(1 - shown) * 18}px)` }}>
+      <div style={{ background: WHITE, borderRadius: 26, padding: "18px 30px", maxWidth: 870, textAlign: "center",
+        boxShadow: "0 10px 30px rgba(0,0,0,0.25)" }}>
+        <div style={{ fontFamily: SANS, fontWeight: 800, fontSize: 46, color: ink.title, lineHeight: 1.1 }}>{o.title}</div>
+        <div style={{ fontFamily: SANS, fontWeight: 600, fontSize: 34, color: TEXT, lineHeight: 1.25, marginTop: 6 }}>{o.sub}</div>
+      </div>
+    </div>
+  );
+}
+
+function Tally() {
+  const frame = useCurrentFrame();
+  const o = overlayAt(frame, "tally");
+  if (!o) return null;
+  const since = frame + 1 - o.start;
+  const shown = interpolate(since, [0, 6], [0, 1], { extrapolateRight: "clamp" });
+  return (
+    <div style={{ position: "absolute", left: 60, width: 870, top: 300, display: "flex", justifyContent: "center", opacity: shown }}>
+      <div style={{ background: WHITE, borderRadius: 26, padding: "20px 34px", fontFamily: SANS, fontWeight: 800,
+        fontSize: 50, color: TEXT, boxShadow: "0 10px 30px rgba(0,0,0,0.25)" }}>{o.title}</div>
+    </div>
+  );
+}
+
+function EndCard() {
+  const frame = useCurrentFrame();
+  const o = overlayAt(frame, "endcard");
+  if (!o) return null;
+  const since = frame + 1 - o.start;
+  const shown = interpolate(since, [0, 10], [0, 1], { extrapolateRight: "clamp" });
+  return (
+    <AbsoluteFill style={{ background: `rgba(245,245,245,${0.96 * shown})`, alignItems: "center", justifyContent: "center" }}>
+      <div style={{ opacity: shown, display: "flex", flexDirection: "column", alignItems: "center", gap: 46, marginTop: -120 }}>
+        <Wordmark size={120} />
+        <div style={{ display: "flex", gap: 30, alignItems: "flex-end" }}>
+          <FrameSprite sprite={TALON} state="celebrating" scale={6} />
+          <FrameSprite sprite={POISE} state="celebrating" scale={6} offset={5} />
+          <FrameSprite sprite={BEAKER} state="celebrating" scale={6} offset={9} />
+        </div>
+        <div style={{ fontFamily: SANS, fontWeight: 700, fontSize: 58, color: TEXT }}>Link in bio</div>
+        <div style={{ fontFamily: SANS, fontWeight: 500, fontSize: 36, color: TEXT_MUTED }}>College applications, planned with you</div>
+      </div>
+    </AbsoluteFill>
+  );
+}
+
+export function Story003({ accent = ACCENT, voice = null }) {
+  return (
+    <InkProvider value={inkFor(accent)}>
+      <AbsoluteFill style={{ background: "#000" }}>
+        <OffthreadVideo src={staticFile("town/story003.mp4")} muted />
+        {ALL_INSERTS.map((i) => {
+          const Insert = INSERTS[i.key].component;
+          return (
+            <Sequence key={i.key} from={i.start - 1} durationInFrames={i.frames}>
+              <Insert />
+            </Sequence>
+          );
+        })}
+        <Tally />
+        <Tag />
+        <Caption />
+        <EndCard />
+        {voice ? <Audio src={staticFile(voice)} /> : null}
+      </AbsoluteFill>
+    </InkProvider>
+  );
+}
