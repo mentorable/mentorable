@@ -268,6 +268,9 @@ def _outreach_section(cards: list[dict], tries_left: int | None = None) -> str:
         tries = "They have used all their Beaker tries, so Beaker cannot start a new outreach for them."
     text = (
         "## Beaker, the outreach agent\n"
+        "Call Beaker what it is, a cold emailing tool. When it comes up, say in a sentence why cold emailing matters: "
+        "most research spots, internships and mentorships open to high school students are never posted, so a short, "
+        "specific email to the right person is often how they start.\n"
         "On the Agents page, Beaker (a pelican) helps them reach a professor or professional about research, an "
         "internship, an informational chat or advice: it finds the right person, checks the email address on a public "
         "page, ties every fact about that person to a real source, and drafts a short email they review, edit and "

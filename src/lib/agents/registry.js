@@ -14,14 +14,14 @@ const mocks = (n) => `${n === 1 ? "mock" : "mocks"}`;
 
 /** Beaker, the outreach pelican. Every line the outreach screens show. */
 export const BEAKER_LINES = {
-  hubTagline: "I find the right person, read up on their work, and help you write a short email that sounds like you.",
+  hubTagline: "I'm your cold emailing tool. Most research spots, internships and mentors for high schoolers are never posted, so a short email to the right person is often the way in. I find that person, read up on their work, and help you write it.",
 
-  boardHello: "Welcome to the mail room. Everyone you're reaching out to lives here.",
-  boardEmpty: "Nothing in my pouch yet. Tell me a person you'd like to reach, or a goal, and I'll help you write to them.",
+  boardHello: "Welcome to the mail room. Cold emails are how students land research spots and mentors that are never posted. Everyone you're writing to lives here.",
+  boardEmpty: "Nothing in my pouch yet. A cold email is a short note to someone you haven't met, asking for one small thing, like advice or a spot in their lab. Tell me a person or a goal and I'll help you write one.",
   boardNoTries: "You've used both of your tries, so I can't start a new search. Everything here still works: add people by hand, edit drafts and send what's ready.",
   nudge: (name, n) => `It's been ${days(n)} since you wrote to ${name}. People get busy, so a short, friendly follow-up is fair.`,
 
-  who: "Who should this letter go to? Name someone you have in mind, or give me a goal and I'll find a few people.",
+  who: "Who should this cold email go to? Name someone you have in mind, or give me a goal and I'll find a few people.",
   shortlist: "I found a few people who fit. Pick the one you'd most like to hear from.",
   details: "A few quick choices so the email says what you mean, in a voice that sounds like you.",
   researching: [
@@ -201,7 +201,7 @@ export const AGENTS = [
   {
     id: "outreach",
     name: "Beaker",
-    role: "Outreach pelican",
+    role: "Cold email pelican",
     tagline: BEAKER_LINES.hubTagline,
     route: "/agents/outreach",
     status: "live",
