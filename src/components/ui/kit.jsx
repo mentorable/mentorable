@@ -1,6 +1,6 @@
 import { useEffect, useId } from "react";
 import Spinner from "../common/Spinner.jsx";
-import { readableOn } from "../../lib/theme.js";
+import { lighten, readableOn } from "../../lib/theme.js";
 import { Glyph } from "./Icons.jsx";
 import {
   AMBER_BG, AMBER_EDGE, AMBER_LINE, AMBER_TEXT, BG, BORDER, DANGER, DANGER_BG, DANGER_LINE, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS,
@@ -246,15 +246,14 @@ function Mark({ kind, size }) {
 
 /** A page's mark sitting on a soft tile of the accent: the small badge each
  *  page uses for its marks (a College List group, a Quest milestone). */
-export function StampTile({ kind, size = 40, lit = true, solid = false, title }) {
+export function StampTile({ kind, size = 40, lit = true, title }) {
   const ink = useAgentInk();
-  // `solid`: a lit tile filled with the accent (the button's own fill and ink),
-  // for marks that must stand out from a pale card rather than sit in it.
-  const look = !lit
-    ? { background: "#efedf3", border: `1px solid ${BORDER}`, color: TEXT_MUTED }
-    : solid
-      ? { background: ink.button.bg, border: `1px solid ${ink.button.bg}`, color: ink.button.fg }
-      : { background: ink.softer, border: `1px solid ${ink.soft}`, color: ink.onSoft };
+  // Lit: filled with the accent (the button's own fill and ink), so the mark
+  // stands out on the grey page and on a white card alike. A pale tint
+  // blended into both. Unlit: grey.
+  const look = lit
+    ? { background: ink.button.bg, border: `1px solid ${ink.button.bg}`, color: ink.button.fg }
+    : { background: "#efedf3", border: `1px solid ${BORDER}`, color: TEXT_MUTED };
   return (
     <span role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true}
       style={{ flexShrink: 0, width: size, height: size, borderRadius: RADIUS.control, display: "inline-flex",
@@ -281,7 +280,9 @@ export function Tip({ name, title, stamp = "sparkle", tone = "accent", maxWidth 
         <StampTile kind={stamp} />
       </span>
       <div style={{ flex: "1 1 auto", minWidth: 0, maxWidth, boxSizing: "border-box", padding: "12px 16px",
-        background: accent ? ink.softer : WHITE, border: `1px solid ${accent ? ink.soft : BORDER}`,
+        // The accent tone is a clear tint with an accent edge: the palest tint
+        // vanished on the grey page.
+        background: accent ? ink.soft : WHITE, border: `1.5px solid ${accent ? lighten(ink.accent, 0.62) : BORDER}`,
         borderRadius: RADIUS.card, fontFamily: SANS, fontSize: "1rem", fontWeight: 600, color: TEXT, lineHeight: 1.5,
         overflowWrap: "anywhere" }}>
         {name && <span style={SR_ONLY}>{name}: </span>}
