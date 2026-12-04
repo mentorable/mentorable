@@ -1374,51 +1374,160 @@ def test_dismiss_hides_it_for_the_rest_of_the_day(pass2):
     assert run(svc.get_nudge(U, TZ))["nudge"]["kind"] == "behind" and len(nudges(pass2)) == 2
 
 
+def wrapup_of(milestone_id, uid=U):
+    return run(svc.get_wrapup(uid, TZ, milestone_id))["wrapup"]
+
+
+def not_found(milestone_id, uid=U):
+    with pytest.raises(QuestError) as err:
+        run(svc.get_wrapup(uid, TZ, milestone_id))
+    assert err.value.status == 404 and err.value.code == "not_found"
+
+
 def test_a_finished_milestone_is_wrapped_up_once(pass2, monkeypatch):
     finish_milestone_one(pass2, monkeypatch)
     wrap = Wrap()
     monkeypatch.setattr(svc, "write_wrapup", wrap)
-    out = run(svc.get_nudge(U, TZ))["nudge"]
-    assert out["kind"] == "wrapup" and out["title"] == "Milestone 1 done: Build the signup screen"
-    assert out["line"] == "You built the signup screen." and out["made"] == ["Signup screen"]
-    assert out["next"] == "Milestone 2: Test with a club"
-    assert out["actions"][0]["label"] == "Add it to my Portfolio"
+    ms = first_milestone(pass2)
+    out = wrapup_of(ms["id"])
+    assert out == {
+        "milestone_id": ms["id"], "position": 1, "title": "Build the signup screen",
+        "summary": "You built the signup screen.", "made": ["Signup screen"],
+        "next": "Milestone 2: Test with a club",
+        "actions": [
+            {"label": "Add it to my Portfolio",
+             "message": "I just finished the milestone 'Build the signup screen' in my quest. Suggest how to "
+                        "update my Portfolio with it, and show me the exact wording before you save anything."},
+            {"label": "What's next?",
+             "message": "I just finished 'Build the signup screen'. What should I focus on in the next milestone?"},
+        ],
+    }
     assert len(wrap.calls) == 1 and used(pass2, "wrapup") == 1
     kw = wrap.calls[0]
     assert kw["milestone"]["position"] == 1 and kw["next_milestone"]["position"] == 2
     assert kw["checkins"] == [f"Built part {i} of the signup screen and tested it" for i in range(1, 5)]
     assert kw["outcomes"] == []
     assert first_milestone(pass2)["wrapup"] == {"summary": "You built the signup screen.", "made": ["Signup screen"]}
-    row = nudges(pass2)[0]
-    assert row["kind"] == "wrapup" and row["milestone_id"] == first_milestone(pass2)["id"]
+    assert nudges(pass2) == []                                       # the moment is not a nudge row
 
-    # Again today: the same card, no second model call.
-    assert run(svc.get_nudge(U, TZ))["nudge"] == out and len(wrap.calls) == 1
-    # Tomorrow: the wrap-up is not shown again, and nothing new is paid for.
-    pass2.now += timedelta(days=1)
-    assert run(svc.get_nudge(U, TZ)) == {"nudge": None}
-    assert len(wrap.calls) == 1 and used(pass2, "wrapup") == 1 and len(nudges(pass2)) == 1
-    # A wrap-up already stored is reused even if its nudge row went missing.
-    pass2.db.t["quest_nudges"].clear()
-    again = run(svc.get_nudge(U, TZ))["nudge"]
-    assert again["line"] == "You built the signup screen." and len(wrap.calls) == 1
-    # The advisor's brief carries the latest one.
+    # Asked again, today or on a later day: the same wrap-up, read back, no model.
+    assert wrapup_of(ms["id"]) == out
+    pass2.now += timedelta(days=9)
+    assert wrapup_of(ms["id"]) == out
+    assert len(wrap.calls) == 1 and used(pass2, "wrapup") == 1
+    # The advisor's brief carries it, and the log shows it on the finished milestone.
     assert svc.brief_for_chat(U, TZ)["last_wrapup"] == \
         {"milestone": "Build the signup screen", "summary": "You built the signup screen."}
-    # And the log shows it on the finished milestone.
     ms_entry = next(e for e in run(svc.get_log(U, TZ))["entries"] if e["kind"] == "milestone")
     assert ms_entry["text"] == "You built the signup screen." and ms_entry["milestone"] == 1
 
 
-def test_a_wrap_up_beats_a_stuck_nudge_and_an_old_milestone_gets_none(pass2, monkeypatch):
+def test_the_check_in_that_finishes_a_milestone_names_it_for_the_moment(pass2, monkeypatch):
+    start_quest(pass2)
+    monkeypatch.setattr(svc, "generate_task", Model())
+    for slot in range(1, 5):
+        if slot > 1:
+            pass2.now += timedelta(days=1)
+        run(svc.open_task(U, TZ, slot))
+        res = run(svc.check_in(U, TZ, slot, f"Built part {slot} of the signup screen and tested it"))["result"]
+    done = res["milestone_completed"]
+    assert done["id"] == first_milestone(pass2)["id"] and done["position"] == 1
+    assert done["title"] == "Build the signup screen" and done["lines"]
+
+
+def test_a_wrap_up_is_only_for_the_students_own_finished_milestone(pass2, monkeypatch):
+    finish_milestone_one(pass2, monkeypatch)
+    wrap = Wrap()
+    monkeypatch.setattr(svc, "write_wrapup", wrap)
+    ms = first_milestone(pass2)
+    second = next(m for m in pass2.db.t["quest_milestones"] if m["user_id"] == U and m["position"] == 2)
+    assert second["status"] != "done"
+    not_found(second["id"])                                          # theirs, not done
+    not_found(ms["id"], uid=V)                                       # done, someone else's
+    not_found("00000000-0000-0000-0000-000000000000")                # no such milestone
+    assert wrap.calls == [] and used(pass2, "wrapup") == 0 and ms.get("wrapup") is None
+    assert sum(r["used"] for r in pass2.db.t["quest_usage"] if r["user_id"] == V) == 0
+
+
+def test_the_route_answers_404_for_a_bad_id_and_calls_the_service_with_a_clean_one(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.auth import verify_jwt
+    from app.routers import quest as routes
+
+    seen = []
+
+    async def fake(user_id, tz_hint, milestone_id):
+        seen.append((user_id, tz_hint, milestone_id))
+        if milestone_id.startswith("0"):
+            raise QuestError(404, "not_found", "That milestone was not found.")
+        return {"wrapup": None}
+    monkeypatch.setattr(svc, "get_wrapup", fake)
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[verify_jwt] = lambda: U
+    with TestClient(app) as c:
+        res = c.get("/quest/milestones/not-a-uuid/wrapup")
+        assert res.status_code == 404 and res.json()["detail"]["error"] == "not_found" and seen == []
+        good = "ABCDEF12-3456-7890-ABCD-EF1234567890"
+        res = c.get(f"/quest/milestones/{good}/wrapup", headers={"X-Timezone": TZ})
+        assert res.status_code == 200 and res.json() == {"wrapup": None}
+        assert seen == [(U, TZ, good.lower())]
+        res = c.get("/quest/milestones/00000000-0000-0000-0000-000000000000/wrapup")
+        assert res.status_code == 404 and res.json()["detail"]["error"] == "not_found"
+
+
+def test_the_last_milestone_wraps_up_the_finished_quest(pass2, monkeypatch):
+    qid = start_quest(pass2)
+    monkeypatch.setattr(svc, "generate_task", Model())
+    for slot in range(1, 13):                                        # three milestones of four days
+        if slot > 1:
+            pass2.now += timedelta(days=1)
+        run(svc.open_task(U, TZ, slot))
+        res = run(svc.check_in(U, TZ, slot, f"Worked on part {slot} of the club app and tested it"))["result"]
+    assert res["quest_completed"] and res["milestone_completed"]["position"] == 3
+    assert next(q for q in pass2.db.t["quests"] if q["id"] == qid)["status"] == "completed"
+    wrap = Wrap({"summary": "You polished the app.", "made": ["Fixed signup bugs"]})
+    monkeypatch.setattr(svc, "write_wrapup", wrap)
+    out = wrapup_of(res["milestone_completed"]["id"])
+    assert out["position"] == 3 and out["title"] == "Polish" and out["next"] is None
+    assert out["summary"] == "You polished the app." and out["made"] == ["Fixed signup bugs"]
+    assert wrap.calls[0]["next_milestone"] is None and wrap.calls[0]["quest"]["id"] == qid
+    labels = [a["label"] for a in out["actions"]]
+    assert labels == ["Add it to my Portfolio", "What's next?"]
+    whats_next = out["actions"][1]["message"]
+    assert whats_next == ("I just finished 'Polish', the last milestone of my quest. Now that the quest is "
+                          "finished, what should I do next?")
+    assert "next milestone" not in whats_next
+    for text in [out["summary"], *out["made"], *(a["label"] + a["message"] for a in out["actions"])]:
+        assert "\u2014" not in text and "\u00b7" not in text
+    # A finished milestone of the finished quest is still theirs to read back, much later.
+    pass2.now += timedelta(days=30)
+    assert wrapup_of(res["milestone_completed"]["id"]) == out and len(wrap.calls) == 1
+
+
+def test_get_nudge_never_makes_or_returns_a_wrap_up(pass2, monkeypatch):
     finish_milestone_one(pass2, monkeypatch, bodies=["did it", "done", "ok", "fine"])
     wrap = Wrap()
     monkeypatch.setattr(svc, "write_wrapup", wrap)
-    first_milestone(pass2)["completed_at"] = (pass2.now - timedelta(days=svc.WRAPUP_NUDGE_DAYS + 1)).isoformat()
-    assert run(svc.get_nudge(U, TZ))["nudge"]["kind"] == "thin" and wrap.calls == []
+    # A milestone finished today: the stuck card still comes, and nothing is written.
+    assert run(svc.get_nudge(U, TZ))["nudge"]["kind"] == "thin"
+    assert wrap.calls == [] and used(pass2, "wrapup") == 0 and first_milestone(pass2).get("wrapup") is None
+    assert [r["kind"] for r in nudges(pass2)] == ["thin"]
+    # A wrapup row from before the moment took over shows nothing and holds its day.
     pass2.db.t["quest_nudges"].clear()
-    first_milestone(pass2)["completed_at"] = pass2.now.isoformat()
-    assert run(svc.get_nudge(U, TZ))["nudge"]["kind"] == "wrapup" and len(wrap.calls) == 1
+    ctx = svc.load(U, tz=TZ)
+    pass2.db.t["quest_nudges"].append({"id": "n-old", "user_id": U, "quest_id": ctx.quest["id"],
+                                       "day": ctx.today.isoformat(), "kind": "wrapup",
+                                       "milestone_id": first_milestone(pass2)["id"], "dismissed_at": None})
+    assert run(svc.get_nudge(U, TZ)) == {"nudge": None} and len(nudges(pass2)) == 1
+    assert wrap.calls == [] and used(pass2, "wrapup") == 0
+    # The moment still writes it once, whatever the nudges did.
+    wrapup_of(first_milestone(pass2)["id"])
+    pass2.now += timedelta(days=1)
+    assert run(svc.get_nudge(U, TZ))["nudge"]["kind"] in crew.NUDGE_KINDS[1:]
+    assert all(r["kind"] != "wrapup" for r in nudges(pass2) if r["id"] != "n-old")
+    assert len(wrap.calls) == 1
 
 
 def test_a_spent_wrapup_budget_gives_the_fallback_without_a_model_call(pass2, monkeypatch):
@@ -1426,10 +1535,11 @@ def test_a_spent_wrapup_budget_gives_the_fallback_without_a_model_call(pass2, mo
     wrap = Wrap()
     monkeypatch.setattr(svc, "write_wrapup", wrap)
     monkeypatch.setitem(svc.BUDGETS, "wrapup", ("total", 0))
-    out = run(svc.get_nudge(U, TZ))["nudge"]
+    out = wrapup_of(first_milestone(pass2)["id"])
     assert wrap.calls == [] and used(pass2, "wrapup") == 0
-    assert out["line"] == "You finished Build the signup screen in 4 days, with 4 check-ins." and out["made"] == []
-    assert first_milestone(pass2)["wrapup"]["summary"] == out["line"]
+    assert out["summary"] == "You finished Build the signup screen in 4 days, with 4 check-ins." and out["made"] == []
+    assert out["next"] == "Milestone 2: Test with a club" and len(out["actions"]) == 2
+    assert first_milestone(pass2)["wrapup"]["summary"] == out["summary"]
 
 
 @pytest.mark.parametrize("failure", ["none", "raises"])
@@ -1440,13 +1550,14 @@ def test_a_failed_model_refunds_the_wrapup_once_and_stores_the_fallback(pass2, m
     refunds = []
     real_refund = svc._refund
     monkeypatch.setattr(svc, "_refund", lambda ctx, kind: (refunds.append(kind), real_refund(ctx, kind)))
-    out = run(svc.get_nudge(U, TZ))["nudge"]
+    ms_id = first_milestone(pass2)["id"]
+    out = wrapup_of(ms_id)
     assert len(wrap.calls) == 1 and refunds == ["wrapup"] and used(pass2, "wrapup") == 0
-    assert out["kind"] == "wrapup" and out["line"].startswith("You finished Build the signup screen in 4 days")
+    assert out["summary"].startswith("You finished Build the signup screen in 4 days")
     # Stored: a later request neither calls the model nor refunds again.
-    run(svc.get_nudge(U, TZ))
-    pass2.db.t["quest_nudges"].clear()
-    run(svc.get_nudge(U, TZ))
+    wrapup_of(ms_id)
+    pass2.now += timedelta(days=1)
+    wrapup_of(ms_id)
     assert len(wrap.calls) == 1 and refunds == ["wrapup"]
 
 
@@ -1455,7 +1566,7 @@ def test_a_good_wrap_up_is_never_refunded(pass2, monkeypatch):
     monkeypatch.setattr(svc, "write_wrapup", Wrap())
     refunds = []
     monkeypatch.setattr(svc, "_refund", lambda ctx, kind: refunds.append(kind))
-    run(svc.get_nudge(U, TZ))
+    wrapup_of(first_milestone(pass2)["id"])
     assert refunds == [] and used(pass2, "wrapup") == 1
 
 
@@ -1467,12 +1578,13 @@ def test_two_wrap_up_requests_at_once_pay_once(pass2, monkeypatch):
         await asyncio.sleep(0.01)
         return await wrap(**kw)
     monkeypatch.setattr(svc, "write_wrapup", slow)
+    ms_id = first_milestone(pass2)["id"]
 
     async def both():
-        return await asyncio.gather(svc.get_nudge(U, TZ), svc.get_nudge(U, TZ))
+        return await asyncio.gather(svc.get_wrapup(U, TZ, ms_id), svc.get_wrapup(U, TZ, ms_id))
     a, b = run(both())
-    assert a["nudge"]["kind"] == b["nudge"]["kind"] == "wrapup" and a["nudge"]["id"] == b["nudge"]["id"]
-    assert len(wrap.calls) == 1 and used(pass2, "wrapup") == 1 and len(nudges(pass2)) == 1
+    assert a == b and a["wrapup"]["summary"] == "You built the signup screen."
+    assert len(wrap.calls) == 1 and used(pass2, "wrapup") == 1
     assert svc._WRAPUP_LOCKS == {}
 
 
@@ -1482,15 +1594,27 @@ def test_a_disclosure_in_a_check_in_gets_the_fallback_wrap_up_without_a_model(pa
     finish_milestone_one(pass2, monkeypatch, bodies=bodies)
     wrap = Wrap({"summary": "You finished the screen while wanting to disappear.", "made": []})
     monkeypatch.setattr(svc, "write_wrapup", wrap)
-    out = run(svc.get_nudge(U, TZ))["nudge"]
+    out = wrapup_of(first_milestone(pass2)["id"])
     assert wrap.calls == [] and used(pass2, "wrapup") == 0                 # no model, nothing spent
-    assert out["kind"] == "wrapup"
-    assert out["line"] == "You finished Build the signup screen in 4 days, with 4 check-ins." and out["made"] == []
+    assert out["summary"] == "You finished Build the signup screen in 4 days, with 4 check-ins." and out["made"] == []
     stored = first_milestone(pass2)["wrapup"]
-    assert stored == {"summary": out["line"], "made": []}
+    assert stored == {"summary": out["summary"], "made": []}
     ms_entry = next(e for e in run(svc.get_log(U, TZ))["entries"] if e["kind"] == "milestone")
     for shown in (out, stored, svc.brief_for_chat(U, TZ)["last_wrapup"], ms_entry):
         assert "disappear" not in repr(shown) and "worth" not in repr(shown)
+
+
+def test_get_wrapup_never_raises_for_database_trouble(pass2, monkeypatch):
+    finish_milestone_one(pass2, monkeypatch)
+    monkeypatch.setattr(svc, "write_wrapup", Wrap())
+    ms_id = first_milestone(pass2)["id"]
+
+    def broken(*a, **k):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(svc, "_stored_wrapup", broken)
+    assert wrapup_of(ms_id) is None
+    monkeypatch.setattr(svc, "_attach", broken)
+    assert wrapup_of(ms_id) is None
 
 
 def test_a_missed_day_card_never_shows_after_todays_check_in(pass2, monkeypatch):

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { requireUser } from "../lib/auth.js";
-import { fetchNudge, fetchTaskOutcome, formatDay, questApi, summaryFromState } from "../lib/quest.js";
+import { fetchMilestoneWrapup, fetchNudge, fetchTaskOutcome, formatDay, questApi, summaryFromState } from "../lib/quest.js";
 import { questTaskFor } from "../lib/questLink.js";
 import { useQuest } from "../lib/QuestContext.jsx";
 import { useIsMobile } from "../hooks/useIsMobile.js";
@@ -27,6 +27,9 @@ import { Button, Card, Heading, SR_ONLY, Toast, pageStyle } from "../components/
 // with less room the panel waits behind the Ask button instead.
 const MAP_MIN_WIDTH = 480;
 const MAP_MAX_WIDTH = 880;
+// How long the milestone moment waits for its wrap-up before it settles on
+// what it showed before wrap-ups existed. A late answer is then left out.
+const WRAPUP_WAIT_MS = 20000;
 
 function focusSlotOf(state) {
   if (!state?.stones?.length) return null;
@@ -45,7 +48,7 @@ export default function QuestPage({ navigate }) {
   const [state, setState] = useState(null);
   const [setupOpen, setSetupOpen] = useState(false);     // "start a new quest" from the finish card
   const [sheet, setSheet] = useState(null);              // { slot, stone, task, loading, error }
-  const [milestoneCard, setMilestoneCard] = useState(null);
+  const [milestoneCard, setMilestoneCard] = useState(null);   // { milestone, next, id, wrapup, wrapupLoading }
   const [justDone, setJustDone] = useState(null);
   const [glow, setGlow] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -59,6 +62,10 @@ export default function QuestPage({ navigate }) {
   const [nudge, setNudge] = useState(null);              // the advisor's suggestion for today, shown in the panel
   const nudgeFor = useRef(null);                         // the quest the first fetch was made for
   const nudgeSeq = useRef(0);
+  const wrapupReq = useRef(null);                        // { id, promise }: the wrap-up asked for as the check-in landed
+  const [panelRequest, setPanelRequest] = useState(null); // { id, message }: a message for the panel to send
+  const afterCard = useRef(null);                        // a message waiting for the milestone moment to finish closing
+  const requestSeq = useRef(0);
   // What the student has typed in each day's check-in, kept while the page is open.
   const drafts = useRef({});
 
@@ -338,12 +345,47 @@ export default function QuestPage({ navigate }) {
     return r;
   };
 
+  // A finished milestone's wrap-up, asked for once per milestone. Resolves to
+  // the wrap-up or null, never rejects.
+  const askWrapup = (id) => {
+    if (!id) return Promise.resolve(null);
+    if (wrapupReq.current?.id === id) return wrapupReq.current.promise;
+    const promise = fetchMilestoneWrapup(id)
+      .then((r) => {
+        const w = r?.wrapup;
+        return w && typeof w === "object" && (!w.milestone_id || String(w.milestone_id) === String(id)) ? w : null;
+      })
+      .catch((e) => { console.warn("[quest] could not load the wrap-up:", e?.message); return null; });
+    wrapupReq.current = { id, promise };
+    return promise;
+  };
+
+  const milestoneIdOf = (s, position) => s?.milestones?.find((m) => m.position === position)?.id || null;
+
   // A check-in can finish a milestone or end a stuck spell, so the suggestion
   // is asked for again; it is on its way while the student reads the reward.
+  // So is a finished milestone's wrap-up, for the moment that opens next.
   const submitCheckIn = async (slot, body) => {
     const r = await questApi.checkIn(slot, body);
     loadNudge();
+    const ms = r?.result?.milestone_completed;
+    if (ms && !r.result.quest_completed) askWrapup(ms.id || milestoneIdOf(r.state, ms.position));
     return r;
+  };
+
+  // The moment's two actions are messages for the panel. The card closes
+  // first; the message goes to the panel once its exit has finished, so the
+  // dialog handing focus back cannot pull it away from the panel.
+  const momentAction = (message) => {
+    afterCard.current = message;
+    setMilestoneCard(null);
+  };
+  const flushAfterCard = () => {
+    const message = afterCard.current;
+    if (!message) return;
+    afterCard.current = null;
+    requestSeq.current += 1;
+    setPanelRequest({ id: requestSeq.current, message });
   };
   const answerFollowup = (id, answer) => questApi.followup(id, answer);
 
@@ -362,7 +404,18 @@ export default function QuestPage({ navigate }) {
         setGlow(ms.position);
         setTimeout(() => setGlow(null), 2400);
         const next = outcome.state.milestones?.find((m) => m.position === ms.position + 1);
-        setMilestoneCard({ milestone: ms, next });
+        const id = ms.id || milestoneIdOf(outcome.state, ms.position);
+        setMilestoneCard({ milestone: ms, next, id, wrapup: null, wrapupLoading: !!id });
+        if (id) {
+          let settled = false;
+          const settle = (w) => {
+            if (settled) return;
+            settled = true;
+            setMilestoneCard((prev) => (prev && prev.id === id ? { ...prev, wrapup: w, wrapupLoading: false } : prev));
+          };
+          askWrapup(id).then(settle);
+          setTimeout(() => settle(null), WRAPUP_WAIT_MS);
+        }
       }
       if (outcome.result.quest_completed) window.scrollTo({ top: 0, behavior: "smooth" });
     } else if (outcome.already) {
@@ -460,9 +513,9 @@ export default function QuestPage({ navigate }) {
     const day = focusSlotOf(state);
     const total = state.total || state.stones?.length;
     const parts = [`Milestone ${cur.position} of ${ms.length}`];
-    if (day && total) parts.push(`Day ${day} of ${total}`);
-    if (!isMobile && state.projected_finish) parts.push(`On pace for ${formatDay(state.projected_finish)}`);
-    return parts.join(" · ");
+    if (day && total) parts.push(`day ${day} of ${total}`);
+    if (!isMobile && state.projected_finish) parts.push(`on pace for ${formatDay(state.projected_finish)}`);
+    return parts.join(", ");
   })();
 
   return (
@@ -550,12 +603,13 @@ export default function QuestPage({ navigate }) {
       {panelShown && (
         <QuestChatPanel quest={q} todayTask={state.today_task} onQuestChanged={() => load()}
           isMobile={isMobile} docked={docked} panelLeft={state.panel_left}
-          nudge={view === "active" && nudge ? nudge : null} />
+          nudge={view === "active" && nudge && nudge.kind !== "wrapup" ? nudge : null}
+          request={panelRequest} />
       )}
       </div>
       </div>
 
-      <AnimatePresence>
+      <AnimatePresence onExitComplete={flushAfterCard}>
         {sheet && (
           <CheckInSheet
             key={`sheet-${sheet.slot}`}
@@ -571,6 +625,8 @@ export default function QuestPage({ navigate }) {
         )}
         {milestoneCard && (
           <MilestoneCard key="milestone" milestone={milestoneCard.milestone} next={milestoneCard.next}
+            wrapup={milestoneCard.wrapup} wrapupLoading={milestoneCard.wrapupLoading}
+            onAction={panelShown ? momentAction : undefined}
             onClose={() => setMilestoneCard(null)} />
         )}
         {confirmRetire && (

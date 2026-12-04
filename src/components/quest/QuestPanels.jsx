@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useId, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { formatDay, relativeDay } from "../../lib/quest.js";
 import { Glyph } from "../ui/Icons.jsx";
 import Mascot from "../agents/Mascot.jsx";
@@ -361,13 +361,58 @@ export function RulesSheet({ stats, onClose }) {
 
 // ─── Milestone and finish cards ───────────────────────────────────────────────
 
-export function MilestoneCard({ milestone, next, onClose }) {
+/** A wrap-up from the server, kept only in the shape the card draws: strings,
+ *  at most four "made" items, and actions that carry a message to send. */
+function cleanWrapup(w) {
+  if (!w || typeof w !== "object") return null;
+  const str = (v) => (typeof v === "string" ? v.trim() : "");
+  const made = Array.isArray(w.made) ? w.made.map(str).filter(Boolean).slice(0, 4) : [];
+  const actions = Array.isArray(w.actions)
+    ? w.actions.filter((a) => a && str(a.label) && str(a.message)).slice(0, 2)
+    : [];
+  const summary = str(w.summary);
+  if (!summary && !made.length) return null;
+  return { summary, made, next: str(w.next) || null, actions };
+}
+
+/** The milestone moment: opened by the page right after the check-in that
+ *  finished a milestone. The celebration shows at once; the wrap-up (a
+ *  summary, what the student made, and two things to ask the advisor) fills
+ *  in when it arrives. `wrapupLoading` is true while it is on its way; with
+ *  no wrap-up (it failed, or there is none) the card shows the student's own
+ *  lines, as it always has. An action only closes the card and hands its
+ *  message to `onAction`, which sends it through the panel; nothing here
+ *  changes the record or the quest. "Keep going" just closes it. */
+export function MilestoneCard({ milestone, next, wrapup, wrapupLoading = false, onAction, onClose }) {
   const c = useQuestColors();
   const titleId = useId();
+  const reduce = useReducedMotion();
+  const w = wrapupLoading ? null : cleanWrapup(wrapup);
+  const actions = onAction && w ? w.actions : [];
+  const [first, second] = actions;
+  const portfolio = actions.some((a) => /portfolio/i.test(a.label));
+  const lines = Array.isArray(milestone.lines) ? milestone.lines.filter((l) => typeof l === "string" && l.trim()) : [];
+  const nextTitle = next?.title || w?.next || null;
+  const label = { margin: "0 0 6px", fontFamily: SANS, fontWeight: 800, fontSize: "0.95rem", color: MUTED };
+  const item = { margin: 0, fontFamily: SANS, fontSize: "1rem", color: MID, lineHeight: 1.5, overflowWrap: "anywhere",
+    background: SURFACE, border: `1px solid ${LINE}`, borderRadius: RADIUS.control, padding: "8px 12px" };
+  const fade = reduce ? {} : { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.3 } };
+
   return (
-    <Dialog onClose={onClose} labelledBy={titleId} width={440}>
-      <div style={{ textAlign: "center" }}>
-        <motion.div initial={{ scale: 0.4, rotate: -12 }} animate={{ scale: 1, rotate: 0 }}
+    <Dialog onClose={onClose} labelledBy={titleId} width={520}>
+      <div style={{ textAlign: "center", position: "relative" }}>
+        {/* Two sparkles beside the flag; still under reduced motion. */}
+        <motion.span aria-hidden="true" initial={reduce ? false : { opacity: 0, scale: 0.4 }} animate={{ opacity: 1, scale: 1 }}
+          transition={{ delay: 0.15, duration: 0.3 }}
+          style={{ position: "absolute", top: 4, left: "calc(50% - 76px)", color: c.text, display: "flex" }}>
+          <Glyph kind="sparkle" size={20} />
+        </motion.span>
+        <motion.span aria-hidden="true" initial={reduce ? false : { opacity: 0, scale: 0.4 }} animate={{ opacity: 1, scale: 1 }}
+          transition={{ delay: 0.25, duration: 0.3 }}
+          style={{ position: "absolute", top: 28, left: "calc(50% + 56px)", color: c.text, display: "flex" }}>
+          <Glyph kind="sparkle" size={16} />
+        </motion.span>
+        <motion.div initial={reduce ? false : { scale: 0.4, rotate: -12 }} animate={{ scale: 1, rotate: 0 }}
           transition={{ type: "spring", stiffness: 300, damping: 14 }}
           aria-hidden="true"
           style={{ width: 76, height: 76, borderRadius: RADIUS.card, margin: "0 auto 14px", background: c.softer,
@@ -378,25 +423,83 @@ export function MilestoneCard({ milestone, next, onClose }) {
         <p style={{ margin: 0, fontFamily: SANS, fontWeight: 800, fontSize: "1rem", color: c.text }}>
           Milestone {milestone.position} complete, +50 XP
         </p>
-        <Heading id={titleId} style={{ margin: "6px 0 14px" }}>
+        <Heading id={titleId} style={{ margin: "6px 0 12px", overflowWrap: "anywhere" }}>
           {milestone.title}
         </Heading>
       </div>
-      {milestone.lines?.length > 0 && (
+
+      {/* The wrap-up's place: a calm line while it is written, then the
+          summary. Said once to a screen reader when it lands. */}
+      <div aria-live="polite" style={{ margin: "0 0 16px" }}>
+        {wrapupLoading ? (
+          <p style={{ margin: 0, display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
+            fontFamily: SANS, fontSize: "0.95rem", fontWeight: 600, color: MUTED, lineHeight: 1.5, textAlign: "center" }}>
+            <motion.span aria-hidden="true" style={{ display: "flex", color: c.text }}
+              animate={reduce ? undefined : { opacity: [0.35, 1, 0.35] }}
+              transition={reduce ? undefined : { duration: 1.8, repeat: Infinity, ease: "easeInOut" }}>
+              <Glyph kind="sparkle" size={16} />
+            </motion.span>
+            Your advisor is writing up this milestone...
+          </p>
+        ) : w ? (
+          <motion.div {...fade}>
+            {w.summary && (
+              <p style={{ margin: 0, fontFamily: SANS, fontSize: "1rem", fontWeight: 500, color: MID, lineHeight: 1.55,
+                textAlign: "center", overflowWrap: "anywhere" }}>
+                {w.summary}
+              </p>
+            )}
+            {w.made.length > 0 && (
+              <div style={{ marginTop: w.summary ? 16 : 0 }}>
+                <p style={label}>What you made</p>
+                <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+                  {w.made.map((m, i) => (
+                    <li key={i} style={{ ...item, display: "flex", alignItems: "flex-start", gap: 10, fontWeight: 600, color: INK }}>
+                      <span aria-hidden="true" style={{ flexShrink: 0, display: "flex", color: c.text, paddingTop: 3 }}>
+                        <Glyph kind="check" size={18} />
+                      </span>
+                      <span style={{ minWidth: 0 }}>{m}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </motion.div>
+        ) : null}
+      </div>
+
+      {!wrapupLoading && (!w || w.made.length === 0) && lines.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, margin: "0 0 18px" }}>
-          <p style={{ margin: 0, fontFamily: SANS, fontWeight: 700, fontSize: "0.95rem", color: MUTED }}>What you did, in your words:</p>
-          {milestone.lines.map((l, i) => (
-            <p key={i} style={{ margin: 0, fontFamily: SANS, fontSize: "1rem", color: MID, lineHeight: 1.5,
-              background: SURFACE, border: `1px solid ${LINE}`, borderRadius: RADIUS.control, padding: "8px 12px" }}>{l}</p>
-          ))}
+          <p style={{ ...label, margin: 0 }}>What you did, in your words:</p>
+          {lines.map((l, i) => <p key={i} style={item}>{l}</p>)}
         </div>
       )}
-      {next && (
-        <p style={{ margin: "0 0 16px", fontFamily: SANS, fontSize: "1rem", color: MID, textAlign: "center" }}>
-          Up next: <strong style={{ color: INK }}>{next.title}</strong>
+      {nextTitle && (
+        <p style={{ margin: "0 0 16px", fontFamily: SANS, fontSize: "1rem", color: MID, textAlign: "center", overflowWrap: "anywhere" }}>
+          Up next: <strong style={{ color: INK }}>{nextTitle}</strong>
         </p>
       )}
-      <Chunky full onClick={onClose} data-autofocus>Keep going</Chunky>
+
+      {/* One structure whether or not the actions have arrived, so "Keep
+          going" (where focus starts) is never remounted under the student. */}
+      <div>
+        {first && (
+          <Chunky full onClick={() => onAction(first.message)} style={{ marginBottom: 8 }}>
+            {/portfolio/i.test(first.label) && <Glyph kind="resume" size={18} />}
+            {first.label}
+          </Chunky>
+        )}
+        <div style={{ display: "grid", gridTemplateColumns: second ? "repeat(auto-fit, minmax(150px, 1fr))" : "1fr", gap: 8 }}>
+          {second && <Chunky tone="quiet" onClick={() => onAction(second.message)}>{second.label}</Chunky>}
+          <Chunky full tone={first ? "quiet" : "accent"} onClick={onClose} data-autofocus>Keep going</Chunky>
+        </div>
+      </div>
+      {portfolio && (
+        <p style={{ margin: "12px 0 0", fontFamily: SANS, fontSize: "0.9rem", fontWeight: 600, color: MUTED, textAlign: "center",
+          lineHeight: 1.45 }}>
+          Your advisor shows the exact wording before anything is saved.
+        </p>
+      )}
     </Dialog>
   );
 }

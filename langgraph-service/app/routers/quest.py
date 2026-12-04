@@ -225,6 +225,20 @@ async def quest_dismiss_nudge(nudge_id: str, user_id: str = Depends(verify_jwt))
     return await _run(user_id, "dismiss_nudge", lambda: svc.dismiss_nudge(user_id, nid))
 
 
+@router.get("/milestones/{milestone_id}/wrapup")
+async def quest_milestone_wrapup(milestone_id: str, raw: Request, user_id: str = Depends(verify_jwt)):
+    """The wrap-up of one of the student's finished milestones, for the
+    milestone moment. Written once, then read back. null (never an error)
+    when the model, the budget or the database is in trouble; 404 when the
+    milestone is not theirs or not done."""
+    mid = _id_or_404(milestone_id)
+    result = await _run(user_id, "wrapup", lambda: svc.get_wrapup(user_id, _tz(raw), mid))
+    wrapup = (result or {}).get("wrapup")
+    if wrapup:
+        _track(user_id, "quest_wrapup_shown", position=wrapup.get("position"), last=wrapup.get("next") is None)
+    return result
+
+
 # ── Pace, pause, ending ───────────────────────────────────────────────────────
 
 @router.post("/{quest_id}/pause")

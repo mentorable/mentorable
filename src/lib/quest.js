@@ -122,9 +122,21 @@ export async function deleteQuestNote(id) {
  *  `{ id, kind: "wrapup"|"behind"|"missed"|"thin", title, line, made, next,
  *  actions: [{ label, message }] }`. Written in code (and, for a milestone's
  *  wrap-up, by a model), and only ever a suggestion: an action is a message
- *  the student sends to the panel, never a change by itself. */
+ *  the student sends to the panel, never a change by itself. The page shows
+ *  a wrap-up in the milestone moment (fetchMilestoneWrapup), not in the
+ *  panel, so it leaves that kind out. */
 export async function fetchNudge() {
   return call("/quest/nudge");
+}
+
+/** A finished milestone's wrap-up, for the moment shown right after the
+ *  check-in that finished it: `{ wrapup }`, null or `{ milestone_id, position,
+ *  title, summary, made, next, actions: [{ label, message }] }`. The server
+ *  writes it once (a model call the first time) and stores it, so asking again
+ *  is free. Like a nudge, an action is only a message the student sends to
+ *  the panel. */
+export async function fetchMilestoneWrapup(milestoneId) {
+  return call(`/quest/milestones/${encodeURIComponent(milestoneId)}/wrapup`);
 }
 
 /** Hides a nudge for the rest of the day: `{ ok: true }`. */

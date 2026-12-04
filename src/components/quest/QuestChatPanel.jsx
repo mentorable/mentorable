@@ -33,6 +33,11 @@ import QuestLog from "./QuestLog.jsx";
 // panel's own send, so they spend the panel's allowance and reach the same
 // tools with the same "show it and get a yes" rules; nothing on the card
 // changes the quest by itself. An action or "Not now" dismisses it once.
+//
+// The page can also hand in a `request` ({ id, message }), from the milestone
+// moment's actions: the panel shows the Advisor tab (opening the sheet when it
+// is not docked) and sends the message through the same send, once, as soon
+// as the conversations are loaded and no reply is coming.
 
 /** The docked column's width and the gap beside it, for the page's layout. */
 export const QUEST_PANEL_WIDTH = 380;
@@ -106,7 +111,8 @@ function writeNote(where, evt) {
   return `${verb} ${title} in your Portfolio`;
 }
 
-export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMobile, docked = false, panelLeft, nudge = null }) {
+export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMobile, docked = false, panelLeft, nudge = null,
+  request = null }) {
   const c = useQuestColors();
   const reduce = useReducedMotion();
   const [open, setOpen] = useState(false);                 // the bottom sheet, when not docked
@@ -125,6 +131,10 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   const [logSeen, setLogSeen] = useState(false);           // the log is mounted on first view, then kept
   const [logKey, setLogKey] = useState(0);                 // bumped to fetch the log again
   const [goneNudges, setGoneNudges] = useState(() => new Set());   // dismissed or acted on here
+  const [pending, setPending] = useState(null);            // a message the page asked to send, waiting for the panel to be ready
+  const [focusTab, setFocusTab] = useState(false);         // the sheet was opened by a request: focus the Advisor tab, not the box
+  const lastRequest = useRef(null);
+  const focusNext = useRef(null);                          // "box" | "tab": where focus goes once the Advisor tab is shown
   const noteTimer = useRef(null);
   const dismissed = useRef(new Set());                     // dismissNudge is called once per nudge
   const tabRefs = useRef({});
@@ -389,6 +399,52 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
     focusAfterNudge();
   };
 
+  // ── A message from the page ────────────────────────────────────────────────
+  // Each request is taken once. The Advisor tab comes to the front (and the
+  // sheet opens, with focus on the tab so a phone's keyboard stays down); the
+  // message waits until the panel can send it.
+
+  useEffect(() => {
+    if (!request?.id || request.id === lastRequest.current) return;
+    lastRequest.current = request.id;
+    const message = cleanInput(request.message || "");
+    if (!message) return;
+    setTab("advisor");
+    if (docked) focusNext.current = "box";
+    else if (open) focusNext.current = "tab";
+    else { setFocusTab(true); setOpen(true); }   // the sheet focuses the tab as it opens
+    setPending(message);
+  }, [request, docked, open]);
+
+  // Sent as if typed, so the allowance and its limit line apply. Spent for
+  // today, or the chats did not load: it goes in the box instead, where the
+  // student can see it and send it later. Words they had typed are kept: put
+  // back after a reply, or above the request when a failed send returned it
+  // to the box, so neither is lost.
+  useEffect(() => {
+    if (!pending) return;
+    if (focusNext.current) {
+      const to = focusNext.current === "box" ? boxRef.current : tabRefs.current.advisor;
+      focusNext.current = null;
+      to?.focus({ preventScroll: true });
+    }
+    if (listState === "error" || (ready && spent)) {
+      setDraft((d) => (d.trim() ? d : pending));
+      setPending(null);
+      return;
+    }
+    if (!ready || !userId || streaming || sending.current) return;
+    const message = pending;
+    const kept = draft;
+    setPending(null);
+    send(message).then(() => {
+      if (kept.trim()) {
+        setDraft((d) => (!d ? kept
+          : d === message || d === cleanInput(message) ? `${kept}\n${d}` : d));
+      }
+    });
+  }, [pending, listState, ready, spent, userId, streaming, draft, send]);
+
   // ── Tabs ───────────────────────────────────────────────────────────────────
   // Real tabs: only the chosen one is in the Tab order; Left and Right, Home
   // and End move between them and choose.
@@ -455,7 +511,7 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
         return (
           <button key={t.key} ref={(el) => { tabRefs.current[t.key] = el; }} type="button" role="tab"
             id={`qcp-tab-${t.key}`} aria-selected={on} aria-controls={`qcp-panel-${t.key}`} tabIndex={on ? 0 : -1}
-            data-autofocus={on && t.key === "log" ? "" : undefined}
+            data-autofocus={on && (t.key === "log" || focusTab) ? "" : undefined}
             onClick={() => pickTab(t.key)} className={`${FOCUS_CLASS} qcp-tab`}
             style={{ flex: 1, minHeight: 44, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6,
               border: "none", borderBottom: `3px solid ${on ? c.text : "transparent"}`, marginBottom: -1,
@@ -667,6 +723,8 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
     </p>
   );
 
+  const closeSheet = () => { setOpen(false); setFocusTab(false); };
+
   // On a phone, a suggestion waiting behind the closed sheet puts a dot on Ask.
   const waiting = !!liveNudge && !open;
 
@@ -687,7 +745,7 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
     <>
       <style>{PANEL_CSS}</style>
       {arrival}
-      <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open}
+      <button type="button" onClick={() => { setFocusTab(false); setOpen(true); }} aria-haspopup="dialog" aria-expanded={open}
         aria-label={waiting ? "Ask, 1 suggestion" : "Ask your advisor"} className={`${FOCUS_CLASS} ${PRESS_CLASS}`}
         style={{ position: "fixed", right: 16, zIndex: 250,
           bottom: isMobile ? "calc(60px + env(safe-area-inset-bottom, 0px) + 16px)" : 24,
@@ -704,8 +762,8 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
       </button>
       <AnimatePresence>
         {open && (
-          <BottomSheet key="qcp-sheet" onClose={() => setOpen(false)} reduce={reduce} vars={vars}>
-            {body(() => setOpen(false))}
+          <BottomSheet key="qcp-sheet" onClose={closeSheet} reduce={reduce} vars={vars}>
+            {body(closeSheet)}
           </BottomSheet>
         )}
       </AnimatePresence>
