@@ -475,9 +475,17 @@ export default function QuestPage({ navigate }) {
   // The kit's page frame (four padding longhands, so one side can be
   // overridden). The map sets its own top spacing, since the sky scene
   // starts right under the top of the page.
+  const basePad = pageStyle({ isMobile, sidebar: SIDEBAR_WIDTH, ink: c });
+  // Beside the docked advisor, the space under the map moves inside the row
+  // that holds them (as a spacer at the end of the map column). A sticky
+  // panel cannot sit lower than the bottom of its row, so with the space
+  // left outside it, scrolling to the very end pulled the panel's top off
+  // the screen.
+  const rowPad = panelShown && roomToDock ? basePad.paddingBottom : null;
   const pagePad = {
-    ...pageStyle({ isMobile, sidebar: SIDEBAR_WIDTH, ink: c }),
+    ...basePad,
     ...(showMap ? { paddingTop: 0 } : null),
+    ...(rowPad ? { paddingBottom: 0 } : null),
   };
 
   if (phase === "loading") {
@@ -612,6 +620,7 @@ export default function QuestPage({ navigate }) {
           </>
         )}
         </div>
+        {rowPad && <div aria-hidden="true" style={{ height: rowPad }} />}
       </div>
       {panelShown && (
         <QuestChatPanel quest={q} todayTask={state.today_task} onQuestChanged={() => load()}
