@@ -96,6 +96,42 @@ export async function fetchTaskOutcome(slot) {
   return call(`/quest/tasks/${slot}/outcome`);
 }
 
+// ── The project log and the advisor's nudges ─────────────────────────────────
+
+/** The quest's log, newest first: `{ entries, notes_left }`. Each entry is
+ *  `{ kind: "checkin"|"agent"|"milestone"|"note"|"link", id, at, milestone,
+ *  title, text, url, agent }`. The server assembles it from the check-ins,
+ *  the agents' results, the finished milestones and the student's own notes. */
+export async function fetchQuestLog() {
+  return call("/quest/log");
+}
+
+/** Adds a note or a link to the quest's log: `{ note: entry }`. A link's url
+ *  must start with https://. Refusals (`NOTES_FULL`, `bad_note`,
+ *  `no_active_quest`) arrive as a QuestApiError with a message fit to show. */
+export async function addQuestNote({ kind, text, url }) {
+  return post("/quest/notes", { kind, text, url: url || null });
+}
+
+/** Deletes one of the student's own notes or links: `{ ok: true }`. */
+export async function deleteQuestNote(id) {
+  return call(`/quest/notes/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** Today's suggestion from the advisor, as `{ nudge }`: null, or
+ *  `{ id, kind: "wrapup"|"behind"|"missed"|"thin", title, line, made, next,
+ *  actions: [{ label, message }] }`. Written in code (and, for a milestone's
+ *  wrap-up, by a model), and only ever a suggestion: an action is a message
+ *  the student sends to the panel, never a change by itself. */
+export async function fetchNudge() {
+  return call("/quest/nudge");
+}
+
+/** Hides a nudge for the rest of the day: `{ ok: true }`. */
+export async function dismissNudge(id) {
+  return post(`/quest/nudges/${encodeURIComponent(id)}/dismiss`);
+}
+
 /** What the nav chip needs, derived from a full state so a check-in does not
  *  cost a second request. */
 export function summaryFromState(state) {

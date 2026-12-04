@@ -84,6 +84,8 @@ QUEST_TASK_MODEL    = HAIKU
 QUEST_CHECKIN_MODEL = HAIKU
 QUEST_RESOURCES_MODEL = HAIKU
 QUEST_TALK_MODEL    = SONNET
+# The milestone wrap-up: a few sentences once per milestone, from their own check-ins.
+QUEST_WRAPUP_MODEL  = HAIKU
 
 # Agents. Beaker (outreach): the research runs web searches, so it gets the
 # cheap tier, the same as Quest resources (each search is $0.01 on top of

@@ -622,6 +622,18 @@ def _one_line(value, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit].rstrip()
 
 
+def _panel_wrapup_line(quest: dict | None) -> list[str]:
+    """Their latest milestone wrap-up (written by the Quest wrap-up model from
+    their check-ins), as one line, or nothing."""
+    wrapup = (quest or {}).get("last_wrapup")
+    summary = _one_line(wrapup.get("summary"), 400) if isinstance(wrapup, dict) else ""
+    if not summary:
+        return []
+    title = _one_line(wrapup.get("milestone"), 120)
+    return [f"- Their latest finished milestone{f' ({title})' if title else ''}, in the page's wrap-up: {summary} "
+            "If they want it in their Portfolio, show the exact wording first and save only on a clear yes."]
+
+
 def _panel_section(quest: dict | None) -> str:
     """The Quest page's side panel (surface "quest"): the quest first. Placed
     at the very end of the student block, so the shared block and everything
@@ -630,6 +642,7 @@ def _panel_section(quest: dict | None) -> str:
         "## Right now: the Quest page",
         "They are talking to you from the side panel of their Quest page, so their quest comes first.",
         _panel_task_line(quest),
+        *_panel_wrapup_line(quest),
         "- Help them do today's step: what done looks like, the first move, how to get unstuck.",
         "- `change_today_task` replaces today's open task with one that fits what they ask (shorter, different, "
         "or with or without an agent). Use it when they ask or clearly agree. It cannot mark anything done.",

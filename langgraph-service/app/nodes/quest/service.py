@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
+from urllib.parse import urlparse
 
 from app.db.supabase import get_supabase
 from app.llm import ModelUnavailable
@@ -39,6 +41,7 @@ from app.nodes.recall.retrieve import prompt_lines, recall
 from app.nodes.recall.store import memory_on, remember, spawn
 from app.nodes.quest.suggest import FALLBACK_SUGGESTIONS, record_key, suggest_quests
 from app.nodes.quest.task import fallback_task, generate_task
+from app.nodes.quest.wrapup import fallback_wrapup, unsafe_to_summarise, write_wrapup
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +62,10 @@ BUDGETS = {
     # The advisor panel beside the map (Haiku). Spent by /chat when it is
     # called with surface "quest"; /chat's own cap is not touched.
     "panel":           ("day", 20),
+    # The milestone wrap-up (Haiku): one per finished milestone at most, and a
+    # quest has at most 8, so this covers three quests. Spent or failed, the
+    # wrap-up is a plain line written in code instead.
+    "wrapup":          ("total", 24),
 }
 
 # Which agent budget is the unit a crew task needs: one Beaker try, one Talon
@@ -72,6 +79,10 @@ CREW_UNITS = {
 }
 
 SWAP_REQUEST_MAX = 300
+
+# A finished milestone gets its wrap-up nudge only while it is recent.
+WRAPUP_NUDGE_DAYS = 7
+NOTES_FULL = f"This quest has {crew.NOTES_MAX_PER_QUEST} notes. Delete one to add another."
 
 # Memory in the daily loop: a few of their earlier words, and never a long wait.
 MEMORY_RECALL_LIMIT = 3
@@ -1382,6 +1393,439 @@ def portfolio_dismiss(user_id: str, quest_id: str) -> dict:
     return {"ok": True}
 
 
+# ── The project log ───────────────────────────────────────────────────────────
+#
+# Assembled on read (crew.log_entries) from check-ins, agent outcomes and
+# finished milestones, plus the student's own notes and links (quest_notes).
+# Notes are written by the backend only: students read their rows and have no
+# write policy, like every other Quest table.
+
+def _agent_rows_for(user_id: str, agent: str, task_ids: list[str]) -> dict[str, dict]:
+    """The agent's rows for several tasks at once, grouped by task id in the
+    shape crew.outcome_line reads. One query per table, every one scoped by
+    user_id, and only the columns the line is built from: never an email
+    body, essay text, transcript or feedback."""
+    sb = _sb()
+    grouped: dict[str, dict] = {tid: {} for tid in task_ids}
+
+    def add(key: str, rows: list[dict], task_of) -> None:
+        for r in rows:
+            tid = str(task_of(r) or "")
+            if tid in grouped:
+                grouped[tid].setdefault(key, []).append(r)
+
+    if agent == "beaker":
+        add("contacts", sb.from_("outreach_contacts").select("quest_task_id, name, organization, stage")
+            .eq("user_id", user_id).in_("quest_task_id", task_ids).limit(500).execute().data or [],
+            lambda r: r.get("quest_task_id"))
+    elif agent == "talon":
+        searches = (sb.from_("finder_searches").select("id, quest_task_id, status, found_count")
+                    .eq("user_id", user_id).in_("quest_task_id", task_ids).limit(200).execute().data or [])
+        add("searches", searches, lambda r: r.get("quest_task_id"))
+        task_of_search = {r["id"]: r.get("quest_task_id") for r in searches if r.get("id")}
+        if task_of_search:
+            add("items", sb.from_("finder_items").select("search_id, title, status").eq("user_id", user_id)
+                .in_("search_id", list(task_of_search)).limit(1000).execute().data or [],
+                lambda r: task_of_search.get(r.get("search_id")))
+    elif agent == "quill":
+        add("essays", sb.from_("essays").select("quest_task_id, title, word_count")
+            .eq("user_id", user_id).in_("quest_task_id", task_ids).limit(200).execute().data or [],
+            lambda r: r.get("quest_task_id"))
+    elif agent == "poise":
+        add("mocks", sb.from_("interview_mocks").select("quest_task_id, mode, status")
+            .eq("user_id", user_id).in_("quest_task_id", task_ids).limit(200).execute().data or [],
+            lambda r: r.get("quest_task_id"))
+    return grouped
+
+
+def _outcomes(user_id: str, tasks: list[dict]) -> dict[str, dict]:
+    """crew.outcome_line for every task done with an agent, by task id. An
+    agent table that cannot be read just has no outcomes; never raises for it."""
+    by_agent: dict[str, list[str]] = {}
+    for t in tasks:
+        if t.get("agent") in crew.CREW_AGENTS and t.get("id"):
+            by_agent.setdefault(t["agent"], []).append(str(t["id"]))
+    out: dict[str, dict] = {}
+    for agent, ids in by_agent.items():
+        try:
+            grouped = _agent_rows_for(user_id, agent, ids)
+        except Exception as exc:
+            # By type alone: these rows hold what students wrote and found.
+            logger.warning(f"[quest] {agent} rows unreadable for {user_id}: {type(exc).__name__}")
+            continue
+        for tid in ids:
+            line = crew.outcome_line(agent, grouped.get(tid) or {})
+            if line is not None:
+                out[tid] = line
+    return out
+
+
+def _log_quest(user_id: str) -> Optional[dict]:
+    """The quest the log is about: the active or paused one, else the most
+    recently completed one."""
+    sb = _sb()
+    quest = _first(sb.from_("quests").select("id, status").eq("user_id", user_id)
+                   .in_("status", ["active", "paused"]).limit(1).execute().data or [])
+    if quest is None:
+        quest = _first(sb.from_("quests").select("id, status").eq("user_id", user_id).eq("status", "completed")
+                       .order("completed_at", desc=True).limit(1).execute().data or [])
+    return quest
+
+
+def _quest_notes(user_id: str, quest_id: str) -> list[dict]:
+    return (_sb().from_("quest_notes").select("id, kind, text, url, created_at").eq("user_id", user_id)
+            .eq("quest_id", quest_id).order("created_at", desc=True)
+            .limit(crew.NOTES_MAX_PER_QUEST).execute().data or [])
+
+
+def _quest_milestones(user_id: str, quest_id: str) -> list[dict]:
+    return (_sb().from_("quest_milestones").select("id, position, title, status, completed_at, wrapup")
+            .eq("quest_id", quest_id).eq("user_id", user_id).order("position").execute().data or [])
+
+
+def _get_log(user_id: str) -> dict:
+    quest = _log_quest(user_id)
+    if not quest:
+        return {"entries": [], "notes_left": 0}
+    sb, qid = _sb(), quest["id"]
+    milestones = _quest_milestones(user_id, qid)
+    tasks = (sb.from_("quest_tasks").select("id, slot, title, milestone_id, agent, status, created_at, updated_at")
+             .eq("quest_id", qid).eq("user_id", user_id).order("slot").execute().data or [])
+    checkins = (sb.from_("quest_checkins").select("id, task_id, body, created_at").eq("quest_id", qid)
+                .eq("user_id", user_id).order("created_at").execute().data or [])
+    notes = _quest_notes(user_id, qid)
+    entries = crew.log_entries(checkins=checkins, tasks=tasks, milestones=milestones,
+                               outcomes=_outcomes(user_id, tasks), notes=notes)
+    open_ = quest["status"] in ("active", "paused")
+    return {"entries": entries,
+            "notes_left": max(0, crew.NOTES_MAX_PER_QUEST - len(notes)) if open_ else 0}
+
+
+async def get_log(user_id: str, tz_hint: Optional[str]) -> dict:
+    """{"entries": [...], "notes_left": int} for the active or paused (or most
+    recently completed) quest; {"entries": [], "notes_left": 0} without one.
+    The log reads no clock, so the time zone is not needed."""
+    return await asyncio.to_thread(_get_log, user_id)
+
+
+def _note_error(message: str) -> QuestError:
+    return QuestError(422, "bad_note", message)
+
+
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def _encodable(text: str) -> bool:
+    """False for text Postgres cannot store as UTF-8 (a lone surrogate)."""
+    try:
+        text.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def _note_url(raw) -> Optional[str]:
+    """A link the student pasted: https only, a host, at most NOTE_URL_MAX.
+    None when empty; a QuestError when it is not a link we keep."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise _note_error("That link is not one we can save.")
+    url = raw.strip()
+    if not url:
+        return None
+    if not _encodable(url):
+        raise _note_error("That link is not one we can save.")
+    try:
+        parts = urlparse(url)
+        hostname = parts.hostname
+        parts.port                                      # raises ValueError on a malformed or out-of-range port
+    except ValueError:
+        raise _note_error("That link is not one we can save.") from None
+    if parts.scheme.lower() != "https" or not hostname or any(ch.isspace() for ch in url) \
+            or _CONTROL.search(url):
+        raise _note_error("Links have to start with https://.")
+    url = "https" + url[len(parts.scheme):]          # the CHECK wants the scheme in lower case
+    if len(url) > crew.NOTE_URL_MAX:
+        raise _note_error(f"That link is too long. Links can be up to {crew.NOTE_URL_MAX} characters.")
+    return url
+
+
+def _clean_note(body: dict) -> dict:
+    kind = body.get("kind")
+    if kind not in ("note", "link"):
+        raise _note_error("Add a note or a link.")
+    raw_text = body.get("text")
+    if raw_text is not None and not isinstance(raw_text, str):
+        raise _note_error("Write the note as text.")
+    text = _CONTROL.sub(" ", raw_text or "").strip()
+    if not _encodable(text):
+        raise _note_error("That note has a character we cannot save.")
+    url = _note_url(body.get("url"))
+    if kind == "link":
+        if not url:
+            raise _note_error("Paste the link, starting with https://.")
+        if not text:
+            text = (urlparse(url).hostname or "").removeprefix("www.")[: crew.NOTE_TEXT_MAX]
+    if not text:
+        raise _note_error("Write something first.")
+    if len(text) > crew.NOTE_TEXT_MAX:
+        raise _note_error(f"Keep it under {crew.NOTE_TEXT_MAX} characters.")
+    return {"kind": kind, "text": text, "url": url}
+
+
+def _add_note(user_id: str, body: dict) -> dict:
+    note = _clean_note(body if isinstance(body, dict) else {})
+    sb = _sb()
+    quest = _first(sb.from_("quests").select("id, status").eq("user_id", user_id)
+                   .in_("status", ["active", "paused"]).limit(1).execute().data or [])
+    if not quest:
+        raise QuestError(409, "no_active_quest", "Notes go on a quest that is active or paused.")
+    have = (sb.from_("quest_notes").select("id").eq("user_id", user_id).eq("quest_id", quest["id"])
+            .limit(crew.NOTES_MAX_PER_QUEST).execute().data or [])
+    if len(have) >= crew.NOTES_MAX_PER_QUEST:
+        raise QuestError(429, "NOTES_FULL", NOTES_FULL)
+    row = _first(sb.from_("quest_notes").insert({
+        "user_id": user_id, "quest_id": quest["id"], **note,
+    }).execute().data or [])
+    if not row:
+        raise QuestError(500, "save_failed", "Could not save that. Try again.")
+    return {"note": crew.note_entry(row, _quest_milestones(user_id, quest["id"]))}
+
+
+async def add_note(user_id: str, tz_hint: Optional[str], body: dict) -> dict:
+    """Add a note or link to the student's open quest: {"note": entry}."""
+    return await asyncio.to_thread(_add_note, user_id, body)
+
+
+def _delete_note(user_id: str, note_id: str) -> dict:
+    gone = (_sb().from_("quest_notes").delete().eq("id", note_id).eq("user_id", user_id).execute().data or [])
+    if not gone:
+        raise QuestError(404, "not_found", "That note was not found.")
+    return {"ok": True}
+
+
+async def delete_note(user_id: str, note_id: str) -> dict:
+    return await asyncio.to_thread(_delete_note, user_id, note_id)
+
+
+# ── Nudges: stuck, behind, and the milestone wrap-up ──────────────────────────
+#
+# At most one a day per quest (UNIQUE (quest_id, day)) and one wrap-up per
+# milestone ever. A nudge only suggests: its buttons send a message to the
+# panel, whose tools change things only on the student's yes. Nothing here
+# touches a task, a check-in, XP or the streak.
+
+def _when(value) -> Optional[datetime]:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _latest_done_milestone(ctx: Ctx) -> Optional[dict]:
+    """The most recently finished milestone, if it finished within
+    WRAPUP_NUDGE_DAYS. Only that one: an older one never comes back."""
+    done = [(when, m) for m in ctx.milestones if m.get("status") == "done"
+            for when in [_when(m.get("completed_at"))] if when is not None]
+    if not done:
+        return None
+    when, milestone = max(done, key=lambda pair: (pair[0], _int(pair[1].get("position"), 0)))
+    return milestone if _now() - when <= timedelta(days=WRAPUP_NUDGE_DAYS) else None
+
+
+def _next_milestone(ctx: Ctx, milestone: dict) -> Optional[dict]:
+    position = _int(milestone.get("position"), 0)
+    return next((m for m in ctx.milestones if _int(m.get("position"), 0) == position + 1), None)
+
+
+def _milestone_tasks(ctx: Ctx, milestone: dict) -> list[dict]:
+    return [t for t in ctx.tasks if t.get("milestone_id") == milestone["id"]]
+
+
+def _fallback_for(ctx: Ctx, milestone: dict) -> dict:
+    """The code-written wrap-up: how many days, from its first check-in to its
+    last, and how many check-ins."""
+    tasks = _milestone_tasks(ctx, milestone)
+    ids = {t["id"] for t in tasks}
+    dates = [d for d in (_date(t.get("done_on")) for t in tasks if t.get("status") == "done") if d]
+    days = ((max(dates) - min(dates)).days + 1) if dates else 1
+    return fallback_wrapup(milestone, days, sum(1 for c in ctx.checkins if c.get("task_id") in ids))
+
+
+def _stored_wrapup(user_id: str, milestone_id: str) -> Optional[dict]:
+    row = _first(_sb().from_("quest_milestones").select("wrapup").eq("id", milestone_id)
+                 .eq("user_id", user_id).limit(1).execute().data or [])
+    wrapup = (row or {}).get("wrapup")
+    return wrapup if isinstance(wrapup, dict) and isinstance(wrapup.get("summary"), str) else None
+
+
+# One wrap-up at a time per milestone in this process, so the page's first
+# requests (two at once in development) cannot both pay for it. The database
+# write is guarded too (only onto a NULL), so a second process loses cleanly.
+_WRAPUP_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+async def _ensure_wrapup(ctx: Ctx, milestone: dict) -> dict:
+    """The milestone's wrap-up, written once and stored on the milestone.
+
+    The model runs only when none is stored and a `wrapup` unit is spent; the
+    unit is given back, once, only when the model gave nothing usable. A spent
+    budget or a failed model stores the code-written fallback instead."""
+    key = str(milestone["id"])
+    lock = _WRAPUP_LOCKS.setdefault(key, asyncio.Lock())
+    try:
+        async with lock:
+            stored = await asyncio.to_thread(_stored_wrapup, ctx.user_id, key)
+            if stored is not None:
+                return stored
+            wrapup = None
+            tasks = _milestone_tasks(ctx, milestone)
+            ids = {t["id"] for t in tasks}
+            checkins = [_checkin_line(c) for c in ctx.checkins if c.get("task_id") in ids]
+            # A check-in that looks like a serious disclosure (the reply's own
+            # flag is not stored) means no model summary: it would be stored,
+            # shown and read into the panel's prompt. The fallback names only
+            # the milestone and the counts. write_wrapup screens again, with
+            # the agent lines too.
+            if not unsafe_to_summarise(checkins) and await asyncio.to_thread(_spend, ctx, "wrapup"):
+                try:
+                    outcomes = await asyncio.to_thread(_outcomes, ctx.user_id, tasks)
+                    wrapup = await write_wrapup(
+                        quest=ctx.quest, milestone=milestone, next_milestone=_next_milestone(ctx, milestone),
+                        checkins=checkins,
+                        outcomes=[outcomes[str(t["id"])]["line"] for t in tasks if str(t["id"]) in outcomes],
+                    )
+                except Exception as exc:
+                    logger.warning(f"[quest] wrap-up failed for {ctx.user_id}: {type(exc).__name__}")
+                    wrapup = None
+                if wrapup is None:
+                    await asyncio.to_thread(_refund, ctx, "wrapup")
+            if wrapup is None:
+                wrapup = _fallback_for(ctx, milestone)
+
+            def save():
+                _sb().from_("quest_milestones").update({"wrapup": wrapup, "updated_at": _iso_now()}) \
+                    .eq("id", key).eq("user_id", ctx.user_id).is_("wrapup", "null").execute()
+
+            await asyncio.to_thread(save)
+            # Whatever is stored wins: another process may have written first.
+            return await asyncio.to_thread(_stored_wrapup, ctx.user_id, key) or wrapup
+    finally:
+        if not lock.locked():
+            _WRAPUP_LOCKS.pop(key, None)
+
+
+def _today_nudge(ctx: Ctx) -> Optional[dict]:
+    return _first(_sb().from_("quest_nudges").select("*").eq("user_id", ctx.user_id)
+                  .eq("quest_id", ctx.quest["id"]).eq("day", ctx.today.isoformat()).limit(1).execute().data or [])
+
+
+def _has_wrapup_nudge(ctx: Ctx, milestone_id: str) -> bool:
+    return bool(_sb().from_("quest_nudges").select("id").eq("user_id", ctx.user_id)
+                .eq("quest_id", ctx.quest["id"]).eq("kind", "wrapup").eq("milestone_id", milestone_id)
+                .limit(1).execute().data)
+
+
+def _insert_nudge(ctx: Ctx, kind: str, milestone_id: Optional[str]) -> Optional[dict]:
+    """Insert today's row unless one is there (ON CONFLICT (quest_id, day) DO
+    NOTHING), then read back whichever row today has."""
+    try:
+        _sb().from_("quest_nudges").upsert({
+            "user_id": ctx.user_id, "quest_id": ctx.quest["id"], "day": ctx.today.isoformat(),
+            "kind": kind, "milestone_id": milestone_id,
+        }, on_conflict="quest_id,day", ignore_duplicates=True).execute()
+    except Exception as exc:
+        # The other unique index (one wrap-up per milestone): it was made on
+        # another day by a request that raced this one. The read below decides.
+        logger.warning(f"[quest] nudge insert skipped for {ctx.user_id}: {type(exc).__name__}")
+    return _today_nudge(ctx)
+
+
+def _nudge_payload(ctx: Ctx, row: dict, wrapup: Optional[dict] = None) -> Optional[dict]:
+    """The nudge the panel shows for today's row, or None (dismissed, or the
+    situation it was about is over: they caught up, or wrote a real check-in)."""
+    if not row or row.get("dismissed_at"):
+        return None
+    if row.get("kind") == "wrapup":
+        milestone = next((m for m in ctx.milestones if m["id"] == row.get("milestone_id")), None)
+        if milestone is None:
+            return None
+        if wrapup is None:
+            stored = milestone.get("wrapup")
+            wrapup = stored if isinstance(stored, dict) and stored.get("summary") else _fallback_for(ctx, milestone)
+        card = crew.wrapup_nudge(milestone=milestone, next_milestone=_next_milestone(ctx, milestone), wrapup=wrapup)
+    else:
+        # A stuck or behind card says what is true now. The row only marks
+        # that today's was made, so a nudge never comes twice in a day.
+        card = crew.stuck_nudge(view=ctx.view, recent_checkins=ctx.checkins)
+        if card is None:
+            return None
+        card = {**card, "made": [], "next": None}
+    return {"id": str(row["id"]), "kind": card["kind"], "title": card["title"], "line": card["line"],
+            "made": card["made"], "next": card["next"], "actions": card["actions"]}
+
+
+async def _nudge(user_id: str, tz_hint: Optional[str]) -> Optional[dict]:
+    ctx = await asyncio.to_thread(load, user_id, tz_hint)
+    if not ctx.quest or ctx.quest["status"] != "active" or not ctx.view:
+        return None
+    row = await asyncio.to_thread(_today_nudge, ctx)
+    if row is not None:
+        return _nudge_payload(ctx, row)
+
+    milestone = _latest_done_milestone(ctx)
+    if milestone is not None and not await asyncio.to_thread(_has_wrapup_nudge, ctx, milestone["id"]):
+        wrapup = await _ensure_wrapup(ctx, milestone)
+        row = await asyncio.to_thread(_insert_nudge, ctx, "wrapup", milestone["id"])
+        return _nudge_payload(ctx, row, wrapup if (row or {}).get("milestone_id") == milestone["id"] else None)
+
+    stuck = crew.stuck_nudge(view=ctx.view, recent_checkins=ctx.checkins)
+    if stuck is None:
+        return None
+    row = await asyncio.to_thread(_insert_nudge, ctx, stuck["kind"], None)
+    return _nudge_payload(ctx, row)
+
+
+async def get_nudge(user_id: str, tz_hint: Optional[str]) -> dict:
+    """{"nudge": payload | None}: today's one suggestion for the panel. Never
+    raises: a model, budget or database problem means no nudge today."""
+    try:
+        return {"nudge": await _nudge(user_id, tz_hint)}
+    except Exception as exc:
+        logger.warning(f"[quest] nudge unavailable for {user_id}: {type(exc).__name__}")
+        return {"nudge": None}
+
+
+def _dismiss_nudge(user_id: str, nudge_id: str) -> dict:
+    sb = _sb()
+    hit = (sb.from_("quest_nudges").update({"dismissed_at": _iso_now()}).eq("id", nudge_id)
+           .eq("user_id", user_id).is_("dismissed_at", "null").execute().data or [])
+    if not hit and not (sb.from_("quest_nudges").select("id").eq("id", nudge_id).eq("user_id", user_id)
+                        .limit(1).execute().data):
+        raise QuestError(404, "not_found", "That suggestion was not found.")
+    return {"ok": True}
+
+
+async def dismiss_nudge(user_id: str, nudge_id: str) -> dict:
+    """Hide today's nudge for the rest of the day. Already dismissed is fine."""
+    return await asyncio.to_thread(_dismiss_nudge, user_id, nudge_id)
+
+
+def _last_wrapup(ctx: Ctx) -> Optional[dict]:
+    """The most recent stored wrap-up, for the panel's prompt."""
+    done = [m for m in ctx.milestones if m.get("status") == "done" and isinstance(m.get("wrapup"), dict)
+            and isinstance(m["wrapup"].get("summary"), str) and m["wrapup"]["summary"].strip()]
+    if not done:
+        return None
+    m = max(done, key=lambda m: (_when(m.get("completed_at")) or datetime.min.replace(tzinfo=timezone.utc),
+                                 _int(m.get("position"), 0)))
+    return {"milestone": m.get("title") or "", "summary": m["wrapup"]["summary"]}
+
+
 # ── For the advisor chat ──────────────────────────────────────────────────────
 
 def brief_for_chat(user_id: str, tz_name: Optional[str]) -> Optional[dict]:
@@ -1427,6 +1871,7 @@ def brief_for_chat(user_id: str, tz_name: Optional[str]) -> Optional[dict]:
             {"task": r["task_title"], "said": _clip(r["body"], 240)}
             for r in _recent_checkins(ctx, 5)
         ],
+        "last_wrapup": _last_wrapup(ctx),
     }
 
 

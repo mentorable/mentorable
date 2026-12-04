@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { requireUser } from "../lib/auth.js";
-import { fetchTaskOutcome, formatDay, questApi, summaryFromState } from "../lib/quest.js";
+import { fetchNudge, fetchTaskOutcome, formatDay, questApi, summaryFromState } from "../lib/quest.js";
 import { questTaskFor } from "../lib/questLink.js";
 import { useQuest } from "../lib/QuestContext.jsx";
 import { useIsMobile } from "../hooks/useIsMobile.js";
@@ -56,6 +56,9 @@ export default function QuestPage({ navigate }) {
   const [portfolio, setPortfolio] = useState(null);      // { draft, loading, error }
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [nudge, setNudge] = useState(null);              // the advisor's suggestion for today, shown in the panel
+  const nudgeFor = useRef(null);                         // the quest the first fetch was made for
+  const nudgeSeq = useRef(0);
   // What the student has typed in each day's check-in, kept while the page is open.
   const drafts = useRef({});
 
@@ -112,6 +115,25 @@ export default function QuestPage({ navigate }) {
   }, [load, navigate]);
 
   useEffect(() => { if (state) setSummary(summaryFromState(state)); }, [state, setSummary]);
+
+  // The advisor's suggestion for today (a stuck or behind line, or a finished
+  // milestone's wrap-up). Only the newest request lands; a failure keeps
+  // whatever was there, since a suggestion is never needed.
+  const loadNudge = useCallback(() => {
+    const seq = ++nudgeSeq.current;
+    fetchNudge()
+      .then((r) => { if (seq === nudgeSeq.current) setNudge(r?.nudge?.id ? r.nudge : null); })
+      .catch((e) => console.warn("[quest] could not load the suggestion:", e.message));
+  }, []);
+
+  // Once the state is in, once per quest per visit.
+  useEffect(() => {
+    if (state?.view !== "active" || !state.quest?.id) return;
+    if (nudgeFor.current === state.quest.id) return;
+    nudgeFor.current = state.quest.id;
+    setNudge(null);   // an earlier quest's suggestion never shows on this one
+    loadNudge();
+  }, [state, loadNudge]);
 
   // Today's task is set up as soon as the page opens, so the callout can show
   // what it is instead of a button that makes the student wait.
@@ -316,7 +338,13 @@ export default function QuestPage({ navigate }) {
     return r;
   };
 
-  const submitCheckIn = (slot, body) => questApi.checkIn(slot, body);
+  // A check-in can finish a milestone or end a stuck spell, so the suggestion
+  // is asked for again; it is on its way while the student reads the reward.
+  const submitCheckIn = async (slot, body) => {
+    const r = await questApi.checkIn(slot, body);
+    loadNudge();
+    return r;
+  };
   const answerFollowup = (id, answer) => questApi.followup(id, answer);
 
   // The map only updates once the sheet closes, so the student sees the stone
@@ -521,7 +549,8 @@ export default function QuestPage({ navigate }) {
       </div>
       {panelShown && (
         <QuestChatPanel quest={q} todayTask={state.today_task} onQuestChanged={() => load()}
-          isMobile={isMobile} docked={docked} panelLeft={state.panel_left} />
+          isMobile={isMobile} docked={docked} panelLeft={state.panel_left}
+          nudge={view === "active" && nudge ? nudge : null} />
       )}
       </div>
       </div>

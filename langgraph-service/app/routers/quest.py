@@ -177,6 +177,54 @@ async def quest_followup(checkin_id: str, raw: Request, user_id: str = Depends(v
     return result
 
 
+# ── The project log and the panel's nudges ────────────────────────────────────
+
+def _id_or_404(value: str) -> str:
+    try:
+        return str(uuid.UUID(value))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=404, detail={"error": "not_found", "message": "That was not found."})
+
+
+@router.get("/log")
+async def quest_log(raw: Request, user_id: str = Depends(verify_jwt)):
+    """The quest's timeline: check-ins, agent results, finished milestones,
+    and the student's own notes and links."""
+    return await _run(user_id, "log", lambda: svc.get_log(user_id, _tz(raw)))
+
+
+@router.post("/notes")
+async def quest_add_note(raw: Request, user_id: str = Depends(verify_jwt)):
+    body = await _body(raw)
+    note = {"kind": body.get("kind"), "text": body.get("text"), "url": body.get("url")}
+    result = await _run(user_id, "add_note", lambda: svc.add_note(user_id, _tz(raw), note))
+    _track(user_id, "quest_note_added", kind=note["kind"])
+    return result
+
+
+@router.delete("/notes/{note_id}")
+async def quest_delete_note(note_id: str, user_id: str = Depends(verify_jwt)):
+    nid = _id_or_404(note_id)
+    return await _run(user_id, "delete_note", lambda: svc.delete_note(user_id, nid))
+
+
+@router.get("/nudge")
+async def quest_nudge(raw: Request, user_id: str = Depends(verify_jwt)):
+    """Today's one suggestion for the panel, or null. Never an error for a
+    model or budget problem: the panel just shows nothing."""
+    result = await _run(user_id, "nudge", lambda: svc.get_nudge(user_id, _tz(raw)))
+    nudge = (result or {}).get("nudge")
+    if nudge:
+        _track(user_id, "quest_nudge_shown", kind=nudge.get("kind"))
+    return result
+
+
+@router.post("/nudges/{nudge_id}/dismiss")
+async def quest_dismiss_nudge(nudge_id: str, user_id: str = Depends(verify_jwt)):
+    nid = _id_or_404(nudge_id)
+    return await _run(user_id, "dismiss_nudge", lambda: svc.dismiss_nudge(user_id, nid))
+
+
 # ── Pace, pause, ending ───────────────────────────────────────────────────────
 
 @router.post("/{quest_id}/pause")

@@ -5,13 +5,16 @@ import { supabase } from "../../lib/supabase.js";
 import { getValidUser } from "../../lib/auth.js";
 import { streamChatResponse } from "../../lib/mentora.js";
 import { markChatGenerating, clearChatGenerating } from "../../lib/liveState.js";
+import { dismissNudge } from "../../lib/quest.js";
 import Spinner from "../common/Spinner.jsx";
 import { ChatMinTextSize, Message, STREAMING_CSS } from "../chat/ChatMessage.jsx";
 import { mergeProgress } from "../agents/outreach/ProgressChecklist.jsx";
 import { mergeScreen } from "../agents/screen/screenModel.js";
 import { FOCUS_CLASS, PRESS_CLASS, RADIUS, ringVar } from "../ui/tokens.js";
-import { AdvisorMark, Button, INPUT_CLASS, LINK_CLASS, inputStyle } from "../ui/kit.jsx";
-import { SANS, BG, WHITE, INK, MID, MUTED, LINE, AMBER, DANGER, useQuestColors } from "./questUi.jsx";
+import { AdvisorMark, Button, INPUT_CLASS, LINK_CLASS, SR_ONLY, inputStyle } from "../ui/kit.jsx";
+import { SANS, BG, WHITE, INK, MID, MUTED, LINE, AMBER, AMBER_EDGE, DANGER, useQuestColors } from "./questUi.jsx";
+import NudgeCard from "./NudgeCard.jsx";
+import QuestLog from "./QuestLog.jsx";
 
 // The advisor beside the Quest map. The same chat as the Chat page (the same
 // conversations, saved the same way, drawn with the same message pieces),
@@ -23,6 +26,13 @@ import { SANS, BG, WHITE, INK, MID, MUTED, LINE, AMBER, DANGER, useQuestColors }
 // On a wide screen it is a sticky column beside the map (`docked`); otherwise
 // a floating Ask button opens it as a bottom sheet. The conversation lives
 // here, not in the sheet, so closing the sheet keeps it.
+//
+// Two tabs: Advisor (the conversation) and Log (the quest's project log).
+// The page hands in today's `nudge`, the advisor's one suggestion, shown at
+// the top of the Advisor tab. Its actions are messages sent through this
+// panel's own send, so they spend the panel's allowance and reach the same
+// tools with the same "show it and get a yes" rules; nothing on the card
+// changes the quest by itself. An action or "Not now" dismisses it once.
 
 /** The docked column's width and the gap beside it, for the page's layout. */
 export const QUEST_PANEL_WIDTH = 380;
@@ -34,6 +44,13 @@ const SESSION_LIMIT = 40;
 const WAKE_AFTER_MS = 7000;        // no word from the backend by now: it is probably waking up
 const MIN_TEXT_PX = 14.4;          // 0.9rem: nothing in the panel is smaller
 const LIMIT_COPY = "That's all the Quest chat for today. Come back tomorrow, or keep going in Chat.";
+
+const TABS = [
+  { key: "advisor", label: "Advisor" },
+  { key: "log", label: "Log" },
+];
+
+const AMBER_KIND = new Set(["behind", "missed"]);   // the nudges drawn in amber, never red
 
 const STARTERS = [
   "I'm stuck on today's task",
@@ -49,9 +66,11 @@ ${STREAMING_CSS}
 .qcp-chip { transition: background 0.15s, border-color 0.15s; }
 .qcp-chip:hover:not(:disabled) { background: var(--qcp-soft); border-color: var(--qcp-edge); }
 .qcp-sheet { height: 90vh; height: 90dvh; }
+.qcp-tab { background: transparent; transition: background 0.15s, color 0.15s; }
+.qcp-tab:hover { background: var(--qcp-soft); }
 @media (prefers-reduced-motion: reduce) {
   .qcp .streaming-bubble, .qcp .streaming-bubble::before { animation: none; }
-  .qcp-chip { transition: none; }
+  .qcp-chip, .qcp-tab { transition: none; }
 }
 `;
 
@@ -87,7 +106,7 @@ function writeNote(where, evt) {
   return `${verb} ${title} in your Portfolio`;
 }
 
-export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMobile, docked = false, panelLeft }) {
+export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMobile, docked = false, panelLeft, nudge = null }) {
   const c = useQuestColors();
   const reduce = useReducedMotion();
   const [open, setOpen] = useState(false);                 // the bottom sheet, when not docked
@@ -102,13 +121,27 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   const [problem, setProblem] = useState(null);            // { kind: "error" | "limit", text }
   const [left, setLeft] = useState(typeof panelLeft === "number" ? panelLeft : null);
   const [note, setNote] = useState(null);
+  const [tab, setTab] = useState("advisor");               // kept while the panel lives, open or closed
+  const [logSeen, setLogSeen] = useState(false);           // the log is mounted on first view, then kept
+  const [logKey, setLogKey] = useState(0);                 // bumped to fetch the log again
+  const [goneNudges, setGoneNudges] = useState(() => new Set());   // dismissed or acted on here
   const noteTimer = useRef(null);
+  const dismissed = useRef(new Set());                     // dismissNudge is called once per nudge
+  const tabRefs = useRef({});
   const picked = useRef(false);                            // a conversation has been chosen (by default or by hand)
   const sending = useRef(false);                           // a send is in flight (state lags a fast double tap)
   const listRef = useRef(null);
   const boxRef = useRef(null);
   const questId = quest?.id ?? null;
   const shown = docked || open;
+  const liveNudge = nudge?.id && !goneNudges.has(nudge.id) ? nudge : null;
+
+  // The log is fetched again when the page's quest changes (a check-in, a
+  // finished milestone, an advisor edit) while it is the tab on show; a hidden
+  // log is fetched again when its tab is picked (pickTab).
+  const tabNow = useRef(tab);
+  tabNow.current = tab;
+  useEffect(() => { if (tabNow.current === "log") setLogKey((k) => k + 1); }, [quest, todayTask]);
 
   // The page's state is the server's count; between reloads it is counted down here.
   useEffect(() => { if (typeof panelLeft === "number") setLeft(panelLeft); }, [panelLeft]);
@@ -153,7 +186,7 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, waking, problem, shown]);
+  }, [messages, waking, problem, shown, tab]);
 
   const showNote = (text) => {
     clearTimeout(noteTimer.current);
@@ -314,6 +347,70 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   const others = sessions.filter((s) => !(questId && s.quest_id === questId));
   const vars = { ...ringVar(c), "--qcp-soft": c.softer, "--qcp-edge": c.text };
 
+  // ── The nudge ──────────────────────────────────────────────────────────────
+
+  const nudgeActionable = ready && !streaming && !spent && !!userId;
+
+  // Gone from the panel at once; the server is told once, and a failed call
+  // only means it may come back after a reload.
+  const dropNudge = (id) => {
+    setGoneNudges((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+    if (dismissed.current.has(id)) return;
+    dismissed.current.add(id);
+    dismissNudge(id).catch((e) => console.warn("[quest panel] could not dismiss the suggestion:", e?.message));
+  };
+
+  // Focus has to land somewhere when the card goes. Docked on a desktop that
+  // is the message box; in the sheet (a phone or a touch screen) it is the
+  // Advisor tab, since focusing the box would open the on-screen keyboard.
+  const focusAfterNudge = () => {
+    if (docked) boxRef.current?.focus({ preventScroll: true });
+    else tabRefs.current.advisor?.focus({ preventScroll: true });
+  };
+
+  // An action is the student sending that message, through the same send as
+  // typing it (the panel's allowance, its limit line, its tools).
+  // Words already in the box go back in once the reply has landed. A failed
+  // send puts the action's message back in the box; when the student had
+  // typed words of their own, theirs win over the action's.
+  const onNudgeAction = async (message) => {
+    if (!liveNudge || !nudgeActionable) return;
+    const kept = draft;
+    const sent = cleanInput(message);
+    dropNudge(liveNudge.id);
+    focusAfterNudge();
+    await send(message);
+    if (kept.trim()) setDraft((d) => (d === sent ? kept : d || kept));
+  };
+
+  const onNudgeDismiss = () => {
+    if (!liveNudge) return;
+    dropNudge(liveNudge.id);
+    focusAfterNudge();
+  };
+
+  // ── Tabs ───────────────────────────────────────────────────────────────────
+  // Real tabs: only the chosen one is in the Tab order; Left and Right, Home
+  // and End move between them and choose.
+
+  const pickTab = (key, focus = false) => {
+    if (key === "log" && tab !== "log") setLogKey((k) => k + 1);
+    setTab(key);
+    if (key === "log") setLogSeen(true);
+    if (focus) tabRefs.current[key]?.focus();
+  };
+
+  const onTabKey = (e) => {
+    const i = TABS.findIndex((t) => t.key === tab);
+    const next = e.key === "ArrowRight" ? TABS[(i + 1) % TABS.length]
+      : e.key === "ArrowLeft" ? TABS[(i - 1 + TABS.length) % TABS.length]
+        : e.key === "Home" ? TABS[0]
+          : e.key === "End" ? TABS[TABS.length - 1] : null;
+    if (!next) return;
+    e.preventDefault();
+    pickTab(next.key, true);
+  };
+
   const autoSize = () => {
     const ta = boxRef.current;
     if (!ta) return;
@@ -322,7 +419,7 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   };
 
   const header = (onClose) => (
-    <div style={{ flexShrink: 0, padding: "12px 14px 12px 16px", borderBottom: `1px solid ${LINE}`, background: WHITE }}>
+    <div style={{ flexShrink: 0, padding: "12px 14px 4px 16px", background: WHITE }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
         <AdvisorMark size={32} />
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -346,8 +443,42 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
           </button>
         )}
       </div>
+    </div>
+  );
 
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, minWidth: 0 }}>
+  const tabs = (
+    <div role="tablist" aria-label="Advisor panel" onKeyDown={onTabKey}
+      style={{ flexShrink: 0, display: "flex", gap: 4, padding: "4px 10px 0", background: WHITE, borderBottom: `1px solid ${LINE}` }}>
+      {TABS.map((t) => {
+        const on = tab === t.key;
+        const dot = t.key === "advisor" && !on && !!liveNudge;
+        return (
+          <button key={t.key} ref={(el) => { tabRefs.current[t.key] = el; }} type="button" role="tab"
+            id={`qcp-tab-${t.key}`} aria-selected={on} aria-controls={`qcp-panel-${t.key}`} tabIndex={on ? 0 : -1}
+            data-autofocus={on && t.key === "log" ? "" : undefined}
+            onClick={() => pickTab(t.key)} className={`${FOCUS_CLASS} qcp-tab`}
+            style={{ flex: 1, minHeight: 44, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6,
+              border: "none", borderBottom: `3px solid ${on ? c.text : "transparent"}`, marginBottom: -1,
+              borderRadius: `${RADIUS.control}px ${RADIUS.control}px 0 0`, color: on ? c.text : MID,
+              fontFamily: SANS, fontSize: "0.95rem", fontWeight: on ? 800 : 700, cursor: "pointer" }}>
+            {t.label}
+            {dot && (
+              <>
+                <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: "50%", flexShrink: 0,
+                  background: AMBER_KIND.has(liveNudge.kind) ? AMBER_EDGE : c.text }} />
+                <span style={SR_ONLY}>, 1 suggestion</span>
+              </>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  // The conversation picker, at the top of the Advisor tab.
+  const picker = (
+    <div style={{ flexShrink: 0, padding: "10px 14px 10px 16px", borderBottom: `1px solid ${LINE}`, background: WHITE }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
         {listState === "loading" || listState === "idle" ? (
           <div role="status" style={{ flex: 1, display: "flex", alignItems: "center", gap: 8, minHeight: 44 }}>
             <Spinner size={16} color={c.text} />
@@ -494,13 +625,50 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
     </div>
   );
 
+  const advisorPanel = (
+    <div role="tabpanel" id="qcp-panel-advisor" aria-labelledby="qcp-tab-advisor" hidden={tab !== "advisor"}
+      style={{ flex: 1, minHeight: 0, flexDirection: "column", display: tab === "advisor" ? "flex" : "none" }}>
+      {picker}
+      {liveNudge && (
+        <div style={{ flexShrink: 0, padding: "10px 12px", background: BG, borderBottom: `1px solid ${LINE}` }}>
+          {/* Capped so the conversation keeps room; the card scrolls its words and keeps its buttons in view. */}
+          <NudgeCard nudge={liveNudge} onAction={onNudgeAction} onDismiss={onNudgeDismiss} disabled={!nudgeActionable}
+            maxHeight="calc(40vh - 20px)" />
+        </div>
+      )}
+      {list}
+      {footer}
+    </div>
+  );
+
+  // Mounted the first time it is opened and kept after, so switching back and
+  // forth neither reloads it nor drops what is being typed.
+  const logPanel = (
+    <div role="tabpanel" id="qcp-panel-log" aria-labelledby="qcp-tab-log" hidden={tab !== "log"}
+      style={{ flex: 1, minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", background: BG,
+        display: tab === "log" ? "block" : "none" }}>
+      {(logSeen || tab === "log") && questId && <QuestLog questId={questId} refreshKey={logKey} />}
+    </div>
+  );
+
   const body = (onClose) => (
     <MotionConfig reducedMotion="user">
       {header(onClose)}
-      {list}
-      {footer}
+      {tabs}
+      {advisorPanel}
+      {logPanel}
     </MotionConfig>
   );
+
+  // A suggestion arriving is said once, wherever the panel is.
+  const arrival = (
+    <p role="status" aria-live="polite" style={SR_ONLY}>
+      {liveNudge ? `A suggestion from your advisor: ${liveNudge.title}` : ""}
+    </p>
+  );
+
+  // On a phone, a suggestion waiting behind the closed sheet puts a dot on Ask.
+  const waiting = !!liveNudge && !open;
 
   if (docked) {
     return (
@@ -509,6 +677,7 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
           height: "calc(100vh - 32px)", display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box",
           background: WHITE, border: `1px solid ${LINE}`, borderRadius: RADIUS.card, fontFamily: SANS, ...vars }}>
         <style>{PANEL_CSS}</style>
+        {arrival}
         {body(null)}
       </aside>
     );
@@ -517,8 +686,9 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   return (
     <>
       <style>{PANEL_CSS}</style>
+      {arrival}
       <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open}
-        aria-label="Ask your advisor" className={`${FOCUS_CLASS} ${PRESS_CLASS}`}
+        aria-label={waiting ? "Ask, 1 suggestion" : "Ask your advisor"} className={`${FOCUS_CLASS} ${PRESS_CLASS}`}
         style={{ position: "fixed", right: 16, zIndex: 250,
           bottom: isMobile ? "calc(60px + env(safe-area-inset-bottom, 0px) + 16px)" : 24,
           display: "flex", alignItems: "center", gap: 8, minHeight: 52, padding: "0 20px 0 8px", borderRadius: RADIUS.pill,
@@ -526,6 +696,11 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
           cursor: "pointer", boxShadow: "0 10px 28px rgba(20,20,19,0.22)", ...vars }}>
         <AdvisorMark size={36} />
         Ask
+        {waiting && (
+          <span aria-hidden="true" style={{ position: "absolute", top: -3, right: -3, width: 14, height: 14, borderRadius: "50%",
+            boxSizing: "border-box", background: AMBER_KIND.has(liveNudge.kind) ? AMBER_EDGE : WHITE,
+            border: `3px solid ${AMBER_KIND.has(liveNudge.kind) ? WHITE : c.button.bg}`, boxShadow: "0 1px 4px rgba(20,20,19,0.3)" }} />
+        )}
       </button>
       <AnimatePresence>
         {open && (
@@ -558,7 +733,9 @@ function BottomSheet({ onClose, reduce, vars, children }) {
   useEffect(() => {
     const opener = document.activeElement;
     const el = panel.current;
-    (el?.querySelector("[data-autofocus]") || el)?.focus?.({ preventScroll: true });
+    // The first one that is shown: the message box, or the Log tab when the log is open.
+    const auto = [...(el?.querySelectorAll("[data-autofocus]") || [])].find((n) => n.offsetParent !== null);
+    (auto || el)?.focus?.({ preventScroll: true });
     return () => { if (opener && document.contains(opener)) opener.focus?.({ preventScroll: true }); };
   }, []);
 

@@ -11,11 +11,16 @@ The outcome line reads only what chat may already see: who a Beaker email went
 to and its stage, Talon's listing titles and counts, a Quill essay's title and
 word count, and that a Poise mock happened. Names and titles come from web
 pages and students, so every one is cut down to plain characters first.
+
+Pass 2 adds the nudges written in code (stuck, behind, and the wrap-up card's
+shape around the one model-written summary) and the project log, assembled on
+read from rows that already exist.
 """
 from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 CREW_AGENTS = ("beaker", "talon", "quill", "poise")
@@ -363,3 +368,222 @@ def outcome_line(agent: str, rows: dict) -> dict | None:
         return None
     line, done = built
     return {"agent": agent, "line": _clip_line(line), "done": bool(done)}
+
+
+# ── Pass 2: nudges ────────────────────────────────────────────────────────────
+#
+# The stuck and behind nudges are written here, not by a model: they are short,
+# fixed in shape, cost nothing and need no guardrail. A nudge only suggests.
+# Its buttons send a message to the Quest panel, which changes anything only
+# through its own tools and only on the student's yes.
+
+NUDGE_KINDS = ("wrapup", "behind", "missed", "thin")
+
+ACT_SMALLER = {"label": "Make today smaller",
+               "message": "I'm behind on my quest. Can you make today's task smaller so I can catch up?"}
+ACT_SLOWER = {"label": "Slow my pace",
+              "message": "I'm behind on my quest. Can you help me slow the pace so it fits my week?"}
+ACT_TALK = {"label": "Talk it through",
+            "message": "I'm falling behind on my quest. Can we talk about what's getting in the way?"}
+ACT_STUCK = {"label": "I'm stuck", "message": "I'm stuck on my quest. Can you help me get unstuck?"}
+ACT_CHANGE = {"label": "Change today's task",
+              "message": "Can you change today's task to something that fits better?"}
+
+
+def stuck_copy(kind: str, owed: int = 0) -> dict | None:
+    """The code-written copy for a stuck or behind nudge of `kind`, or None
+    for a kind that is not one of them. owed is the days to catch up (behind)."""
+    if kind == "behind":
+        n = max(2, _count(owed))
+        return {"kind": kind, "title": "A few days to catch up",
+                "line": f"You have {n} days to catch up. That happens. Want to make it lighter?",
+                "actions": [dict(ACT_SMALLER), dict(ACT_SLOWER), dict(ACT_TALK)]}
+    if kind == "missed":
+        return {"kind": kind, "title": "You missed a day",
+                "line": "One missed day is fine. Today is a fresh start.",
+                "actions": [dict(ACT_SMALLER), dict(ACT_TALK)]}
+    if kind == "thin":
+        return {"kind": kind, "title": "Short check-ins lately",
+                "line": "Your last two check-ins were short. Stuck on something?",
+                "actions": [dict(ACT_STUCK), dict(ACT_CHANGE)]}
+    return None
+
+
+def _chronological(checkins) -> list[dict]:
+    """Check-ins oldest first: by created_at when every one has it, else in
+    the order given (the service loads them oldest first)."""
+    rows = [c for c in (checkins or []) if isinstance(c, dict)]
+    if rows and all(c.get("created_at") for c in rows):
+        return sorted(rows, key=lambda c: _instant(c.get("created_at")) or _EPOCH)
+    return rows
+
+
+def stuck_nudge(*, view: dict, recent_checkins: list[dict]) -> dict | None:
+    """The stuck or behind nudge for today, or None. In priority order:
+    - behind: len(view["owed"]) >= 2
+    - missed: len(view["owed"]) == 1
+    - thin:   the two most recent check-ins both have thin == True
+    Nothing when the quest view's today_state is "paused" or "none".
+    When today has no task left to change (today_state "done" after today's
+    check-in, or "rest"), no "missed" card (it says today is a fresh start) and
+    no action that changes today's task: a swap is refused then.
+    Returns {"kind", "title", "line", "actions": [{"label", "message"}]}."""
+    if not isinstance(view, dict) or view.get("today_state") in ("paused", "none", None):
+        return None
+    today_open = view.get("today_state") in ("open", "blocked")
+    owed = view.get("owed") if isinstance(view.get("owed"), list) else []
+    card = None
+    if len(owed) >= 2:
+        card = stuck_copy("behind", len(owed))
+    elif len(owed) == 1 and today_open:
+        card = stuck_copy("missed", 1)
+    else:
+        last_two = _chronological(recent_checkins)[-2:]
+        if len(last_two) == 2 and all(c.get("thin") is True for c in last_two):
+            card = stuck_copy("thin")
+    if card is not None and not today_open:
+        changes_today = (ACT_SMALLER["message"], ACT_CHANGE["message"])
+        card["actions"] = [a for a in card["actions"] if a["message"] not in changes_today]
+    return card
+
+
+def wrapup_nudge(*, milestone: dict, next_milestone: dict | None, wrapup: dict) -> dict:
+    """The wrap-up nudge for a finished milestone: {"kind", "title", "line",
+    "made", "next", "actions"}. wrapup is {"summary", "made"} (stored or the
+    fallback). The milestone titles come from the plan."""
+    position = _count((milestone or {}).get("position"))
+    title = _text((milestone or {}).get("title"), 120) or "this milestone"
+    summary = _text((wrapup or {}).get("summary"), 400) if isinstance(wrapup, dict) else ""
+    made_raw = (wrapup or {}).get("made") if isinstance(wrapup, dict) else None
+    made = [m for m in (_text(x, 120) for x in (made_raw if isinstance(made_raw, list) else [])) if m][:4]
+    nxt = None
+    if isinstance(next_milestone, dict) and _text(next_milestone.get("title"), 120):
+        nxt = f"Milestone {_count(next_milestone.get('position'))}: {_text(next_milestone.get('title'), 120)}"
+    return {
+        "kind": "wrapup",
+        "title": f"Milestone {position} done: {title}",
+        "line": summary,
+        "made": made,
+        "next": nxt,
+        "actions": [
+            {"label": "Add it to my Portfolio",
+             "message": f"I just finished the milestone '{title}' in my quest. Suggest how to update my "
+                        f"Portfolio with it, and show me the exact wording before you save anything."},
+            {"label": "What's next?",
+             "message": f"I just finished '{title}'. What should I focus on in the next milestone?"},
+        ],
+    }
+
+
+# ── Pass 2: the project log ───────────────────────────────────────────────────
+#
+# Assembled on read from the rows that already exist (check-ins, agent
+# outcomes, finished milestones) plus the student's own notes and links. The
+# text is passed through as it is: it is the student's own, or already
+# sanitised (outcome lines, wrap-ups).
+
+LOG_MAX = 200
+NOTES_MAX_PER_QUEST = 100
+NOTE_TEXT_MAX = 500
+NOTE_URL_MAX = 2000
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+# Same instant: a milestone finishes in the check-in that finished it, and an
+# agent line takes the check-in's time, so the order within one instant is
+# fixed: the milestone on top, then the check-in, then the agent's line.
+_KIND_RANK = {"milestone": 0, "checkin": 1, "agent": 2, "note": 3, "link": 3}
+
+
+def _instant(value) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _entry(kind, id_, at, milestone, title, text, url=None, agent=None) -> dict:
+    return {"kind": kind, "id": str(id_), "at": at, "milestone": milestone, "title": title,
+            "text": text, "url": url, "agent": agent}
+
+
+def _note_milestone(note: dict, milestones: list[dict]) -> int | None:
+    """The milestone the student was on when they wrote a note: the first, by
+    position, not yet finished at that moment. None when every one was."""
+    at = _instant(note.get("created_at"))
+    for m in sorted((m for m in milestones or [] if isinstance(m, dict)),
+                    key=lambda m: _count(m.get("position"))):
+        done_at = _instant(m.get("completed_at")) if m.get("status") == "done" else None
+        if done_at is None or at is None or done_at > at:
+            return _count(m.get("position")) or None
+    return None
+
+
+def note_entry(note: dict, milestones: list[dict]) -> dict:
+    """One quest_notes row as a log entry."""
+    kind = "link" if note.get("kind") == "link" else "note"
+    return _entry(kind, note.get("id"), note.get("created_at"), _note_milestone(note, milestones), "",
+                  note.get("text") or "", note.get("url") or None)
+
+
+def log_entries(*, checkins: list[dict], tasks: list[dict], milestones: list[dict],
+                outcomes: dict[str, dict], notes: list[dict]) -> list[dict]:
+    """The quest's timeline, newest first, at most LOG_MAX. One entry shape:
+      {"kind": "checkin"|"agent"|"milestone"|"note"|"link", "id": str, "at": iso str,
+       "milestone": int | None (position), "title": str, "text": str, "url": str | None, "agent": str | None}
+    checkin:   title = the task title, text = the check-in body (as the student wrote it), at = created_at
+    agent:     one per task with an agent whose outcome (outcomes[task_id]) is not None:
+               title = the task title, text = outcome["line"], agent = the agent, at = the check-in's time
+               if checked in, else the task's updated_at
+    milestone: one per milestone with status done: title = "Finished milestone <n>: <title>",
+               text = wrapup summary if any else "", at = completed_at
+    note/link: from quest_notes: title = "", text, url; milestone = the one they were on when they wrote it
+    Text is passed through unchanged (it is the student's own or already sanitised); nothing else is read."""
+    ms_rows = [m for m in (milestones or []) if isinstance(m, dict)]
+    position = {str(m.get("id")): (_count(m.get("position")) or None) for m in ms_rows}
+    task_rows = [t for t in (tasks or []) if isinstance(t, dict)]
+    by_task = {str(t.get("id")): t for t in task_rows}
+    checkin_of = {}
+    entries: list[dict] = []
+
+    for c in checkins or []:
+        if not isinstance(c, dict):
+            continue
+        task = by_task.get(str(c.get("task_id")))
+        if task is None:
+            continue
+        checkin_of[str(task.get("id"))] = c
+        entries.append(_entry("checkin", c.get("id"), c.get("created_at"),
+                              position.get(str(task.get("milestone_id"))),
+                              task.get("title") or "", c.get("body") or ""))
+
+    for t in task_rows:
+        agent = t.get("agent")
+        outcome = (outcomes or {}).get(str(t.get("id")))
+        if agent not in CREW_AGENTS or not isinstance(outcome, dict) or not outcome.get("line"):
+            continue
+        c = checkin_of.get(str(t.get("id")))
+        at = (c or {}).get("created_at") or t.get("updated_at") or t.get("created_at")
+        entries.append(_entry("agent", t.get("id"), at, position.get(str(t.get("milestone_id"))),
+                              t.get("title") or "", outcome["line"], agent=agent))
+
+    for m in ms_rows:
+        if m.get("status") != "done":
+            continue
+        wrapup = m.get("wrapup")
+        summary = wrapup.get("summary") if isinstance(wrapup, dict) and isinstance(wrapup.get("summary"), str) else ""
+        entries.append(_entry("milestone", m.get("id"), m.get("completed_at"), position.get(str(m.get("id"))),
+                              f"Finished milestone {_count(m.get('position'))}: {m.get('title') or ''}".rstrip(),
+                              summary))
+
+    for n in notes or []:
+        if isinstance(n, dict):
+            entries.append(note_entry(n, ms_rows))
+
+    entries.sort(key=lambda e: _KIND_RANK.get(e["kind"], 9))
+    entries.sort(key=lambda e: _instant(e["at"]) or _EPOCH, reverse=True)
+    return entries[:LOG_MAX]
