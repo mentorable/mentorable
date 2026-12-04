@@ -8,8 +8,7 @@ import { markChatGenerating, clearChatGenerating } from "../../lib/liveState.js"
 import { dismissNudge } from "../../lib/quest.js";
 import Spinner from "../common/Spinner.jsx";
 import { ChatMinTextSize, Message, STREAMING_CSS } from "../chat/ChatMessage.jsx";
-import { mergeProgress } from "../agents/outreach/ProgressChecklist.jsx";
-import { mergeScreen } from "../agents/screen/screenModel.js";
+import { foldAgentEvent, deleteOfferFrom, saveMessagePatch } from "../../lib/chatOffers.js";
 import { FOCUS_CLASS, PRESS_CLASS, RADIUS, ringVar } from "../ui/tokens.js";
 import { AdvisorMark, Button, INPUT_CLASS, LINK_CLASS, SR_ONLY, inputStyle } from "../ui/kit.jsx";
 import { SANS, BG, WHITE, INK, MID, MUTED, LINE, AMBER, AMBER_EDGE, DANGER, useQuestColors } from "./questUi.jsx";
@@ -153,6 +152,9 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   const sending = useRef(false);                           // a send is in flight (state lags a fast double tap)
   const listRef = useRef(null);
   const boxRef = useRef(null);
+  const activeNow = useRef(activeId);                      // the conversation on show, for card saves that land after a switch
+  activeNow.current = activeId;
+  const cardPatches = useRef(new Map());                   // every card change saved this visit, by conversation and message
   const questId = quest?.id ?? null;
   const shown = docked || open;
   const liveNudge = nudge?.id && !goneNudges.has(nudge.id) ? nudge : null;
@@ -215,6 +217,30 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
     noteTimer.current = setTimeout(() => setNote(null), 6000);
   };
 
+  // ── The cards under a reply ───────────────────────────────────────────────
+  // An offer started or declined, a run ended, a delete confirmed: shown here
+  // if that conversation is still open, kept in the list, and saved onto its
+  // row. A reply saved later (from a list made before the change) keeps it.
+
+  const withCardPatches = (sessionId, list) => list.map((m) => {
+    const patch = cardPatches.current.get(`${sessionId}|${m.id}`);
+    return patch ? { ...m, ...patch } : m;
+  });
+
+  const patchMessage = (sessionId, msgId, patch) => {
+    if (!sessionId || !msgId) return;
+    const key = `${sessionId}|${msgId}`;
+    cardPatches.current.set(key, { ...cardPatches.current.get(key), ...patch });
+    const apply = (list) => list.map((m) => (m.id === msgId ? { ...m, ...patch } : m));
+    if (activeNow.current === sessionId) setMessages(apply);
+    setSessions((prev) => (prev.some((x) => x.id === sessionId)
+      ? prev.map((x) => (x.id === sessionId ? { ...x, messages: apply(x.messages || []) } : x))
+      : prev));
+    saveMessagePatch(sessionId, msgId, patch);
+  };
+
+  const recordDeleted = (offer) => showNote(writeNote("portfolio", { verb: "Removed", item: { title: offer.title } }));
+
   // ── Sending ────────────────────────────────────────────────────────────────
   // As the Chat page sends: a new conversation is a chat_sessions row made on
   // the first message (tagged with this quest, so /chat labels it), every
@@ -237,7 +263,8 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
     const aiMsgId = `m_${Date.now() + 1}`;
     const aiMsgBase = { id: aiMsgId, role: "ai", content: "", streaming: true, time: formatTime(now), created_at: now, model: PANEL_MODEL };
     const before = messages;
-    let agentRun = null;   // set when the advisor hands this reply to an agent
+    let agentRun = null;   // set when the advisor offers or hands this reply to an agent
+    let deleteOffers = []; // the deletes the advisor asked about in this reply
     let sessionId = activeId;
     let createdHere = false;
 
@@ -280,7 +307,8 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
       sending.current = false;
       hear();
       clearChatGenerating(userId, sessionId);
-      setMessages(before);
+      const kept = withCardPatches(sessionId, before);
+      setMessages(kept);
       setStreaming(false);
       setDraft(text);
       setProblem(shownProblem);
@@ -290,7 +318,7 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
         setSessions((prev) => prev.filter((s) => s.id !== sessionId));
         setActiveId(null);
       } else {
-        await supabase.from("chat_sessions").update({ messages: before }).eq("id", sessionId);
+        await supabase.from("chat_sessions").update({ messages: kept }).eq("id", sessionId);
       }
     };
 
@@ -306,18 +334,21 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
         },
         onEvent: (evt) => {
           hear();
-          // An agent the advisor handed work to, as on the Chat page: its
-          // checklist, its screen and how it ended ride on this reply.
-          if (evt.event === "agent_progress" || evt.event === "agent_screen" || evt.event === "outreach_started"
-            || evt.event === "agent_started") {
-            const agent = agentRun?.agent || evt.agent || "outreach";
-            agentRun = evt.event === "agent_progress"
-              ? { ...agentRun, agent, lines: mergeProgress(agentRun?.lines || [], evt.progress) }
-              : evt.event === "agent_screen"
-                ? { ...agentRun, agent, lines: agentRun?.lines || [], shots: mergeScreen(agentRun?.shots || [], evt.screen) }
-                : { lines: agentRun?.lines || [], ...agentRun, agent, outcome: evt };
-            const run = agentRun;
+          // An agent the advisor offered or handed work to, as on the Chat
+          // page: the offer, its checklist, its screen and how it ended ride
+          // on this reply.
+          const run = foldAgentEvent(agentRun, evt);
+          if (run) {
+            agentRun = run;
             setMessages((prev) => prev.map((m) => (m.id === aiMsgId ? { ...m, agentRun: run } : m)));
+            return;
+          }
+          // A delete the advisor asked about: nothing goes until the student taps Delete.
+          const offer = deleteOfferFrom(evt);
+          if (offer) {
+            if (!deleteOffers.some((o) => o.kind === offer.kind && o.id === offer.id)) deleteOffers = [...deleteOffers, offer];
+            const offers = deleteOffers;
+            setMessages((prev) => prev.map((m) => (m.id === aiMsgId ? { ...m, deleteOffers: offers } : m)));
             return;
           }
           const where = evt.event === "portfolio_changed" ? "portfolio" : evt.event === "quest_changed" ? "quest" : null;
@@ -330,8 +361,9 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
           finished = true;
           sending.current = false;
           hear();
-          const aiMsgFinal = { ...aiMsgBase, content: fullText, streaming: false, ...(agentRun ? { agentRun } : {}) };
-          const finalMessages = [...withUser, aiMsgFinal];
+          const aiMsgFinal = { ...aiMsgBase, content: fullText, streaming: false, ...(agentRun ? { agentRun } : {}),
+            ...(deleteOffers.length ? { deleteOffers } : {}) };
+          const finalMessages = [...withCardPatches(sessionId, withUser), aiMsgFinal];
           const at = new Date().toISOString();
           setMessages(finalMessages);
           setStreaming(false);
@@ -620,13 +652,18 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
     </div>
   );
 
+  // Bound to the conversation on show as each message is drawn, so a card
+  // that answers after the student has moved on saves to its own chat.
+  const shownId = activeId;
+  const onPatch = (msgId, patch) => patchMessage(shownId, msgId, patch);
+
   const list = (
     <div ref={listRef} role="log" aria-live="polite" aria-busy={streaming || undefined} aria-label="Conversation with your advisor"
       className="qcp-msgs"
       style={{ flex: 1, minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", background: BG, padding: "16px 14px 8px" }}>
       {empty}
       <ChatMinTextSize value={MIN_TEXT_PX}>
-        {messages.map((msg) => <Message key={msg.id} msg={msg} isMobile />)}
+        {messages.map((msg) => <Message key={msg.id} msg={msg} isMobile onPatch={onPatch} onDeleted={recordDeleted} />)}
       </ChatMinTextSize>
       {waking && (
         <p role="status" style={{ margin: "-8px 0 16px 41px", fontFamily: SANS, fontSize: "0.9rem", fontWeight: 600, color: MUTED, lineHeight: 1.5 }}>

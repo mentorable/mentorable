@@ -16,8 +16,7 @@ import { runResearch, summarizeResearchForHistory, ResearchLimitError } from "..
 import { readableOn } from "../lib/theme.js";
 import { useAgentInk } from "../components/ui/tokens.js";
 import { NAVY, SG, JK, STREAMING_CSS, IconSearch, AgentAvatar, Message } from "../components/chat/ChatMessage.jsx";
-import { mergeProgress } from "../components/agents/outreach/ProgressChecklist.jsx";
-import { mergeScreen } from "../components/agents/screen/screenModel.js";
+import { foldAgentEvent, deleteOfferFrom, saveMessagePatch } from "../lib/chatOffers.js";
 
 const HISTORY_W = 252;
 
@@ -625,7 +624,11 @@ function HistoryPanel({ sessions, activeChatId, onSelectChat, onNewChat, onDelet
 
 // ─── ChatMain ─────────────────────────────────────────────────────────────────
 
-function ChatMain({ activeChatId, messages, busy, onSend, userName, error, onOpenHistory, chatUsed = 0, researchUsed = 0, researchMode, onChangeMode, isMobile = false, chatModel, onChangeModel }) {
+function ChatMain({ activeChatId, messages, busy, onSend, userName, error, onOpenHistory, chatUsed = 0, researchUsed = 0, researchMode, onChangeMode, isMobile = false, chatModel, onChangeModel, onPatchMessage, onRecordDeleted }) {
+  // Bound to the conversation on show as each message is drawn, so a card
+  // that answers after the student has moved on saves to its own chat.
+  const sessionId = activeChatId;
+  const onPatch = (msgId, patch) => onPatchMessage?.(sessionId, msgId, patch);
   const bottomRef = useRef(null);
   const isNew = activeChatId === null;
 
@@ -681,7 +684,9 @@ function ChatMain({ activeChatId, messages, busy, onSend, userName, error, onOpe
         ) : (
           <>
             <AnimatePresence initial={false}>
-              {messages.map((msg) => <Message key={msg.id} msg={msg} isMobile={isMobile} />)}
+              {messages.map((msg) => (
+                <Message key={msg.id} msg={msg} isMobile={isMobile} onPatch={onPatch} onDeleted={onRecordDeleted} />
+              ))}
             </AnimatePresence>
             {error && (
               <motion.div
@@ -756,6 +761,12 @@ export default function ChatPage({ navigate, seedNode }) {
   const [limitModal, setLimitModal]   = useState(null);
   const [recordToast, setRecordToast] = useState(null);   // { verb, title, where }
   const recordToastTimer = useRef(null);
+  // The conversation on show, for card saves that land after a switch.
+  const activeChatRef = useRef(activeChatId);
+  activeChatRef.current = activeChatId;
+  // Every card change saved this visit, by conversation and message, so a
+  // reply saved later (from a list made before the change) keeps it.
+  const cardPatches = useRef(new Map());
   const { refresh: refreshQuest } = useQuest();
   const isMobile = useIsMobile();
 
@@ -856,6 +867,40 @@ export default function ChatPage({ navigate, seedNode }) {
     if (data) { setSessions(data); setCache(`chat_sessions:${userId}`, data); }
   }, []);
 
+  const withCardPatches = useCallback((sessionId, list) => list.map((m) => {
+    const patch = cardPatches.current.get(`${sessionId}|${m.id}`);
+    return patch ? { ...m, ...patch } : m;
+  }), []);
+
+  const showRecordToast = useCallback((toast) => {
+    setRecordToast(toast);
+    if (recordToastTimer.current) clearTimeout(recordToastTimer.current);
+    recordToastTimer.current = setTimeout(() => setRecordToast(null), 5000);
+  }, []);
+
+  // A card under a reply changed (an offer started or declined, a run ended,
+  // a delete confirmed): shown here if that chat is still open, kept in the
+  // sessions list, and saved onto that conversation's row.
+  const handlePatchMessage = useCallback((sessionId, msgId, patch) => {
+    if (!sessionId || !msgId) return;
+    const key = `${sessionId}|${msgId}`;
+    cardPatches.current.set(key, { ...cardPatches.current.get(key), ...patch });
+    const apply = (list) => list.map((m) => (m.id === msgId ? { ...m, ...patch } : m));
+    if (activeChatRef.current === sessionId) setMessages(apply);
+    setSessions((prev) => {
+      const row = prev.find((x) => x.id === sessionId);
+      if (!row?.messages?.some((m) => m.id === msgId)) return prev;
+      const next = prev.map((x) => (x.id === sessionId ? { ...x, messages: apply(x.messages) } : x));
+      if (user?.id) setCache(`chat_sessions:${user.id}`, next);
+      return next;
+    });
+    saveMessagePatch(sessionId, msgId, patch);
+  }, [user]);
+
+  const handleRecordDeleted = useCallback((offer) => {
+    showRecordToast({ verb: "Removed", title: offer.title, where: "portfolio" });
+  }, [showRecordToast]);
+
   const handleNewChat    = () => { setActiveChatId(null); setMessages([]); setChatError(null); };
   const handleSelectChat = (id) => { const s = sessions.find((s) => s.id === id); setActiveChatId(id); setMessages(s?.messages || []); setChatError(null); };
   const handleDeleteChat = async (id) => {
@@ -877,6 +922,7 @@ export default function ChatPage({ navigate, seedNode }) {
     const aiMsgId   = `m_${Date.now() + 1}`;
     const aiMsgBase = { id: aiMsgId, role: "ai", content: "", streaming: true, time: formatTime(now), created_at: now, model: chatModel };
     let agentRun = null;   // set when the advisor hands this reply to an agent (Beaker, Talon, Quill or Poise)
+    let deleteOffers = []; // the deletes the advisor asked about in this reply
 
     let sessionId = activeChatId;
     let historyBeforeSend;
@@ -921,35 +967,37 @@ export default function ChatPage({ navigate, seedNode }) {
           });
         },
         onEvent: (evt) => {
-          // An agent the advisor handed work to: its checklist, its screen and
-          // how it ended ride on this reply, and are saved with it. Beaker ends
-          // with outreach_started (no agent field), the others with agent_started.
-          if (evt.event === "agent_progress" || evt.event === "agent_screen" || evt.event === "outreach_started"
-            || evt.event === "agent_started") {
-            const agent = agentRun?.agent || evt.agent || "outreach";
-            agentRun = evt.event === "agent_progress"
-              ? { ...agentRun, agent, lines: mergeProgress(agentRun?.lines || [], evt.progress) }
-              : evt.event === "agent_screen"
-                ? { ...agentRun, agent, lines: agentRun?.lines || [], shots: mergeScreen(agentRun?.shots || [], evt.screen) }
-                : { lines: agentRun?.lines || [], ...agentRun, agent, outcome: evt };
-            const run = agentRun;
+          // An agent the advisor offered or handed work to: the offer, its
+          // checklist, its screen and how it ended ride on this reply, and are
+          // saved with it.
+          const run = foldAgentEvent(agentRun, evt);
+          if (run) {
+            agentRun = run;
             setMessages((prev) => prev.map((m) => (m.id === aiMsgId ? { ...m, agentRun: run } : m)));
+            return;
+          }
+          // A delete the advisor asked about: nothing is deleted until the
+          // student taps Delete on its card.
+          const offer = deleteOfferFrom(evt);
+          if (offer) {
+            if (!deleteOffers.some((o) => o.kind === offer.kind && o.id === offer.id)) deleteOffers = [...deleteOffers, offer];
+            const offers = deleteOffers;
+            setMessages((prev) => prev.map((m) => (m.id === aiMsgId ? { ...m, deleteOffers: offers } : m)));
             return;
           }
           // The agent edits the same record the Portfolio page shows, so every
           // write it makes is confirmed here rather than only in its own prose.
           const where = evt.event === "portfolio_changed" ? "portfolio" : evt.event === "quest_changed" ? "quest" : null;
           if (where && evt.item?.title) {
-            setRecordToast({ verb: evt.verb || "Updated", title: evt.item.title, where });
-            if (recordToastTimer.current) clearTimeout(recordToastTimer.current);
-            recordToastTimer.current = setTimeout(() => setRecordToast(null), 5000);
+            showRecordToast({ verb: evt.verb || "Updated", title: evt.item.title, where });
           }
           // A reshaped or retired quest changes the streak chip in the nav.
           if (where === "quest") refreshQuest();
         },
         onDone: async (fullText) => {
-          const aiMsgFinal  = { ...aiMsgBase, content: fullText, streaming: false, ...(agentRun ? { agentRun } : {}) };
-          const finalMessages = [...withUser, aiMsgFinal];
+          const aiMsgFinal  = { ...aiMsgBase, content: fullText, streaming: false, ...(agentRun ? { agentRun } : {}),
+            ...(deleteOffers.length ? { deleteOffers } : {}) };
+          const finalMessages = [...withCardPatches(sessionId, withUser), aiMsgFinal];
           setMessages(finalMessages);
           setStreaming(false);
           const { error: saveError } = await supabase.from("chat_sessions").update({
@@ -973,10 +1021,10 @@ export default function ChatPage({ navigate, seedNode }) {
         setChatError("The agent couldn't respond right now. Please try again.");
       }
       await supabase.from("chat_sessions").update({
-        messages: withUser, updated_at: new Date().toISOString(),
+        messages: withCardPatches(sessionId, withUser), updated_at: new Date().toISOString(),
       }).eq("id", sessionId);
     }
-  }, [user, activeChatId, messages, sessions, streaming, refreshSessions, chatModel]);
+  }, [user, activeChatId, messages, sessions, streaming, refreshSessions, chatModel, withCardPatches, showRecordToast]);
 
   const handleResearchSend = useCallback(async (text) => {
     if (!user || streaming || researching) return;
@@ -1017,7 +1065,7 @@ export default function ChatPage({ navigate, seedNode }) {
         results, sources,
         time: formatTime(now), created_at: now,
       };
-      const finalMessages = [...historyBeforeSend, finalMsg];
+      const finalMessages = [...withCardPatches(sessionId, historyBeforeSend), finalMsg];
       setMessages(finalMessages);
       const { error: saveError } = await supabase.from("chat_sessions").update({
         messages: finalMessages, updated_at: new Date().toISOString(),
@@ -1033,18 +1081,18 @@ export default function ChatPage({ navigate, seedNode }) {
         setLimitModal("research");
         setResearchUsed(LIMITS.research);
         await supabase.from("chat_sessions").update({
-          messages: historyBeforeSend, updated_at: new Date().toISOString(),
+          messages: withCardPatches(sessionId, historyBeforeSend), updated_at: new Date().toISOString(),
         }).eq("id", sessionId);
       } else {
         setChatError("Research couldn't complete right now. Please try again.");
         await supabase.from("chat_sessions").update({
-          messages: historyBeforeSend, updated_at: new Date().toISOString(),
+          messages: withCardPatches(sessionId, historyBeforeSend), updated_at: new Date().toISOString(),
         }).eq("id", sessionId);
       }
     } finally {
       setResearching(false);
     }
-  }, [user, activeChatId, messages, sessions, streaming, researching, refreshSessions]);
+  }, [user, activeChatId, messages, sessions, streaming, researching, refreshSessions, withCardPatches]);
 
   const handleUnifiedSend = (text) => (researchMode ? handleResearchSend(text) : handleSend(text));
 
@@ -1128,6 +1176,8 @@ export default function ChatPage({ navigate, seedNode }) {
           isMobile={isMobile}
           chatModel={chatModel}
           onChangeModel={(key) => { setChatModel(key); saveChatModel(key); }}
+          onPatchMessage={handlePatchMessage}
+          onRecordDeleted={handleRecordDeleted}
         />
         {!isMobile && (
           <motion.div

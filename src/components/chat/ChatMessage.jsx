@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { modelLabel } from "../../lib/chatModels.js";
 import { ResultCard, SourcesSection } from "../common/ResearchResults.jsx";
 import ChatHandoffCard from "../agents/ChatHandoffCard.jsx";
+import ChatDeleteCard from "./ChatDeleteCard.jsx";
 import { useAgentInk } from "../ui/tokens.js";
 
 // The pieces a chat conversation is drawn with: the advisor's avatar, the
@@ -324,13 +325,35 @@ export function ResearchMessage({ msg, isMobile = false }) {
 // The student's bubble is the accent as a button fill: darkened only as far
 // as its white text needs to read (4.5:1). The time under it is that same
 // solid white, since no paler tone reads on every accent.
-export function Message({ msg, isMobile = false }) {
+//
+// The cards under a reply (an agent offer or run, and the deletes the advisor
+// asked about) save their state onto this message through onPatch(msgId,
+// patch). The page binds onPatch to the conversation this message was drawn
+// in, so a run that ends after the student moves on lands where it belongs.
+// onDeleted(offer) lets the page confirm a delete the way it confirms any
+// other change to the record.
+export function Message({ msg, isMobile = false, onPatch, onDeleted }) {
   const fs = useFontSize();
   const ink = useAgentInk();
   const [copied, setCopied] = useState(false);
   const isUser      = msg.role === "user";
   const isStreaming  = Boolean(msg.streaming);
   const displayedText = useTypewriter(msg.content || "", isStreaming);
+  // The message as last drawn: a card may answer after an await, when the
+  // handler it holds was made from an older render.
+  const msgRef = useRef(msg);
+  msgRef.current = msg;
+  const deleteOffers = Array.isArray(msg.deleteOffers) ? msg.deleteOffers : [];
+
+  const handleRunChange = (run) => {
+    onPatch?.(msgRef.current.id, { agentRun: run });
+  };
+  const handleDeleteChange = (nextOffer) => {
+    const current = Array.isArray(msgRef.current.deleteOffers) ? msgRef.current.deleteOffers : [];
+    const next = current.map((o) => (o.kind === nextOffer.kind && o.id === nextOffer.id ? nextOffer : o));
+    onPatch?.(msgRef.current.id, { deleteOffers: next });
+    if (nextOffer.state === "deleted") onDeleted?.(nextOffer);
+  };
 
   const handleCopy = () => {
     navigator.clipboard?.writeText(msg.content).catch(() => {});
@@ -390,9 +413,15 @@ export function Message({ msg, isMobile = false }) {
         >
           {displayedText
             ? <MarkdownRenderer text={displayedText} streaming={isStreaming} />
-            : !msg.agentRun && <TypingIndicator />
+            : !msg.agentRun && deleteOffers.length === 0 && <TypingIndicator />
           }
-          {msg.agentRun && <ChatHandoffCard run={msg.agentRun} isMobile={isMobile} />}
+          {msg.agentRun && (
+            <ChatHandoffCard run={msg.agentRun} isMobile={isMobile} streaming={isStreaming} onRunChange={handleRunChange} />
+          )}
+          {deleteOffers.map((offer) => (
+            <ChatDeleteCard key={`${offer.kind}:${offer.id}`} offer={offer} streaming={isStreaming} isMobile={isMobile}
+              onChange={handleDeleteChange} />
+          ))}
           {!isStreaming && msg.content && (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 10, paddingTop: 8, borderTop: "1px solid #f1f5f9" }}>
               <p style={{ fontFamily: SG, fontSize: fs(10), color: "#6a6760" }}>

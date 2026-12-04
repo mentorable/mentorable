@@ -111,8 +111,22 @@ export async function startOffer(token, onEvent) {
 /** Save a change to one message of a saved conversation. Read fresh from the
  *  row, so a run that ends after the student moved to another chat still lands
  *  in the conversation it belongs to. */
-export async function saveMessagePatch(sessionId, msgId, patch) {
-  if (!sessionId || !msgId) return;
+export function saveMessagePatch(sessionId, msgId, patch) {
+  if (!sessionId || !msgId) return Promise.resolve();
+  // One save at a time per conversation: two cards answered in quick
+  // succession would otherwise both read the old row and one would be lost.
+  const prev = saving.get(sessionId) || Promise.resolve();
+  const next = prev.then(() => writeMessagePatch(sessionId, msgId, patch)).catch((e) => {
+    console.error("[chat] failed to save the card:", e?.message || e);
+  });
+  saving.set(sessionId, next);
+  next.finally(() => { if (saving.get(sessionId) === next) saving.delete(sessionId); });
+  return next;
+}
+
+const saving = new Map();   // sessionId -> the last queued save
+
+async function writeMessagePatch(sessionId, msgId, patch) {
   const { data, error } = await supabase.from("chat_sessions").select("messages").eq("id", sessionId).single();
   if (error || !data) return;
   const messages = (data.messages || []).map((m) => (m.id === msgId ? { ...m, ...patch } : m));
