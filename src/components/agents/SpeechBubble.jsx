@@ -8,11 +8,20 @@ import { useIsMobile } from "../../hooks/useIsMobile.js";
 export { SpeechBubble };
 
 /** A mascot and what it says. `layout`: "row" (mascot left, bubble right),
- *  "stack" (mascot above), or "auto" (a row, stacked on a narrow phone). */
-export function MascotSays({ agent = "beaker", state = "idle", size = 72, children, layout = "row", tone = "default", style }) {
+ *  "stack" (mascot above), or "auto" (a row, stacked on a narrow phone).
+ *  `bare`: the line alone, with no mascot and no tail, for a page whose desk
+ *  already shows the agent (it is never on screen twice). */
+export function MascotSays({ agent = "beaker", state = "idle", size = 72, children, layout = "row", tone = "default", style, bare = false }) {
   const narrow = useIsMobile(480);
   const stacked = layout === "stack" || (layout === "auto" && narrow);
   const name = getAgent(agent)?.name || "Beaker";
+  if (bare) {
+    return (
+      <div style={{ display: "flex", minWidth: 0, ...style }}>
+        <SpeechBubble side="none" tone={tone} name={name} style={{ flex: "0 1 auto", maxWidth: 560 }}>{children}</SpeechBubble>
+      </div>
+    );
+  }
 
   // Line the tail up with the beak (row 10 of Beaker's art, 13 of Talon's);
   // the fit says where the art sits in its box and which row the beak is on.

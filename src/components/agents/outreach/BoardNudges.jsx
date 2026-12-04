@@ -27,7 +27,7 @@ export default function BoardNudges({ cards, today, onOpen }) {
         <Glyph kind="clock" size={16} />
         {cards.length === 1 ? "A follow-up is due" : `${cards.length} follow-ups are due`}
       </h2>
-      <MascotSays state="delivering" size={64} layout="auto">
+      <MascotSays state="delivering" size={64} layout="auto" bare>
         <span style={{ display: "block" }}>{BEAKER_LINES.nudge(first.name, daysSinceSent(first, today))}</span>
         <ul style={{ listStyle: "none", margin: "10px 0 2px", padding: 0, display: "flex", flexWrap: "wrap", gap: 8 }}>
           {shown.map((card) => (

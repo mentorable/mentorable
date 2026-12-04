@@ -27,7 +27,7 @@ export default function DueSoon({ items, today, onOpen }) {
         <Glyph kind="clock" size={16} />
         {items.length === 1 ? "A deadline is coming up" : `${items.length} deadlines are coming up`}
       </h2>
-      <MascotSays agent={TALON} state="delivering" size={64} layout="auto">
+      <MascotSays agent={TALON} state="delivering" size={64} layout="auto" bare>
         <span style={{ display: "block" }}>{TALON_LINES.soon(first.title, daysLeft(first, today))}</span>
         <ul style={{ listStyle: "none", margin: "10px 0 2px", padding: 0, display: "flex", flexWrap: "wrap", gap: 8 }}>
           {shown.map((item) => (

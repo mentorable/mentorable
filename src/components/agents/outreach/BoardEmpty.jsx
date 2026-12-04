@@ -25,7 +25,7 @@ export default function BoardEmpty({ stopLine = null, onGoal }) {
       <h2 id="ob-empty-title" style={{ margin: "0 0 14px", fontFamily: SANS, fontSize: "1.2rem", fontWeight: 800, color: TEXT }}>
         Your board is empty
       </h2>
-      <MascotSays style={{ justifyContent: "center" }} state={stopped ? "idle" : "delivering"} size={96} layout="auto">
+      <MascotSays style={{ justifyContent: "center" }} state={stopped ? "idle" : "delivering"} size={96} layout="auto" bare>
         {stopped ? stopLine : BEAKER_LINES.boardEmpty}
       </MascotSays>
       {!stopped && (

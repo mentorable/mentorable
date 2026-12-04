@@ -368,7 +368,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
             </div>
           ) : (
             <div style={{ maxWidth: 640 }}>
-              <MascotSays state="thinking" size={80} layout="auto">
+              <MascotSays state="thinking" size={80} layout="auto" bare>
                 {BEAKER_LINES.error}
               </MascotSays>
               <button type="button" className={`${FOCUS_CLASS} ${PRESS_CLASS}`} onClick={load}

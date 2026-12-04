@@ -1,11 +1,12 @@
 import AtWork, { SceneBand } from "../screen/AtWork.jsx";
 import { POISE_LINES } from "../../../lib/agents/registry.js";
+import { MARSH_SCENE } from "./MarshScene.jsx";
 import { POISE } from "./interviewUi.js";
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // After a mock (and on a feedback retry): Poise reading the call. Poise
-// stands on the same soft panel as the call, swaying gently, and its screen shows
+// stands in the same marsh as the call, swaying gently, and its screen shows
 // what it really read: the transcript as stored, the notes that passed the
 // check against the student's words, the scores. Once done it lands on the notes. The layout (the Now strip, the
 // screen, the stamps, what is announced) is the shared AtWork
@@ -19,11 +20,11 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 // A hand-off never reaches this view's content: the page replaces it with
 // the hand-off panel and clears the lines and the screen.
 
-/** The call's panel as a band, with Poise facing the room: standing while it
- *  reads, holding up its page once done. A short band on a phone. */
+/** The marsh of the call, as a band, with Poise facing the room: standing
+ *  while it reads, holding up its page once done. A short band on a phone, and at every width once done. */
 function Marsh({ running, compact }) {
   return (
-    <SceneBand agent={POISE} running={running} state="idle" doneState="delivering"
+    <SceneBand scene={MARSH_SCENE} agent={POISE} running={running} state="idle" doneState="delivering"
       compact={compact} size={compact ? 64 : 112} height={compact ? 96 : 168} left="50%" center flip />
   );
 }
@@ -59,7 +60,7 @@ export function doneLine(shots) {
  * onReport: once done, the primary "See your report" (`reportLabel` overrides the words)
  * onLeave: back to Poise's home page (optional), with `leaveLabel` on the button
  *          ("Back to your interviews": the student is already on a Poise page)
- * isMobile: the short band on a phone (it is short at every width once done)
+ * isMobile: the short marsh band on a phone (it is short at every width once done)
  */
 export default function PoiseAtWork({ lines, shots, running = true, onReport, reportLabel = "See your report", onLeave,
   leaveLabel = "Back to your interviews", isMobile = false }) {

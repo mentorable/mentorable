@@ -23,7 +23,7 @@ export default function FinderEmpty({ stopLine = null, onLane }) {
       <h2 id="tf-empty-title" style={{ margin: "0 0 14px", fontFamily: SANS, fontSize: "1.2rem", fontWeight: 800, color: TEXT }}>
         Your board is empty
       </h2>
-      <MascotSays style={{ justifyContent: "center" }} agent={TALON} state={stopped ? "idle" : "delivering"} size={96} layout="auto">
+      <MascotSays style={{ justifyContent: "center" }} agent={TALON} state={stopped ? "idle" : "delivering"} size={96} layout="auto" bare>
         {stopped ? stopLine : TALON_LINES.boardEmpty}
       </MascotSays>
       {!stopped && (

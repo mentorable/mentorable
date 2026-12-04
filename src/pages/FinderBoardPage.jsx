@@ -468,7 +468,7 @@ export default function FinderBoardPage({ navigate, api = REAL_API }) {
             </div>
           ) : (
             <div style={{ maxWidth: 640 }}>
-              <MascotSays agent={TALON} state="thinking" size={80} layout="auto">
+              <MascotSays agent={TALON} state="thinking" size={80} layout="auto" bare>
                 {TALON_LINES.error}
               </MascotSays>
               <Button kind="primary" onClick={load} style={{ marginTop: 18 }}>Try again</Button>

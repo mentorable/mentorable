@@ -8,13 +8,13 @@ import {
   AMBER_BG, AMBER_EDGE, AMBER_LINE, AMBER_TEXT, BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, useAgentInk,
 } from "../../ui/tokens.js";
 import Mascot from "../Mascot.jsx";
-import { PoiseSays } from "./MarshScene.jsx";
+import { MARSH_SCENE, PoiseSays } from "./MarshScene.jsx";
 import { END_CONFIRM_SECONDS, MAX_SECONDS, POISE, WARN_SECONDS, clock, clockWords } from "./interviewUi.js";
 
-// The call itself, as a quiet room: a soft panel fills the screen with Poise
+// The call itself, as a quiet room: the marsh fills the screen with Poise
 // large in the middle, listening or talking. Little to read: the time sits
-// in a small tag in the corner and a thin bar along the bottom, captions (off
-// until the student turns them on) are one subtitle line over the panel, and
+// in a small tag in the corner and a thin bar along the water, captions (off
+// until the student turns them on) are one subtitle line in the sky, and
 // under the stage there is only whose turn it is, the captions switch and a
 // plain End.
 //
@@ -37,8 +37,12 @@ const STAGE = {
   narrow: { height: 340, heron: 160, bar: 6 },
 };
 
-// Overlays on the panel: dark enough that white text reads on every band of it.
+// Overlays on the sky: dark enough that white text reads on every band of it.
 const SUBTITLE_BG = "rgba(20,20,19,0.82)";
+const WATER_SHADE = "rgba(20,20,19,0.45)";
+const BAR_TRACK = "rgba(255,255,255,0.35)";
+const BAR_FILL = "rgba(255,255,255,0.9)";
+const BAR_FILL_WARN = "#f3c26b";
 
 /** The end of a long caption, cut at a word, so a subtitle stays a line or
  *  two. The whole line still reaches screen readers. */
@@ -50,30 +54,32 @@ function tailOf(text, n) {
 }
 
 /**
- * A soft panel with Poise in it, tinted from the student's accent. Every drawn
- * thing is decoration (aria-hidden); `children` are the overlays that carry
- * words (the time, the subtitle). `fill`: the share of the call gone, drawn
- * as a bar along the bottom, or null.
+ * The marsh with Poise in it. Every drawn thing is decoration (aria-hidden);
+ * `children` are the overlays that carry words (the time, the subtitle).
+ * `fill`: the share of the call gone, drawn as a bar along the water, or null.
  */
-function Room({ height, heronSize, state, heron = true, fill = null, warned = false, barH = 8, children }) {
-  const ink = useAgentInk();
-  const strip = fill != null ? 34 : 10;     // the room under Poise's feet (the bar sits in it)
+function Room({ height, heronSize, state, isMobile, heron = true, fill = null, warned = false, barH = 8, children }) {
+  const { sky, ground, Decor } = MARSH_SCENE;
+  const px = isMobile ? 3 : 4;
+  const groundH = isMobile ? ground.mobileH : ground.h;
   return (
-    <div style={{ position: "relative", height, borderRadius: RADIUS.card, overflow: "hidden", boxSizing: "border-box",
-      border: `1px solid ${ink.soft}`, background: `linear-gradient(180deg, ${ink.soft} 0%, ${ink.softer} 72%, #ffffff 100%)` }}>
+    <div style={{ position: "relative", height, borderRadius: RADIUS.card, overflow: "hidden", background: sky,
+      boxSizing: "border-box" }}>
       <div aria-hidden="true">
+        <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: groundH, boxSizing: "border-box",
+          background: ground.color, borderTop: `4px solid ${ground.top}` }} />
+        <Decor px={px} groundH={groundH} isMobile={isMobile} />
         {fill != null && (
-          <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: strip, display: "flex",
-            alignItems: "center", padding: "0 16px", boxSizing: "border-box" }}>
-            <span style={{ flex: 1, height: barH, background: ink.soft, borderRadius: 99, overflow: "hidden", display: "block" }}>
-              <span style={{ display: "block", height: "100%", borderRadius: 99, transition: "width 1s linear",
-                width: `${Math.round(Math.min(1, Math.max(0, fill)) * 1000) / 10}%`,
-                background: warned ? AMBER_EDGE : ink.button.bg }} />
+          <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: groundH, display: "flex",
+            alignItems: "center", padding: "0 14px", background: WATER_SHADE, boxSizing: "border-box" }}>
+            <span style={{ flex: 1, height: barH, background: BAR_TRACK, borderRadius: 4, overflow: "hidden", display: "block" }}>
+              <span style={{ display: "block", height: "100%", width: `${Math.round(Math.min(1, Math.max(0, fill)) * 1000) / 10}%`,
+                background: warned ? BAR_FILL_WARN : BAR_FILL }} />
             </span>
           </div>
         )}
         {heron && (
-          <div style={{ position: "absolute", left: "50%", bottom: strip, transform: "translateX(-50%) scaleX(-1)" }}>
+          <div style={{ position: "absolute", left: "50%", bottom: groundH - 6, transform: "translateX(-50%) scaleX(-1)" }}>
             <Mascot agent={POISE} state={state} size={heronSize} title="" />
           </div>
         )}
@@ -83,14 +89,14 @@ function Room({ height, heronSize, state, heron = true, fill = null, warned = fa
   );
 }
 
-/** A short strip of the same panel, for the screens around the call (the
+/** A short strip of the same marsh, for the screens around the call (the
  *  microphone help, the wait, a refusal), so they sit in the same room.
  *  Decoration only. `heron`: false where Poise already appears below. */
 export function CallRoomStrip({ heron = true, style }) {
   const isMobile = useIsMobile();
   return (
     <div style={{ marginBottom: 16, ...style }}>
-      <Room height={isMobile ? 110 : 150} heronSize={isMobile ? 96 : 128} state="idle" heron={heron} />
+      <Room height={isMobile ? 110 : 150} heronSize={isMobile ? 96 : 128} state="idle" isMobile={isMobile} heron={heron} />
     </div>
   );
 }
@@ -204,7 +210,7 @@ export default function CallStage({
         {ending ? "The call has ended" : live ? "The interview is on" : "Getting the call ready"}
       </h2>
 
-      <Room height={size.height} heronSize={size.heron} state={pose}
+      <Room height={size.height} heronSize={size.heron} state={pose} isMobile={isMobile}
         fill={live ? seconds / Math.max(1, maxSeconds) : null} warned={warned} barH={size.bar}>
         {live && <CallTime seconds={seconds} maxSeconds={maxSeconds} warnSeconds={warnSeconds} warned={warned} />}
         {live && showCaptions && <CallCaption id={`${uid}-captions`} caption={latest} isMobile={isMobile} />}

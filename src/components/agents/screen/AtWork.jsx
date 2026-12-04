@@ -149,22 +149,26 @@ export function EndStamp({ style }) {
   );
 }
 
-/** A soft band tinted from the student's accent, with the agent on it bobbing
- *  gently. Once done, its ambient loop pauses (aw-settled).
- *  `compact`: the short phone band; the caller passes the smaller `height`
- *  and `size`. `left`: where the agent stands, any CSS length; `center`
- *  centres it there. `flip`: face the other way. `running`: the working pose
- *  (`state`) while true; once false the finished pose (`doneState`) and the
- *  end mark. Decoration only. */
-export function SceneBand({ agent, running = true, state = "thinking", doneState = "delivering", size = 96,
-  height = 150, left = "50%", flip = false, center = true, compact = false }) {
-  const ink = useAgentInk();
-  const floor = compact ? 8 : 12;
+/** A scene band drawn from an agent's scene (`{ sky, ground, Decor }`, as
+ *  NIGHT_SCENE and MARSH_SCENE export), with the mascot on it bobbing gently.
+ *  Once done, its ambient loops pause (aw-settled).
+ *  `compact`: the short phone band (the scene's phone ground and props, at
+ *  3px a pixel); the caller passes the smaller `height`, `size` and `left`.
+ *  `left`: where the mascot stands, any CSS length; `center` centres it there.
+ *  `flip`: face the other way. `running`: the working pose (`state`) while
+ *  true; once false the finished pose (`doneState`) and the end stamp.
+ *  Decoration only. */
+export function SceneBand({ scene, agent, running = true, state = "thinking", doneState = "delivering", size = 96,
+  height = 150, left = "50%", flip = false, center = false, compact = false }) {
+  const { sky, ground, Decor } = scene;
+  const groundH = compact ? (ground.mobileH || ground.h) : ground.h;
   return (
     <div aria-hidden="true" className={running ? undefined : "aw-settled"} style={{ position: "relative", height,
-      overflow: "hidden", boxSizing: "border-box", borderRadius: RADIUS.card, border: `1px solid ${ink.soft}`,
-      background: `linear-gradient(180deg, ${ink.soft} 0%, ${ink.softer} 72%, ${WHITE} 100%)` }}>
-      <div style={{ position: "absolute", left, bottom: floor, width: size, height: size,
+      overflow: "hidden", boxSizing: "border-box", borderRadius: RADIUS.card, background: sky }}>
+      <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: groundH, boxSizing: "border-box",
+        background: `linear-gradient(${ground.top} 0 4px, ${ground.color} 4px)` }} />
+      <Decor px={compact ? 3 : 4} groundH={groundH} isMobile={compact} />
+      <div style={{ position: "absolute", left, bottom: groundH - 4, width: size, height: size,
         transform: center ? "translateX(-50%)" : undefined }}>
         {/* The flip and the bob on separate elements: both set transform, and
             on one element the bob's keyframes would undo the flip while it runs. */}
