@@ -42,6 +42,8 @@ import QuestLog from "./QuestLog.jsx";
 /** The docked column's width and the gap beside it, for the page's layout. */
 export const QUEST_PANEL_WIDTH = 380;
 export const QUEST_PANEL_GAP = 24;
+// How far the minimize circle reaches past the card's left edge (half of it).
+const EDGE = 13;
 
 const PANEL_MODEL = "haiku-5-5";   // the backend uses Haiku here whatever is sent; this labels the replies
 const MAX_INPUT = 2000;
@@ -134,6 +136,13 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   const [pending, setPending] = useState(null);            // a message the page asked to send, waiting for the panel to be ready
   const [focusTab, setFocusTab] = useState(false);         // the sheet was opened by a request: focus the Advisor tab, not the box
   const lastRequest = useRef(null);
+  // Sliding starts only after the first moments on the page, so the panel
+  // settling into place as the page measures itself never animates.
+  const [animOK, setAnimOK] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setAnimOK(true), 700);
+    return () => clearTimeout(t);
+  }, []);
   const focusAsk = useRef(false);                          // minimized from the header: focus Ask once it shows
   const askRef = useRef(null);
   const focusNext = useRef(null);                          // "box" | "tab": where focus goes once the Advisor tab is shown
@@ -505,15 +514,6 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
             </p>
           )}
         </div>
-        {!onClose && onMinimize && (
-          <button type="button" onClick={() => { focusAsk.current = true; onMinimize(); }} aria-label="Minimize the advisor" title="Minimize" className={FOCUS_CLASS}
-            style={{ flexShrink: 0, width: 44, height: 44, borderRadius: RADIUS.control, border: "none", background: "none",
-              color: MID, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
-              <path d="M5 12h14" />
-            </svg>
-          </button>
-        )}
         {onClose && (
           <button type="button" onClick={onClose} aria-label="Close" className={FOCUS_CLASS}
             style={{ flexShrink: 0, width: 44, height: 44, borderRadius: RADIUS.control, border: "none", background: "none",
@@ -753,41 +753,76 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   // On a phone, a suggestion waiting behind the closed sheet puts a dot on Ask.
   const waiting = !!liveNudge && !open;
 
-  if (docked) {
-    return (
-      <aside aria-labelledby="qcp-title" className="qcp"
-        style={{ width: QUEST_PANEL_WIDTH, flexShrink: 0, position: "sticky", top: 16, marginTop: 18,
-          height: "calc(100vh - 32px)", display: "flex", flexDirection: "column", overflow: "hidden", boxSizing: "border-box",
-          background: WHITE, border: `1px solid ${LINE}`, borderRadius: RADIUS.card, fontFamily: SANS, ...vars }}>
-        <style>{PANEL_CSS}</style>
-        {arrival}
-        {body(null)}
-      </aside>
-    );
-  }
+  // The docked column and the Ask button trade places with a slide: the column
+  // narrows to nothing (its card keeps its width, so nothing inside reflows)
+  // while the map beside it widens, and Ask slides in from the edge. Nothing
+  // moves on the first paint or under reduced motion.
+  const ease = [0.22, 0.8, 0.24, 1];
+  const slide = animOK && !reduce ? { duration: 0.42, ease } : { duration: 0 };
+  const askIn = animOK && !reduce ? { duration: 0.32, ease, delay: 0.18 } : { duration: 0 };
 
   return (
     <>
       <style>{PANEL_CSS}</style>
       {arrival}
-      <button ref={askRef} type="button" onClick={() => { if (onRestore) { focusNext.current = "box"; onRestore(); return; } setFocusTab(false); setOpen(true); }}
-        aria-haspopup={onRestore ? undefined : "dialog"} aria-expanded={onRestore ? undefined : open}
-        aria-label={waiting ? "Ask, 1 suggestion" : "Ask your advisor"} className={`${FOCUS_CLASS} ${PRESS_CLASS}`}
-        style={{ position: "fixed", right: 16, zIndex: 250,
-          bottom: isMobile ? "calc(60px + env(safe-area-inset-bottom, 0px) + 16px)" : 24,
-          display: "flex", alignItems: "center", gap: 8, minHeight: 52, padding: "0 20px 0 8px", borderRadius: RADIUS.pill,
-          border: "none", background: c.button.bg, color: c.button.fg, fontFamily: SANS, fontWeight: 800, fontSize: "1.05rem",
-          cursor: "pointer", boxShadow: "0 10px 28px rgba(20,20,19,0.22)", ...vars }}>
-        <AdvisorMark size={36} />
-        Ask
-        {waiting && (
-          <span aria-hidden="true" style={{ position: "absolute", top: -3, right: -3, width: 14, height: 14, borderRadius: "50%",
-            boxSizing: "border-box", background: AMBER_KIND.has(liveNudge.kind) ? AMBER_EDGE : WHITE,
-            border: `3px solid ${AMBER_KIND.has(liveNudge.kind) ? WHITE : c.button.bg}`, boxShadow: "0 1px 4px rgba(20,20,19,0.3)" }} />
+      <AnimatePresence initial={false}>
+        {docked && (
+          <motion.aside key="qcp-dock" data-quest-dock="" aria-labelledby="qcp-title"
+            initial={{ width: 0, marginLeft: 0, opacity: 0 }}
+            animate={{ width: QUEST_PANEL_WIDTH + EDGE, marginLeft: QUEST_PANEL_GAP - EDGE, opacity: 1 }}
+            exit={{ width: 0, marginLeft: 0, opacity: 0 }}
+            transition={slide}
+            style={{ flexShrink: 0, position: "sticky", top: 16, marginTop: 18, height: "calc(100vh - 32px)",
+              overflow: "hidden", display: "flex", justifyContent: "flex-start" }}>
+            {/* The fold-away circle on the card's left edge, like the sidebar's. The
+                column clips at its edges while it slides, so the card sits EDGE in
+                from the column's left and the circle straddles that line. */}
+            {onMinimize && (
+              <button type="button" onClick={() => { focusAsk.current = true; onMinimize(); }}
+                aria-label="Minimize the advisor" title="Minimize" className={`sidebar-toggle ${FOCUS_CLASS}`}
+                style={{ position: "absolute", left: 0, top: 30, zIndex: 2, width: 26, height: 26, borderRadius: "50%",
+                  background: WHITE, border: "1px solid rgba(20,20,19,0.12)", boxShadow: "0 2px 8px rgba(20,20,19,0.08)",
+                  display: "grid", placeItems: "center", cursor: "pointer", color: INK, padding: 0 }}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"
+                  strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M9 6l6 6-6 6" />
+                </svg>
+              </button>
+            )}
+            <div className="qcp"
+              style={{ width: QUEST_PANEL_WIDTH, minWidth: QUEST_PANEL_WIDTH, marginLeft: EDGE, height: "100%", display: "flex",
+                flexDirection: "column", overflow: "hidden", boxSizing: "border-box", background: WHITE, border: `1px solid ${LINE}`,
+                borderRadius: RADIUS.card, fontFamily: SANS, ...vars }}>
+              {body(null)}
+            </div>
+          </motion.aside>
         )}
-      </button>
+      </AnimatePresence>
+      <AnimatePresence initial={false}>
+        {!docked && (
+          <motion.button key="qcp-ask" ref={askRef} type="button"
+            initial={{ x: 140, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 140, opacity: 0 }}
+            transition={askIn}
+            onClick={() => { if (onRestore) { focusNext.current = "box"; onRestore(); return; } setFocusTab(false); setOpen(true); }}
+            aria-haspopup={onRestore ? undefined : "dialog"} aria-expanded={onRestore ? undefined : open}
+            aria-label={waiting ? "Ask, 1 suggestion" : "Ask your advisor"} className={`${FOCUS_CLASS} ${PRESS_CLASS}`}
+            style={{ position: "fixed", right: 16, zIndex: 250,
+              bottom: isMobile ? "calc(60px + env(safe-area-inset-bottom, 0px) + 16px)" : 24,
+              display: "flex", alignItems: "center", gap: 8, minHeight: 52, padding: "0 20px 0 8px", borderRadius: RADIUS.pill,
+              border: "none", background: c.button.bg, color: c.button.fg, fontFamily: SANS, fontWeight: 800, fontSize: "1.05rem",
+              cursor: "pointer", boxShadow: "0 10px 28px rgba(20,20,19,0.22)", ...vars }}>
+            <AdvisorMark size={36} />
+            Ask
+            {waiting && (
+              <span aria-hidden="true" style={{ position: "absolute", top: -3, right: -3, width: 14, height: 14, borderRadius: "50%",
+                boxSizing: "border-box", background: AMBER_KIND.has(liveNudge.kind) ? AMBER_EDGE : WHITE,
+                border: `3px solid ${AMBER_KIND.has(liveNudge.kind) ? WHITE : c.button.bg}`, boxShadow: "0 1px 4px rgba(20,20,19,0.3)" }} />
+            )}
+          </motion.button>
+        )}
+      </AnimatePresence>
       <AnimatePresence>
-        {open && (
+        {!docked && open && (
           <BottomSheet key="qcp-sheet" onClose={closeSheet} reduce={reduce} vars={vars}>
             {body(closeSheet)}
           </BottomSheet>

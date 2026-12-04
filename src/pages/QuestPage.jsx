@@ -536,15 +536,18 @@ export default function QuestPage({ navigate }) {
       {/* The map, with the advisor's column beside it when there is room. The
           panel keeps this place in the tree either way, so its conversation
           survives the window crossing the docked width. */}
-      <div style={{ display: "flex", alignItems: "flex-start", gap: docked ? QUEST_PANEL_GAP : 0, margin: "0 auto", width: "100%",
-        maxWidth: docked ? MAP_MAX_WIDTH + QUEST_PANEL_GAP + QUEST_PANEL_WIDTH : MAP_MAX_WIDTH }}>
+      {/* The row is always wide enough for both; with the panel folded away the
+          map's auto margins take the room back, so it widens and recentres as
+          the panel slides out (the panel animates its own width and gap). */}
+      <div style={{ display: "flex", alignItems: "flex-start", margin: "0 auto", width: "100%",
+        maxWidth: panelShown && roomToDock ? MAP_MAX_WIDTH + QUEST_PANEL_GAP + QUEST_PANEL_WIDTH : MAP_MAX_WIDTH }}>
       <div style={{ flex: "1 1 0", minWidth: 0, maxWidth: MAP_MAX_WIDTH, margin: "0 auto", width: "100%" }}>
 
         {/* With a quest on the map, the whole section (the bar, the notices
             and the map) sits in the beach-to-space scene. */}
         <div className={showMap ? "quest-map-cover" : undefined} style={showMap ? { position: "relative", isolation: "isolate", marginTop: isMobile ? 10 : 18,
           padding: isMobile ? "10px 10px 0" : "14px 16px 0" } : undefined}>
-        {showMap && <SkyBackdrop isMobile={isMobile} contained={docked} />}
+        {showMap && <SkyBackdrop isMobile={isMobile} dockKey={docked} />}
 
         {showMap && (
           <StickyHeader ref={headerRef}>

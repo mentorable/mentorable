@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { useReducedMotion } from "framer-motion";
+import { flushSync } from "react-dom";
+import { cancelFrame, frame, useReducedMotion } from "framer-motion";
 import Mascot from "../agents/Mascot.jsx";
 
 // The scene behind the Quest map: the climb starts on a beach and goes all the
@@ -245,17 +246,17 @@ function Starfish({ x, y }) {
 
 // ── The scene ────────────────────────────────────────────────────────────────
 
+// The docked advisor column's full width (QuestChatPanel: the card plus the
+// half of the minimize circle that sticks out), to tell how open it is.
+const DOCK_FULL = 393;
+
 /** Measures the map (and how far past its column the page reaches) and draws
  *  the climb behind it. Rendered as the map's first child. */
-export default function SkyBackdrop({ isMobile = false, contained = false }) {
+export default function SkyBackdrop({ isMobile = false, dockKey = null }) {
   const still = useReducedMotion();
   const ref = useRef(null);
   const [box, setBox] = useState(null);   // { w, h, l, r }
-  // With the advisor docked beside the map, the scene stays inside the map's
-  // own column as a rounded card (like the sidebar) instead of running out to
-  // the page's edges behind the panel.
-  const containedRef = useRef(contained);
-  containedRef.current = contained;
+  const measureRef = useRef(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -265,12 +266,30 @@ export default function SkyBackdrop({ isMobile = false, contained = false }) {
       const mr = map.getBoundingClientRect();
       const page = map.closest("[data-sidebar-offset]");
       let l = 0, r = 0;
-      if (page && !containedRef.current) {
+      if (page) {
         const pr = page.getBoundingClientRect();
         const cs = getComputedStyle(page);
         // Out to the page's content edges (inside its padding), clear of the sidebar.
         l = Math.max(0, Math.round(mr.left - (pr.left + parseFloat(cs.paddingLeft))));
         r = Math.max(0, Math.round(pr.right - parseFloat(cs.paddingRight) - mr.right));
+        // With the advisor docked beside the map the scene stays inside the
+        // map's own column, a rounded card like the sidebar. While the panel
+        // slides in or out, the reach follows how open it is, so the sky
+        // widens and narrows with it instead of jumping.
+        const dock = page.querySelector("[data-quest-dock]");
+        if (dock) {
+          const dr = dock.getBoundingClientRect();
+          const shown = Math.min(1, Math.max(0, dr.width / DOCK_FULL));
+          // Docked, the sky runs from the row's left edge (the row holding the
+          // map and the panel does not move) to the map's right edge; folded
+          // away, from page edge to page edge. In between, a blend of the two.
+          const row = dock.parentElement.getBoundingClientRect();
+          const pageL = mr.left - l, pageR = mr.right + r;
+          const skyL = row.left * shown + pageL * (1 - shown);
+          const skyR = mr.right * shown + pageR * (1 - shown);
+          l = Math.max(0, Math.round(mr.left - skyL));
+          r = Math.max(0, Math.round(skyR - mr.right));
+        }
       }
       // Outside the app's page (the landing page's phone, which is scaled and
       // tilted) the on-screen rect is distorted: use the layout size instead.
@@ -279,12 +298,27 @@ export default function SkyBackdrop({ isMobile = false, contained = false }) {
         : { w: map.offsetWidth, h: map.offsetHeight, l, r };
       setBox((prev) => (prev && prev.w === next.w && prev.h === next.h && prev.l === next.l && prev.r === next.r ? prev : next));
     };
+    measureRef.current = measure;
     measure();
     window.addEventListener("resize", measure);
     const watch = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
     watch?.observe(map);
     return () => { window.removeEventListener("resize", measure); watch?.disconnect(); };
-  }, [contained]);
+  }, []);
+
+  // While the advisor slides in or out, measure every frame: the map may move
+  // without changing size (its margins grow), which a ResizeObserver misses.
+  // It runs right after framer-motion writes the panel's width for the frame,
+  // and renders at once, so the sky moves in the same frame as the map.
+  useLayoutEffect(() => {
+    const until = performance.now() + 700;
+    const tick = () => {
+      flushSync(() => measureRef.current?.());
+      if (performance.now() > until) cancelFrame(tick);
+    };
+    frame.postRender(tick, true);
+    return () => cancelFrame(tick);
+  }, [dockKey]);
 
   const W = box?.w || 0;
   const H = box?.h || 0;
