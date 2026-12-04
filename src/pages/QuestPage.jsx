@@ -26,6 +26,7 @@ import { Button, Card, Heading, SR_ONLY, Toast, pageStyle } from "../components/
 // The map's own column never gets narrower than this beside the docked panel;
 // with less room the panel waits behind the Ask button instead.
 const MAP_MIN_WIDTH = 480;
+const PANEL_MIN_KEY = "mentorable.questPanelMinimized";
 const MAP_MAX_WIDTH = 880;
 // How long the milestone moment waits for its wrap-up before it settles on
 // what it showed before wrap-ups existed. A late answer is then left out.
@@ -63,6 +64,14 @@ export default function QuestPage({ navigate }) {
   const nudgeFor = useRef(null);                         // the quest the first fetch was made for
   const nudgeSeq = useRef(0);
   const wrapupReq = useRef(null);                        // { id, promise }: the wrap-up asked for as the check-in landed
+  // The docked advisor can be folded away to the Ask button; remembered per browser.
+  const [panelMin, setPanelMin] = useState(() => {
+    try { return localStorage.getItem(PANEL_MIN_KEY) === "1"; } catch { return false; }
+  });
+  const setPanelMinimized = useCallback((v) => {
+    setPanelMin(v);
+    try { localStorage.setItem(PANEL_MIN_KEY, v ? "1" : "0"); } catch { /* storage blocked: kept for this visit only */ }
+  }, []);
   const [panelRequest, setPanelRequest] = useState(null); // { id, message }: a message for the panel to send
   const afterCard = useRef(null);                        // a message waiting for the milestone moment to finish closing
   const requestSeq = useRef(0);
@@ -98,7 +107,8 @@ export default function QuestPage({ navigate }) {
   // The advisor's side panel: beside an active or paused quest only. Docked
   // as a column when the map keeps a usable width next to it.
   const panelShown = showMap && (view === "active" || view === "paused");
-  const docked = panelShown && !isMobile && !narrow && pageW >= MAP_MIN_WIDTH + QUEST_PANEL_GAP + QUEST_PANEL_WIDTH;
+  const roomToDock = panelShown && !isMobile && !narrow && pageW >= MAP_MIN_WIDTH + QUEST_PANEL_GAP + QUEST_PANEL_WIDTH;
+  const docked = roomToDock && !panelMin;
 
   // ── Loading ────────────────────────────────────────────────────────────────
 
@@ -534,7 +544,7 @@ export default function QuestPage({ navigate }) {
             and the map) sits in the beach-to-space scene. */}
         <div className={showMap ? "quest-map-cover" : undefined} style={showMap ? { position: "relative", isolation: "isolate", marginTop: isMobile ? 10 : 18,
           padding: isMobile ? "10px 10px 0" : "14px 16px 0" } : undefined}>
-        {showMap && <SkyBackdrop isMobile={isMobile} />}
+        {showMap && <SkyBackdrop isMobile={isMobile} contained={docked} />}
 
         {showMap && (
           <StickyHeader ref={headerRef}>
@@ -603,6 +613,8 @@ export default function QuestPage({ navigate }) {
       {panelShown && (
         <QuestChatPanel quest={q} todayTask={state.today_task} onQuestChanged={() => load()}
           isMobile={isMobile} docked={docked} panelLeft={state.panel_left}
+          onMinimize={roomToDock ? () => setPanelMinimized(true) : null}
+          onRestore={roomToDock && panelMin ? () => setPanelMinimized(false) : null}
           nudge={view === "active" && nudge && nudge.kind !== "wrapup" ? nudge : null}
           request={panelRequest} />
       )}

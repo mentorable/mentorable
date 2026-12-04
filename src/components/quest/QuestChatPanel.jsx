@@ -112,7 +112,7 @@ function writeNote(where, evt) {
 }
 
 export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMobile, docked = false, panelLeft, nudge = null,
-  request = null }) {
+  request = null, onMinimize = null, onRestore = null }) {
   const c = useQuestColors();
   const reduce = useReducedMotion();
   const [open, setOpen] = useState(false);                 // the bottom sheet, when not docked
@@ -134,6 +134,8 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   const [pending, setPending] = useState(null);            // a message the page asked to send, waiting for the panel to be ready
   const [focusTab, setFocusTab] = useState(false);         // the sheet was opened by a request: focus the Advisor tab, not the box
   const lastRequest = useRef(null);
+  const focusAsk = useRef(false);                          // minimized from the header: focus Ask once it shows
+  const askRef = useRef(null);
   const focusNext = useRef(null);                          // "box" | "tab": where focus goes once the Advisor tab is shown
   const noteTimer = useRef(null);
   const dismissed = useRef(new Set());                     // dismissNudge is called once per nudge
@@ -411,10 +413,24 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
     if (!message) return;
     setTab("advisor");
     if (docked) focusNext.current = "box";
+    else if (onRestore) { focusNext.current = "box"; onRestore(); }   // minimized: dock it again
     else if (open) focusNext.current = "tab";
     else { setFocusTab(true); setOpen(true); }   // the sheet focuses the tab as it opens
     setPending(message);
-  }, [request, docked, open]);
+  }, [request, docked, open, onRestore]);
+
+  // Docking again from the Ask button puts focus in the box; minimizing puts
+  // it on the Ask button that replaces the column, so it is never lost.
+  useEffect(() => {
+    if (docked && !pending && focusNext.current === "box") {
+      focusNext.current = null;
+      boxRef.current?.focus({ preventScroll: true });
+    }
+    if (!docked && focusAsk.current) {
+      focusAsk.current = false;
+      askRef.current?.focus({ preventScroll: true });
+    }
+  }, [docked, pending]);
 
   // Sent as if typed, so the allowance and its limit line apply. Spent for
   // today, or the chats did not load: it goes in the box instead, where the
@@ -489,6 +505,15 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
             </p>
           )}
         </div>
+        {!onClose && onMinimize && (
+          <button type="button" onClick={() => { focusAsk.current = true; onMinimize(); }} aria-label="Minimize the advisor" title="Minimize" className={FOCUS_CLASS}
+            style={{ flexShrink: 0, width: 44, height: 44, borderRadius: RADIUS.control, border: "none", background: "none",
+              color: MID, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+              <path d="M5 12h14" />
+            </svg>
+          </button>
+        )}
         {onClose && (
           <button type="button" onClick={onClose} aria-label="Close" className={FOCUS_CLASS}
             style={{ flexShrink: 0, width: 44, height: 44, borderRadius: RADIUS.control, border: "none", background: "none",
@@ -745,7 +770,8 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
     <>
       <style>{PANEL_CSS}</style>
       {arrival}
-      <button type="button" onClick={() => { setFocusTab(false); setOpen(true); }} aria-haspopup="dialog" aria-expanded={open}
+      <button ref={askRef} type="button" onClick={() => { if (onRestore) { focusNext.current = "box"; onRestore(); return; } setFocusTab(false); setOpen(true); }}
+        aria-haspopup={onRestore ? undefined : "dialog"} aria-expanded={onRestore ? undefined : open}
         aria-label={waiting ? "Ask, 1 suggestion" : "Ask your advisor"} className={`${FOCUS_CLASS} ${PRESS_CLASS}`}
         style={{ position: "fixed", right: 16, zIndex: 250,
           bottom: isMobile ? "calc(60px + env(safe-area-inset-bottom, 0px) + 16px)" : 24,

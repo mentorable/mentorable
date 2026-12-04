@@ -247,10 +247,15 @@ function Starfish({ x, y }) {
 
 /** Measures the map (and how far past its column the page reaches) and draws
  *  the climb behind it. Rendered as the map's first child. */
-export default function SkyBackdrop({ isMobile = false }) {
+export default function SkyBackdrop({ isMobile = false, contained = false }) {
   const still = useReducedMotion();
   const ref = useRef(null);
   const [box, setBox] = useState(null);   // { w, h, l, r }
+  // With the advisor docked beside the map, the scene stays inside the map's
+  // own column as a rounded card (like the sidebar) instead of running out to
+  // the page's edges behind the panel.
+  const containedRef = useRef(contained);
+  containedRef.current = contained;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -260,7 +265,7 @@ export default function SkyBackdrop({ isMobile = false }) {
       const mr = map.getBoundingClientRect();
       const page = map.closest("[data-sidebar-offset]");
       let l = 0, r = 0;
-      if (page) {
+      if (page && !containedRef.current) {
         const pr = page.getBoundingClientRect();
         const cs = getComputedStyle(page);
         // Out to the page's content edges (inside its padding), clear of the sidebar.
@@ -279,7 +284,7 @@ export default function SkyBackdrop({ isMobile = false }) {
     const watch = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
     watch?.observe(map);
     return () => { window.removeEventListener("resize", measure); watch?.disconnect(); };
-  }, []);
+  }, [contained]);
 
   const W = box?.w || 0;
   const H = box?.h || 0;
