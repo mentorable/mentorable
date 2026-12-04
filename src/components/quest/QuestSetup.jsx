@@ -184,7 +184,7 @@ function Talk({ goal, title, talk, setTalk, onContinue, onBack, isMobile }) {
       <div role="log" aria-live="polite" aria-label="Your advisor's questions"
         style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {talk.messages.map((m, i) => (m.role === "advisor" ? (
-          <Tip key={i} stamp="chat" name="Your advisor" style={{ whiteSpace: "pre-wrap" }}>{m.content}</Tip>
+          <Tip key={i} advisor name="Your advisor" style={{ whiteSpace: "pre-wrap" }}>{m.content}</Tip>
         ) : (
           <div key={i} style={{ display: "flex", justifyContent: "flex-end" }}>
             <Card style={{ maxWidth: "85%", padding: "11px 14px", fontFamily: SANS, fontSize: "1rem", fontWeight: 500,
@@ -196,7 +196,7 @@ function Talk({ goal, title, talk, setTalk, onContinue, onBack, isMobile }) {
         )))}
         {busy && (
           <div role="status">
-            <Tip stamp="chat" tone="default">
+            <Tip advisor tone="default">
               <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                 <Spinner size={16} color={c.text} /> Thinking...
               </span>

@@ -263,6 +263,15 @@ export function StampTile({ kind, size = 40, lit = true, title }) {
   );
 }
 
+/** The Mentorable mark, round: the advisor's face wherever it talks to the
+ *  student (Chat, Quest's questions and check-in replies). Decorative. */
+export function AdvisorMark({ size = 40 }) {
+  return (
+    <img src="/favicon.png" alt="" aria-hidden="true" width={size} height={size}
+      style={{ display: "block", width: size, height: size, borderRadius: "50%", flexShrink: 0 }} />
+  );
+}
+
 /** A guide line: a mark beside a plain card. For tips, next steps and
  *  empty states on every page. `name` says whose line it is, to screen
  *  readers only. `maxWidth`: the card's cap (640 by default, a comfortable
@@ -270,14 +279,15 @@ export function StampTile({ kind, size = 40, lit = true, title }) {
  *  `title`: a titled guide line ("Start here", "Next step", a read-back): the
  *  title at 1rem 800 in TEXT, then `children` at 1rem 500 in TEXT_MID, 4px
  *  apart. Without it the children are one 600 line in TEXT, as before.
- *  The 40px mark is a StampTile, the same tile as every section's mark. */
-export function Tip({ name, title, stamp = "sparkle", tone = "accent", maxWidth = 640, children, style }) {
+ *  The 40px mark is a StampTile, the same tile as every section's mark, or with
+ *  `advisor` the Mentorable mark, for a line the advisor says in a conversation. */
+export function Tip({ name, title, stamp = "sparkle", tone = "accent", maxWidth = 640, advisor = false, children, style }) {
   const ink = useAgentInk();
   const accent = tone === "accent";
   return (
     <div style={{ display: "flex", alignItems: "flex-start", gap: 14, minWidth: 0, ...style }}>
       <span style={{ flexShrink: 0, display: "inline-flex", marginTop: 4 }}>
-        <StampTile kind={stamp} />
+        {advisor ? <AdvisorMark /> : <StampTile kind={stamp} />}
       </span>
       <div style={{ flex: "1 1 auto", minWidth: 0, maxWidth, boxSizing: "border-box", padding: "12px 16px",
         // The accent tone is a clear tint with an accent edge: the palest tint

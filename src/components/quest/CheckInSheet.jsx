@@ -35,7 +35,7 @@ function Label({ children, color }) {
 
 /** The advisor's words: the kit's guide line, as everywhere else on Quest. */
 function Bubble({ children }) {
-  return <Tip stamp="chat" name="Your advisor">{children}</Tip>;
+  return <Tip advisor name="Your advisor">{children}</Tip>;
 }
 
 function TheirWords({ children }) {

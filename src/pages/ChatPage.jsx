@@ -145,20 +145,8 @@ function TypingIndicator() {
 
 function AgentAvatar({ size = 28 }) {
   return (
-    <div style={{
-      width: size, height: size, borderRadius: "50%",
-      background: "linear-gradient(135deg, var(--accent), var(--accent-light))",
-      display: "flex", alignItems: "center", justifyContent: "center",
-      flexShrink: 0,
-      boxShadow: "0 2px 8px rgba(var(--accent-rgb),0.27)",
-    }}>
-      <span style={{
-        fontFamily: JK, fontWeight: 700,
-        fontSize: size * 0.42, color: "#fff",
-        letterSpacing: "-0.04em", lineHeight: 1,
-        userSelect: "none",
-      }}>m</span>
-    </div>
+    <img src="/favicon.png" alt="" aria-hidden="true" width={size} height={size}
+      style={{ display: "block", width: size, height: size, borderRadius: "50%", flexShrink: 0 }} />
   );
 }
 
