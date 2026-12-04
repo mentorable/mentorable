@@ -1,15 +1,12 @@
-import { MascotSays } from "../SpeechBubble.jsx";
 import { ArrowGlyph, Glyph } from "../Icons.jsx";
 import { BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MUTED, WHITE, useAgentInk } from "../agentUi.js";
 import { SR_ONLY } from "../outreach/flowUi.jsx";
-import { TALON_LINES } from "../../../lib/agents/registry.js";
 import { LANES } from "../../../lib/finder.js";
-import { TALON } from "./finderUi.js";
 
-// Talon's board before its first find: the invitation and the two lanes,
-// each opening the flow already pointed at it. When no find can start (no
-// finds, or no searches) the lanes would lead nowhere, so Talon says why
-// instead.
+// Talon's board before its first find: the two lanes, each opening the flow
+// already pointed at it (Talon's invitation is said from its lookout). When no
+// find can start (no finds, or no searches) the lanes would lead nowhere, so
+// they are left out and Talon says why from the lookout.
 
 /** `stopLine`: what Talon says when nothing new can start, or null.
  *  onLane(key): open the flow on that lane. */
@@ -23,9 +20,6 @@ export default function FinderEmpty({ stopLine = null, onLane }) {
       <h2 id="tf-empty-title" style={{ margin: "0 0 14px", fontFamily: SANS, fontSize: "1.2rem", fontWeight: 800, color: TEXT }}>
         Your board is empty
       </h2>
-      <MascotSays style={{ justifyContent: "center" }} agent={TALON} state={stopped ? "idle" : "delivering"} size={96} layout="auto" bare>
-        {stopped ? stopLine : TALON_LINES.boardEmpty}
-      </MascotSays>
       {!stopped && (
         <div style={{ marginTop: 20 }}>
           <p id="tf-lanes" style={{ margin: "0 0 10px", textAlign: "center", fontFamily: SANS, fontSize: "1rem", fontWeight: 700, color: TEXT_MUTED }}>

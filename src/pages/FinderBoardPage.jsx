@@ -7,7 +7,6 @@ import {
   LANES, RECHECKS_PER_ITEM, daysLeft, deleteItem, groupByDeadline, isSoon, loadItems, statusLabel, timelinePlace,
   updateItem,
 } from "../lib/finder.js";
-import { MascotSays } from "../components/agents/SpeechBubble.jsx";
 import { Glyph } from "../components/agents/Icons.jsx";
 import {
   AMBER_TEXT, BG, BORDER, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS, TEXT, TEXT_MUTED, WHITE, ringVar, useAgentInk,
@@ -459,7 +458,7 @@ export default function FinderBoardPage({ navigate, api = REAL_API }) {
   if (phase !== "ready") {
     return (
       <div data-sidebar-offset style={pagePad}>
-        <div style={{ maxWidth: 1400, margin: "0 auto", width: "100%" }}>{header()}</div>
+        <div style={{ maxWidth: 1400, margin: "0 auto", width: "100%" }}>{header(phase === "error" ? TALON_LINES.error : null)}</div>
         <div style={{ maxWidth: 1120, margin: "0 auto", width: "100%" }}>
           {phase === "loading" ? (
             <div aria-busy="true">
@@ -468,10 +467,7 @@ export default function FinderBoardPage({ navigate, api = REAL_API }) {
             </div>
           ) : (
             <div style={{ maxWidth: 640 }}>
-              <MascotSays agent={TALON} state="thinking" size={80} layout="auto" bare>
-                {TALON_LINES.error}
-              </MascotSays>
-              <Button kind="primary" onClick={load} style={{ marginTop: 18 }}>Try again</Button>
+              <Button kind="primary" onClick={load} style={{ marginTop: 4 }}>Try again</Button>
             </div>
           )}
         </div>
@@ -479,7 +475,13 @@ export default function FinderBoardPage({ navigate, api = REAL_API }) {
     );
   }
 
-  const hello = !empty && (stop || due.length === 0) ? (stop ? stop.line : TALON_LINES.boardHello) : null;
+  // Talon always says something from the lookout: why no find can start,
+  // the invitation on an empty board, the deadline closest (the list under
+  // it links each one), or hello.
+  const hello = stop ? stop.line
+    : empty ? TALON_LINES.boardEmpty
+    : due.length ? TALON_LINES.soon(due[0].title, daysLeft(due[0], today))
+    : TALON_LINES.boardHello;
 
   return (
     <div data-sidebar-offset style={pagePad}>
@@ -489,9 +491,6 @@ export default function FinderBoardPage({ navigate, api = REAL_API }) {
       </div>
       <div style={{ maxWidth: 1120, margin: "0 auto", width: "100%" }}>
 
-        {/* One Talon at a time: when deadlines are close the nudge speaks
-            instead (unless the student needs to hear that finds ran out), and
-            the header has no line. */}
 
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px 14px", margin: "18px 0 22px" }}>
           <button type="button" className={`${FOCUS_CLASS} ${stop ? "" : PRESS_CLASS}`}

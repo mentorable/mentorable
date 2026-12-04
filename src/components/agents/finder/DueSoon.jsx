@@ -1,14 +1,11 @@
-import { MascotSays } from "../SpeechBubble.jsx";
 import { Glyph } from "../Icons.jsx";
 import { AMBER_TEXT, FOCUS_CLASS, RADIUS, SANS, useAgentInk } from "../agentUi.js";
 import { SR_ONLY } from "../outreach/flowUi.jsx";
-import { TALON_LINES } from "../../../lib/agents/registry.js";
-import { daysLeft, deadlineLabel } from "../../../lib/finder.js";
-import { TALON } from "./finderUi.js";
+import { deadlineLabel } from "../../../lib/finder.js";
 
-// Deadline nudges above the board: Talon names the find that closes soonest,
-// and every saved or applying find due within SOON_DAYS gets a link to
-// itself. In-app only, never an email. Amber means "soon", never red.
+// Deadline nudges above the board: every saved or applying find due within
+// SOON_DAYS gets a link to itself (Talon names the one closing soonest from
+// its lookout). In-app only, never an email. Amber means "soon", never red.
 
 const SHOW = 4;
 
@@ -16,7 +13,6 @@ const SHOW = 4;
 export default function DueSoon({ items, today, onOpen }) {
   const ink = useAgentInk();
   if (!items?.length) return null;
-  const first = items[0];
   const shown = items.slice(0, SHOW);
   const more = items.length - shown.length;
 
@@ -27,9 +23,8 @@ export default function DueSoon({ items, today, onOpen }) {
         <Glyph kind="clock" size={16} />
         {items.length === 1 ? "A deadline is coming up" : `${items.length} deadlines are coming up`}
       </h2>
-      <MascotSays agent={TALON} state="delivering" size={64} layout="auto" bare>
-        <span style={{ display: "block" }}>{TALON_LINES.soon(first.title, daysLeft(first, today))}</span>
-        <ul style={{ listStyle: "none", margin: "10px 0 2px", padding: 0, display: "flex", flexWrap: "wrap", gap: 8 }}>
+      <div>
+        <ul style={{ listStyle: "none", margin: "0 0 2px", padding: 0, display: "flex", flexWrap: "wrap", gap: 8 }}>
           {shown.map((item) => (
             <li key={item.id} style={{ minWidth: 0, maxWidth: "100%" }}>
               <button type="button" className={FOCUS_CLASS} onClick={() => onOpen(item)} aria-haspopup="dialog"
@@ -49,7 +44,7 @@ export default function DueSoon({ items, today, onOpen }) {
             And {more} more, marked on the board.
           </span>
         )}
-      </MascotSays>
+      </div>
     </section>
   );
 }

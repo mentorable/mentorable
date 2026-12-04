@@ -1,13 +1,11 @@
-import { MascotSays } from "../SpeechBubble.jsx";
 import { ArrowGlyph } from "../Icons.jsx";
 import { BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MUTED, WHITE, useAgentInk } from "../agentUi.js";
-import { BEAKER_LINES } from "../../../lib/agents/registry.js";
 import { SR_ONLY } from "./BoardUi.js";
 
-// The board before its first card: Beaker's invitation and two example goals
-// that open the flow already filled in. When nothing new can start (no tries,
-// or no research runs) the examples would lead nowhere, so Beaker says why
-// instead (adding people by hand still works).
+// The board before its first card: two example goals that open the flow
+// already filled in (Beaker's invitation is said from its desk). When nothing
+// new can start (no tries, or no research runs) the examples would lead
+// nowhere, so they are left out and Beaker says why from the desk.
 
 export const EXAMPLE_GOALS = [
   "A marine biology professor near me who works with high school students",
@@ -25,9 +23,6 @@ export default function BoardEmpty({ stopLine = null, onGoal }) {
       <h2 id="ob-empty-title" style={{ margin: "0 0 14px", fontFamily: SANS, fontSize: "1.2rem", fontWeight: 800, color: TEXT }}>
         Your board is empty
       </h2>
-      <MascotSays style={{ justifyContent: "center" }} state={stopped ? "idle" : "delivering"} size={96} layout="auto" bare>
-        {stopped ? stopLine : BEAKER_LINES.boardEmpty}
-      </MascotSays>
       {!stopped && (
         <div style={{ marginTop: 20 }}>
           <p id="ob-examples" style={{ margin: "0 0 10px", textAlign: "center", fontFamily: SANS, fontSize: "1rem", fontWeight: 700, color: TEXT_MUTED }}>

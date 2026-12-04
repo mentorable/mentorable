@@ -7,7 +7,6 @@ import {
   STAGES, addContact, defaultFollowUpOn, deleteContact, followUpDue, groupByStage, lastSentAt, loadBoard,
   moveContact, placeAt, sentStampFor, stageLabel, toContact, topPosition, updateContact, daysSinceSent,
 } from "../lib/outreach.js";
-import { MascotSays } from "../components/agents/SpeechBubble.jsx";
 import { ArrowGlyph, Glyph } from "../components/agents/Icons.jsx";
 import {
   AMBER_TEXT, BG, BORDER, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
@@ -360,7 +359,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
     return (
       <div data-sidebar-offset style={pagePad}>
         <div style={{ maxWidth: 1400, margin: "0 auto", width: "100%" }}>
-          {header()}
+          {header(phase === "error" ? BEAKER_LINES.error : null)}
           {phase === "loading" ? (
             <div aria-busy="true">
               <p role="status" style={SR_ONLY}>Loading your board</p>
@@ -368,11 +367,8 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
             </div>
           ) : (
             <div style={{ maxWidth: 640 }}>
-              <MascotSays state="thinking" size={80} layout="auto" bare>
-                {BEAKER_LINES.error}
-              </MascotSays>
               <button type="button" className={`${FOCUS_CLASS} ${PRESS_CLASS}`} onClick={load}
-                style={{ marginTop: 18, minHeight: 44, padding: "0 22px", borderRadius: RADIUS.control, border: "none",
+                style={{ marginTop: 4, minHeight: 44, padding: "0 22px", borderRadius: RADIUS.control, border: "none",
                   background: ink.button.bg, color: ink.button.fg, fontFamily: SANS, fontSize: "1rem", fontWeight: 700,
                   cursor: "pointer" }}>
                 Try again
@@ -385,7 +381,13 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
   }
 
   const empty = cards.length === 0;
-  const hello = !empty && (stop || due.length === 0) ? (stop ? stop.line : BEAKER_LINES.boardHello) : null;
+  // Beaker always says something from the desk: why nothing new can start,
+  // the invitation on an empty board, the follow-up that is due (the nudge
+  // under it lists the cards), or hello.
+  const hello = stop ? stop.line
+    : empty ? BEAKER_LINES.boardEmpty
+    : due.length ? BEAKER_LINES.nudge(due[0].name, daysSinceSent(due[0], today))
+    : BEAKER_LINES.boardHello;
   const counts = Object.fromEntries(STAGES.map((s) => [s.key, grouped[s.key].length]));
   const columnProps = {
     today, stages: STAGES, busyIds: pending,
@@ -397,9 +399,6 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
       <div style={{ maxWidth: 1400, margin: "0 auto", width: "100%" }}>
         {header(hello)}
 
-        {/* One Beaker at a time: when follow-ups are due, the nudge speaks
-            instead (unless the student needs to hear about their tries), and
-            the header has no line. */}
 
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px 12px", margin: "18px 0 22px" }}>
           <button type="button" className={`${FOCUS_CLASS} ${stop ? "" : PRESS_CLASS}`}

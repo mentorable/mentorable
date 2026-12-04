@@ -1,12 +1,10 @@
-import { MascotSays } from "../SpeechBubble.jsx";
 import { Glyph } from "../Icons.jsx";
 import { AMBER_TEXT, FOCUS_CLASS, RADIUS, SANS, useAgentInk } from "../agentUi.js";
-import { BEAKER_LINES } from "../../../lib/agents/registry.js";
 import { daysSinceSent } from "../../../lib/outreach.js";
 import { SR_ONLY } from "./BoardUi.js";
 
-// Follow-up nudges above the board: Beaker names the person waited on
-// longest, and every card that is due gets a link to itself. A card is due
+// Follow-up nudges above the board: every card that is due gets a link to
+// itself (Beaker names the one waited on longest from its desk). A card is due
 // ten days after the last email, while a follow-up is still allowed
 // (followUpDue in lib/outreach.js). Never a scold: a slow reply is normal.
 
@@ -16,7 +14,6 @@ const days = (n) => `${n} ${n === 1 ? "day" : "days"}`;
 export default function BoardNudges({ cards, today, onOpen }) {
   const ink = useAgentInk();
   if (!cards?.length) return null;
-  const first = cards[0];
   const shown = cards.slice(0, SHOW);
   const more = cards.length - shown.length;
 
@@ -27,9 +24,8 @@ export default function BoardNudges({ cards, today, onOpen }) {
         <Glyph kind="clock" size={16} />
         {cards.length === 1 ? "A follow-up is due" : `${cards.length} follow-ups are due`}
       </h2>
-      <MascotSays state="delivering" size={64} layout="auto" bare>
-        <span style={{ display: "block" }}>{BEAKER_LINES.nudge(first.name, daysSinceSent(first, today))}</span>
-        <ul style={{ listStyle: "none", margin: "10px 0 2px", padding: 0, display: "flex", flexWrap: "wrap", gap: 8 }}>
+      <div>
+        <ul style={{ listStyle: "none", margin: "0 0 2px", padding: 0, display: "flex", flexWrap: "wrap", gap: 8 }}>
           {shown.map((card) => (
             <li key={card.id} style={{ minWidth: 0, maxWidth: "100%" }}>
               <button type="button" className={FOCUS_CLASS} onClick={() => onOpen(card)}
@@ -49,7 +45,7 @@ export default function BoardNudges({ cards, today, onOpen }) {
             And {more} more, marked on the board.
           </span>
         )}
-      </MascotSays>
+      </div>
     </section>
   );
 }
