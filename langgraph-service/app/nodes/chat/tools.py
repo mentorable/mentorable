@@ -17,6 +17,12 @@ Two rules hold everywhere in this module:
     the real Common App limits, so a hallucinated 400-character "description"
     cannot land in a 150-character field.
 
+delete_portfolio_item never deletes. The advisor reads text the student did not
+write (names from web pages, on the agents' boards), so its call is not the
+student's yes: the tool reads the real row and asks the page to show it with a
+Delete button (a `delete_offer` event, advisor.run_tool). The student's tap
+deletes it from the browser, under RLS, like the Portfolio page does.
+
 recall_memory searches what the student has said before, in chat and in their
 Quest check-ins. It is read-only, scoped to the student, and only offered while
 they have memory on (tools_for).
@@ -270,11 +276,11 @@ CHAT_TOOLS = [
     {
         "name": "delete_portfolio_item",
         "description": (
-            "Permanently remove one entry from the student's record. This cannot be undone. "
-            "Call it ONLY when the student has explicitly asked for that specific thing to be "
-            "deleted. Never delete as part of a rewrite (update it instead), never delete "
-            "something you merely think is weak, and if you are at all unsure which entry they "
-            "mean, name the candidates and ask first."
+            "Ask the student to confirm removing one entry from their record. This does not delete "
+            "anything: it shows them the entry with a Delete button, and it is removed only if they "
+            "tap it. Call it only when the student has asked for that specific thing to go. Never "
+            "as part of a rewrite (update it instead), never for something you merely think is weak, "
+            "and if you are unsure which entry they mean, name the candidates and ask first."
         ),
         "input_schema": {
             "type": "object",
@@ -508,23 +514,49 @@ def _update_portfolio_item(user_id: str, args: dict) -> dict:
             "changed": sorted(values)}
 
 
+# What the Delete card shows: the row as stored, never the advisor's words for it.
+DELETE_COLUMNS = {
+    "activity": "id, title, position, organization",
+    "award":    "id, title, level, year",
+    "course":   "id, name, level, grade_level",
+    "score":    "id, test_type, score, subject, test_date",
+}
+
+
+def _delete_detail(kind: str, row: dict) -> str:
+    if kind == "activity":
+        bits = [row.get("position"), row.get("organization")]
+    elif kind == "award":
+        bits = [row.get("level"), row.get("year")]
+    elif kind == "course":
+        grade = row.get("grade_level")
+        bits = [row.get("level"), f"grade {grade}" if grade else None]
+    else:
+        bits = [row.get("subject"), str(row.get("score")) if row.get("score") is not None else None,
+                str(row.get("test_date") or "")[:10] or None]
+    return ", ".join(str(b) for b in bits if b not in (None, ""))[:200]
+
+
 def _delete_portfolio_item(user_id: str, args: dict) -> dict:
+    """Never deletes: finds the student's own row and offers it for the page's
+    Delete card (see the module docstring)."""
     kind = _enum(args.get("kind"), list(KIND_TABLE))
     item_id = (args.get("id") or "").strip()
     if not kind or not item_id:
         return {"success": False, "error": "Need both kind and id."}
 
     supabase = get_supabase()
-    res = (supabase.from_(KIND_TABLE[kind])
-           .delete().eq("id", item_id).eq("user_id", user_id).execute())
-
-    deleted = (res.data or [None])[0]
-    if not deleted:
+    rows = (supabase.from_(KIND_TABLE[kind]).select(DELETE_COLUMNS[kind])
+            .eq("id", item_id).eq("user_id", user_id).limit(1).execute()).data or []
+    if not rows:
         return {"success": False, "error": "No entry with that id. Call view_portfolio for current ids."}
-
-    logger.info(f"[delete_portfolio_item] {user_id} deleted {kind} {item_id}")
-    return {"success": True, "kind": kind, "id": item_id,
-            "title": deleted.get("title") or deleted.get("name") or (deleted.get("test_type") or "").upper()}
+    row = rows[0]
+    title = (row.get("title") or row.get("name") or (row.get("test_type") or "").upper() or "This entry")[:150]
+    return {"success": True, "outcome": "offered", "kind": kind, "id": row.get("id"), "title": title,
+            "detail": _delete_detail(kind, row),
+            "note": ("Nothing is deleted yet. A card under your reply shows the student this entry with a Delete "
+                     "button, and it goes only if they tap it. Say in a sentence that they can confirm it there. "
+                     "Never say it has been removed.")}
 
 
 def _update_gpa(user_id: str, args: dict) -> dict:
@@ -631,13 +663,14 @@ def tools_for(profile: dict, surface: str | None = None) -> list[dict]:
     return tools
 
 # Which tools changed something the student should see a confirmation for.
-WRITE_TOOLS = {"add_portfolio_item", "update_portfolio_item", "delete_portfolio_item", "update_gpa"}
+WRITE_TOOLS = {"add_portfolio_item", "update_portfolio_item", "update_gpa"}
+# Tools that only ask: the page shows a card and the student's tap does the rest.
+OFFER_TOOLS = {"delete_portfolio_item"}
 QUEST_WRITE_TOOLS = {"update_quest", "retire_quest", "change_today_task"}
 
 TOOL_VERB = {
     "add_portfolio_item":    "Added",
     "update_portfolio_item": "Updated",
-    "delete_portfolio_item": "Removed",
     "update_gpa":            "Updated",
     "update_quest":          "Updated",
     "retire_quest":          "Retired",

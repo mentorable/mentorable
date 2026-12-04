@@ -28,7 +28,7 @@ from app.llm import _anthropic
 from app.models import CHAT_DEFAULT, CHAT_MODELS
 from app.nodes.chat.handoff import HANDOFFS, one_per_reply
 from app.nodes.chat.tools import (
-    PANEL_ONLY_TOOLS, QUEST_WRITE_TOOLS, TOOL_VERB, WRITE_TOOLS, execute_chat_tool, tools_for,
+    OFFER_TOOLS, PANEL_ONLY_TOOLS, QUEST_WRITE_TOOLS, TOOL_VERB, WRITE_TOOLS, execute_chat_tool, tools_for,
 )
 from app.posthog_client import posthog_client
 from app.state import StudentState
@@ -339,6 +339,10 @@ async def run_tool(user_id: str, name: str, args: dict, writer, *, surface: str 
         writer({"event": "portfolio_changed", "verb": TOOL_VERB.get(name, "Updated"), "item": result})
         posthog_client.capture("portfolio_changed_via_chat", distinct_id=user_id,
                                properties={"tool": name, "kind": result.get("kind")})
+    elif result.get("success") and name in OFFER_TOOLS:
+        # Nothing changed: the page shows the row with a Delete button (tools.py).
+        writer({"event": "delete_offer", "kind": result.get("kind"), "id": result.get("id"),
+                "title": result.get("title"), "detail": result.get("detail")})
     elif result.get("success") and name in QUEST_WRITE_TOOLS:
         # The nav streak chip and the Quest page listen for this.
         writer({"event": "quest_changed", "verb": TOOL_VERB.get(name, "Updated"), "item": result})

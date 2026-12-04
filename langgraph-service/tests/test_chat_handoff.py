@@ -1,18 +1,19 @@
 """The chat advisor handing work to Beaker (app/nodes/chat/handoff.py): the
-graph routes start_outreach to its own node, Beaker's own service runs with
-its own budgets, its checklist streams into the reply, the advisor reads back
-what happened (never the email), one hand-off per reply, a refusal said
-plainly, a run that finishes even when the student leaves, and no way to send
-from chat. Then the same for Talon (start_finder), Quill (find_essay_topics)
-and Poise (suggest_mock, a free link that spends nothing), with one hand-off
-per reply across all four agents."""
+graph routes start_outreach to its own node, which never runs Beaker: it
+shows an offer card with a sealed token, and only the student's Start
+(start_offer, POST /chat/handoff) runs Beaker's own service with its own
+budgets, streaming its checklist and card. One hand-off per reply, a refusal
+said plainly, a run that finishes even when the student leaves, and no way to
+send from chat. Then the same for Talon (start_finder), Quill
+(find_essay_topics) and Poise (suggest_mock, a free link that runs straight
+from the turn), with one hand-off per reply across all four agents."""
 import asyncio
 import json
 from types import SimpleNamespace as NS
 
 import pytest
 
-from tests.test_chat_graph import drive, faked, inputs, tool_use
+from tests.test_chat_graph import U, drive, faked, inputs, tool_use
 
 import app.nodes.chat.handoff as handoff  # noqa: E402
 from app.nodes.agents import registry  # noqa: E402
@@ -51,6 +52,17 @@ def service(monkeypatch):
     return world
 
 
+def offer_in(chunks) -> dict:
+    return next(c for c in chunks if c.get("event") == "agent_offer")
+
+
+def press_start(chunks, user_id=U) -> tuple[list[dict], dict]:
+    """The student taps Start on the turn's offer: (the events the page got, the run's result)."""
+    events = []
+    result = asyncio.run(handoff.start_offer(user_id, offer_in(chunks)["token"], events.append))
+    return events, result
+
+
 def results_sent(call) -> list[dict]:
     """The tool results the advisor was given in this model call."""
     last = call["messages"][-1]["content"]
@@ -65,17 +77,25 @@ def test_a_named_person_goes_to_beaker_and_the_page_gets_its_checklist_and_card(
         {"stop": "end_turn", "texts": ["Beaker drafted an email to Dr. Lee."]},
     ])
     chunks = drive(graph, inputs())
+    assert service.runs == []                            # the advisor's call runs nothing
+    offer = offer_in(chunks)
+    assert offer["agent"] == "outreach" and offer["cost"] == "one of your Beaker tries"
+    assert offer["action"] == {"mode": "draft", "name": "Maria Lee", "organization": "USF",
+                               "purpose": "research", "voice": "warm"}
+    told = results_sent(faked.model.calls[1])[0]
+    assert told["outcome"] == "offered" and "token" not in json.dumps(told)   # the model never holds the token
+    assert offer["token"] not in json.dumps(faked.model.calls[1])
+
+    events, result = press_start(chunks)
     kind, body = service.runs[0]
     assert kind == "draft" and body["try_id"] is None and body["person"]["name"] == "Maria Lee"
     assert body["purpose"] == "research" and body["voice"] == "warm" and body["length"] == "brief"
-    progress = [c["progress"]["id"] for c in chunks if c.get("event") == "agent_progress"]
+    progress = [c["progress"]["id"] for c in events if c.get("event") == "agent_progress"]
     assert progress == ["record", "pick"]
-    card = next(c for c in chunks if c.get("event") == "outreach_started")
+    card = next(c for c in events if c.get("event") == "outreach_started")
     assert card["outcome"] == "draft" and card["link"] == "/agents/outreach/c1" and card["name"] == "Dr. Maria Lee"
-    assert {"tools_ran": True} in chunks                 # the chat message is not given back after this
-    told = results_sent(faked.model.calls[1])[0]
-    assert told["outcome"] == "draft" and told["subject"] == "Coral sensors"
-    assert "the whole email" not in json.dumps(told)    # the advisor never gets the email to paste
+    assert result["outcome"] == "draft" and result["subject"] == "Coral sensors"
+    assert "the whole email" not in json.dumps(result)  # nothing the advisor could paste
 
 
 def test_a_goal_becomes_a_shortlist_the_student_picks_from_on_the_agents_page(faked, service):
@@ -86,10 +106,12 @@ def test_a_goal_becomes_a_shortlist_the_student_picks_from_on_the_agents_page(fa
         {"stop": "end_turn", "texts": ["Beaker found two people."]},
     ])
     chunks = drive(graph, inputs())
+    assert offer_in(chunks)["action"] == {"mode": "shortlist", "goal": "A marine biologist in Florida who works on seagrass"}
+    events, result = press_start(chunks)
     assert service.runs[0] == ("shortlist", {"goal": "A marine biologist in Florida who works on seagrass"})
-    card = next(c for c in chunks if c.get("event") == "outreach_started")
+    card = next(c for c in events if c.get("event") == "outreach_started")
     assert card["outcome"] == "shortlist" and card["link"] == "/agents/outreach/new"
-    assert results_sent(faked.model.calls[1])[0]["people"] == ["Ana Diaz", "Ben Ortiz"]
+    assert result["people"] == ["Ana Diaz", "Ben Ortiz"]
 
 
 def test_one_hand_off_per_reply(faked, service):
@@ -100,8 +122,8 @@ def test_one_hand_off_per_reply(faked, service):
         again,
         {"stop": "end_turn", "texts": ["Done."]},
     ])
-    drive(graph, inputs())
-    assert len(service.runs) == 1
+    chunks = drive(graph, inputs())
+    assert len([c for c in chunks if c.get("event") == "agent_offer"]) == 1
     assert results_sent(faked.model.calls[2])[0]["error"] == "one_per_reply"
 
 
@@ -112,10 +134,10 @@ def test_two_hand_offs_in_one_turn_run_only_the_first(faked, service):
             tool_use("start_outreach", {"person_name": "Ben Ortiz", "purpose": "research"}, id="b")]},
         {"stop": "end_turn", "texts": ["Done."]},
     ])
-    drive(graph, inputs())
-    assert len(service.runs) == 1
+    chunks = drive(graph, inputs())
+    assert len([c for c in chunks if c.get("event") == "agent_offer"]) == 1 and service.runs == []
     sent = results_sent(faked.model.calls[1])
-    assert sent[0]["outcome"] == "draft" and sent[1]["error"] == "one_per_reply"
+    assert sent[0]["outcome"] == "offered" and sent[1]["error"] == "one_per_reply"
 
 
 def test_a_refusal_is_told_to_the_advisor_and_shown_on_the_page(faked, service):
@@ -124,11 +146,10 @@ def test_a_refusal_is_told_to_the_advisor_and_shown_on_the_page(faked, service):
         {"stop": "tool_use", "content": [tool_use("start_outreach", {"person_name": "Maria Lee", "purpose": "research"})]},
         {"stop": "end_turn", "texts": ["You're out of Beaker tries."]},
     ])
-    chunks = drive(graph, inputs())
-    told = results_sent(faked.model.calls[1])[0]
+    events, told = press_start(drive(graph, inputs()))
     assert told == {"success": False, "outcome": "refused", "error": "no_tries",
                     "message": "You have used both of your tries."}
-    card = next(c for c in chunks if c.get("event") == "outreach_started")
+    card = next(c for c in events if c.get("event") == "outreach_started")
     assert card["outcome"] == "error" and "both of your tries" in card["message"]
 
 
@@ -139,8 +160,7 @@ def test_a_failed_run_says_whether_the_try_came_back(faked, service):
         {"stop": "tool_use", "content": [tool_use("start_outreach", {"person_name": "Maria Lee", "purpose": "research"})]},
         {"stop": "end_turn", "texts": ["No luck."]},
     ])
-    drive(graph, inputs())
-    told = results_sent(faked.model.calls[1])[0]
+    _, told = press_start(drive(graph, inputs()))
     assert told["success"] is False and told["try_given_back"] is True
 
 
@@ -149,8 +169,9 @@ def test_a_goal_too_thin_to_search_is_refused_before_anything_is_spent(faked, se
         {"stop": "tool_use", "content": [tool_use("start_outreach", {"goal": "a professor", "purpose": "research"})]},
         {"stop": "end_turn", "texts": ["Who would you like to reach?"]},
     ])
-    drive(graph, inputs())
+    chunks = drive(graph, inputs())
     assert service.runs == [] and results_sent(faked.model.calls[1])[0]["error"] == "bad_goal"
+    assert not [c for c in chunks if c.get("event") == "agent_offer"]   # no card that could only fail
 
 
 def test_ordinary_tools_in_the_same_turn_still_run(faked, service):
@@ -160,8 +181,8 @@ def test_ordinary_tools_in_the_same_turn_still_run(faked, service):
             tool_use("start_outreach", {"person_name": "Maria Lee", "purpose": "research"}, id="b")]},
         {"stop": "end_turn", "texts": ["Done."]},
     ])
-    drive(graph, inputs())
-    assert faked.ran == [("view_portfolio", {})] and len(service.runs) == 1
+    chunks = drive(graph, inputs())
+    assert faked.ran == [("view_portfolio", {})] and offer_in(chunks)
 
 
 def test_a_run_beaker_started_finishes_when_the_student_leaves(monkeypatch):
@@ -257,15 +278,22 @@ def test_start_finder_runs_talon_and_tells_the_advisor_names_not_listings(faked,
         {"stop": "end_turn", "texts": ["Talon found two."]},
     ])
     chunks = drive(graph, inputs())
+    assert agents.finds == [] and agents.spent == []
+    offer = offer_in(chunks)
+    assert offer["agent"] == "finder" and offer["cost"] == "one of your Talon finds"
+    assert offer["action"] == {"lane": "scholarship", "want": "Scholarships for future nurses in Florida",
+                               "state": "FL", "grade": 11, "effort": "any", "groups": 1}
+    assert "first_gen" not in json.dumps(offer)          # saved with the chat: the groups are counted, never named
+
+    events, told = press_start(chunks)
     body = agents.finds[0]
     assert body["lane"] == "scholarship" and body["want"] == "Scholarships for future nurses in Florida"
     assert body["chips"] == ["first_gen"] and body["grade"] == 11 and body["citizenship"] == "unsure"
-    assert [c["agent"] for c in chunks if c.get("event") in ("agent_progress", "agent_screen")] == ["finder", "finder"]
-    card = next(c for c in chunks if c.get("event") == "agent_started")
+    assert [c["agent"] for c in events if c.get("event") in ("agent_progress", "agent_screen")] == ["finder", "finder"]
+    card = next(c for c in events if c.get("event") == "agent_started")
     assert card["agent"] == "finder" and card["outcome"] == "results" and card["link"] == "/agents/finder"
     assert card["count"] == 2 and card["names"] == ["Future Nurses Award", "Gulf Coast STEM Scholarship"]
-    assert not [c for c in chunks if c.get("event") == "outreach_started"]
-    told = results_sent(faked.model.calls[1])[0]
+    assert not [c for c in events if c.get("event") == "outreach_started"]
     assert told["count"] == 2 and told["names"] == card["names"]
     assert "listing text" not in json.dumps(told) and "$2,000" not in json.dumps(told)
 
@@ -277,10 +305,9 @@ def test_a_talon_run_that_found_nothing_says_whether_the_find_came_back(faked, a
         {"stop": "tool_use", "content": [tool_use("start_finder", {"lane": "activity", "want": "Free coding camps"})]},
         {"stop": "end_turn", "texts": ["No luck."]},
     ])
-    chunks = drive(graph, inputs())
-    told = results_sent(faked.model.calls[1])[0]
+    events, told = press_start(drive(graph, inputs()))
     assert told["success"] is False and told["find_given_back"] is True
-    assert next(c for c in chunks if c.get("event") == "agent_started")["outcome"] == "error"
+    assert next(c for c in events if c.get("event") == "agent_started")["outcome"] == "error"
 
 
 def test_a_refused_find_is_told_to_the_advisor_and_shown_on_the_page(faked, agents):
@@ -289,10 +316,10 @@ def test_a_refused_find_is_told_to_the_advisor_and_shown_on_the_page(faked, agen
         {"stop": "tool_use", "content": [tool_use("start_finder", {"lane": "scholarship", "want": "Nursing money"})]},
         {"stop": "end_turn", "texts": ["You're out of finds."]},
     ])
-    chunks = drive(graph, inputs())
-    assert results_sent(faked.model.calls[1])[0] == {
+    events, told = press_start(drive(graph, inputs()))
+    assert told == {
         "success": False, "outcome": "refused", "error": "no_finds", "message": "You've used all 4 finds this demo allows."}
-    card = next(c for c in chunks if c.get("event") == "agent_started")
+    card = next(c for c in events if c.get("event") == "agent_started")
     assert card == {"event": "agent_started", "agent": "finder", "outcome": "error", "link": "/agents/finder",
                     "message": "You've used all 4 finds this demo allows."}
 
@@ -303,10 +330,11 @@ def test_find_essay_topics_runs_quill_and_tells_the_advisor_area_names_only(fake
         {"stop": "end_turn", "texts": ["Quill found one area."]},
     ])
     chunks = drive(graph, inputs())
+    assert agents.topics == 0 and offer_in(chunks)["agent"] == "essay"
+    events, told = press_start(chunks)
     assert agents.topics == 1
-    card = next(c for c in chunks if c.get("event") == "agent_started")
+    card = next(c for c in events if c.get("event") == "agent_started")
     assert card["agent"] == "essay" and card["outcome"] == "topics" and card["link"] == "/agents/essay"
-    told = results_sent(faked.model.calls[1])[0]
     assert told["areas"] == ["Fixing bikes with my grandfather"] and "secret" not in json.dumps(told)
     assert "never draft" in told["note"]
 
@@ -317,9 +345,9 @@ def test_a_refused_topic_search_is_told_plainly(faked, agents):
         {"stop": "tool_use", "content": [tool_use("find_essay_topics")]},
         {"stop": "end_turn", "texts": ["Let's brainstorm instead."]},
     ])
-    chunks = drive(graph, inputs())
-    assert results_sent(faked.model.calls[1])[0]["outcome"] == "refused"
-    assert next(c for c in chunks if c.get("event") == "agent_started")["outcome"] == "error"
+    events, told = press_start(drive(graph, inputs()))
+    assert told["outcome"] == "refused"
+    assert next(c for c in events if c.get("event") == "agent_started")["outcome"] == "error"
 
 
 def test_suggest_mock_is_a_free_link_with_the_setup_in_its_query(faked, agents):
@@ -359,11 +387,12 @@ def test_one_hand_off_per_reply_across_agents(faked, agents, service):
         {"stop": "end_turn", "texts": ["Done."]},
     ])
     chunks = drive(graph, inputs())
-    assert len(agents.finds) == 1 and agents.topics == 0 and service.runs == []
+    assert agents.finds == [] and agents.topics == 0 and service.runs == []
     assert results_sent(faked.model.calls[1])[1]["error"] == "one_per_reply"
     assert results_sent(faked.model.calls[2])[0]["error"] == "one_per_reply"
     assert results_sent(faked.model.calls[3])[0]["error"] == "one_per_reply"
-    assert [c["agent"] for c in chunks if c.get("event") == "agent_started"] == ["finder"]
+    assert [c["agent"] for c in chunks if c.get("event") == "agent_offer"] == ["finder"]
+    assert not [c for c in chunks if c.get("event") == "agent_started"]
 
 
 def test_the_routing_sends_every_hand_off_tool_to_the_handoff_node():
@@ -389,10 +418,10 @@ def test_chat_offers_each_hand_off_only_while_its_agent_is_on():
         registry.AGENTS["finder"] = real
 
 
-def test_the_prompt_says_to_ask_before_spending_and_always_mentions_poise():
+def test_the_prompt_says_the_card_is_the_yes_and_always_mentions_poise():
     shared, student = build_prompt.build_system_blocks({}, {})
     assert "start_finder" in shared and "find_essay_topics" in shared and "suggest_mock" in shared
-    assert "only after they say yes" in shared
+    assert "Start button only the student can press" in shared and "Never say an agent has started" in shared
     assert "suggest_mock" in student and "Poise" in student
     assert "—" not in shared + student
 

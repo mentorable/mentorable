@@ -18,12 +18,23 @@ The hand-offs, one table entry each (HANDOFFS, keyed by tool name):
   interview's kind, school or organization and role. No service call and
   nothing spent: the mock is started, and spent, by the student on that page.
 
-One hand-off per reply across all agents (state["handoffs"]), so one message
-cannot spend two units. A paid run finishes even if the student leaves the
-chat mid-reply: it is a shielded task, as on the Agents page
+The paid three (Beaker, Talon, Quill) never run from the chat turn. The
+advisor reads text from web pages, so its call is not the student's yes: the
+call becomes an offer (`offer`), a card that shows exactly what will run and
+what it uses, with a sealed token (consent.py) the model never sees. Only the
+student's tap on Start runs it (`start_offer`, from POST /chat/handoff). A bad
+request (a goal too thin to search) is refused at the offer, so Start never
+fails on something the advisor could have fixed. Poise's card is free and
+still comes straight from the turn.
+
+One hand-off per reply across all agents (state["handoffs"]), counting offers,
+so one message cannot put two units on the table. A started run finishes even
+if the student leaves the page: it is a shielded task, as on the Agents page
 (routers/agents.py), so a closed tab never leaves a unit half spent.
 
 Writer events (app/main.py passes any {"event": ...} chunk through as SSE):
+  {"event": "agent_offer", "agent": ..., "token": ..., "expires_at": ..., "action": {...}, "cost": ...}
+                                                                   a paid hand-off waiting for Start
   {"event": "agent_progress", "agent": ..., "progress": {...}}   a checklist line
   {"event": "agent_screen", "agent": ..., "screen": {...}}       what the agent is looking at (agents/screen.py)
   {"event": "outreach_started", "outcome": ..., "link": ..., ...}   how a Beaker run ended (unchanged)
@@ -41,6 +52,7 @@ from urllib.parse import urlencode
 from langgraph.config import get_stream_writer
 
 from app.nodes.agents.registry import get_agent
+from app.nodes.chat import consent
 from app.posthog_client import posthog_client
 from app.state import StudentState
 
@@ -83,8 +95,9 @@ START_OUTREACH_TOOL = {
     "description": (
         "Hand this to Beaker, the outreach agent, which researches a real person on official pages, checks their "
         "email address, and drafts a short first email the student reviews and sends themselves from the Agents "
-        "page. Spends one of their Beaker tries. Use it only after the student has said yes to starting it. Give "
-        "person_name for someone specific, or goal to have Beaker find a few people to choose from. Never sends."
+        "page. Calling it does not start Beaker: it shows the student a card with exactly what Beaker will do and a "
+        "Start button, and one of their Beaker tries is spent only if they tap it. Give person_name for someone "
+        "specific, or goal to have Beaker find a few people to choose from. Never sends."
     ),
     "input_schema": {
         "type": "object",
@@ -108,9 +121,9 @@ START_FINDER_TOOL = {
     "description": (
         "Hand this to Talon, the opportunity finder, which searches the web for real scholarships or activities "
         "(summer programs, competitions, research and internship programs, volunteering), checks each one on the "
-        "provider's own page, and puts the ones that fit on the student's Talon board. Spends one of their Talon "
-        "finds. Use it only after the student has said yes to starting it. You get back how many it found and "
-        "their names; the details are on their board."
+        "provider's own page, and puts the ones that fit on the student's Talon board. Calling it does not start "
+        "Talon: it shows the student a card with the search and a Start button, and one of their Talon finds is "
+        "spent only if they tap it. The results land on their board."
     ),
     "input_schema": {
         "type": "object",
@@ -140,9 +153,9 @@ FIND_ESSAY_TOPICS_TOOL = {
     "name": FIND_ESSAY_TOPICS,
     "description": (
         "Hand this to Quill, the essay owl, which reads the student's record for a few areas of their life worth "
-        "writing about and puts them on Quill's ideas board, each with questions to think over. Spends one of their "
-        "Quill topic searches. Use it only after the student has said yes. You get back the area names. Quill "
-        "never writes essays, and neither do you: never draft or outline an essay from these."
+        "writing about and puts them on Quill's ideas board, each with questions to think over. Calling it does not "
+        "start Quill: it shows the student a card with a Start button, and one of their Quill topic searches is "
+        "spent only if they tap it. Quill never writes essays, and neither do you: never draft or outline one."
     ),
     "input_schema": {"type": "object", "properties": {}},
 }
@@ -394,6 +407,51 @@ async def suggest_mock(user_id: str, args: dict, writer) -> dict:
                      "one of their mocks. Never write answers for them to memorize.")}
 
 
+# ── Offers: what the card shows before Start ──────────────────────────────────
+# Each returns (what the card shows, None) or (None, the advisor's error). The
+# card is built from the same normalized body the run will get, so what the
+# student agrees to is what runs, not the advisor's description of it.
+
+BAD_GOAL = {"success": False, "error": "bad_goal",
+            "message": "Give either the person's name, or a goal of at least a sentence saying who to reach and why."}
+
+
+def _outreach_offer(args: dict) -> tuple[Optional[dict], Optional[dict]]:
+    mode, body = _body(args)
+    if mode == "shortlist":
+        if len(body["goal"]) < 20:
+            return None, BAD_GOAL
+        return {"mode": "shortlist", "goal": body["goal"]}, None
+    person = body["person"]
+    shown = {"mode": "draft", "name": person["name"], "organization": person["organization"],
+             "url": person["url"], "purpose": body["purpose"], "voice": body["voice"], "note": body["student_note"]}
+    return {k: v for k, v in shown.items() if v}, None
+
+
+def _finder_offer(args: dict) -> tuple[Optional[dict], Optional[dict]]:
+    from app.nodes.agents.finder import service as talon
+    body = _finder_body(args)
+    if not talon.WANT_MIN <= len(body["want"]) <= talon.WANT_MAX:
+        return None, {"success": False, "error": "bad_want", "message": talon.BAD_WANT}
+    shown = {"lane": body["lane"], "want": body["want"], "interests": body["interests"],
+             "state": body["state"], "grade": body["grade"]}
+    if body["lane"] == "activity":
+        shown.update(budget=body["budget"], travel=body["travel"], when=body["when"])
+    else:
+        shown["effort"] = body["effort"]
+    # The eligibility groups and citizenship shape one search and are never
+    # stored in plain text (finder/service.py). The card is saved with the chat
+    # message, so it says how many, not which.
+    groups = len(body["chips"]) + (1 if body["citizenship"] not in ("unsure",) else 0)
+    if groups:
+        shown["groups"] = groups
+    return {k: v for k, v in shown.items() if v not in (None, "", [])}, None
+
+
+def _essay_offer(args: dict) -> tuple[Optional[dict], Optional[dict]]:
+    return {}, None
+
+
 # ── The table ─────────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
@@ -402,12 +460,19 @@ class Handoff:
     name: str                                            # what the student calls it
     tool: dict                                           # the tool the advisor is offered
     run: Callable[[str, dict, Callable], Awaitable[dict]]
+    # Paid hand-offs: the card before Start, and what the student would spend.
+    # None for a free one (Poise), which runs straight from the turn.
+    offer: Optional[Callable[[dict], tuple[Optional[dict], Optional[dict]]]] = None
+    cost: str = ""
 
 
 HANDOFFS: dict[str, Handoff] = {
-    START_OUTREACH: Handoff("outreach", "Beaker", START_OUTREACH_TOOL, start_outreach),
-    START_FINDER: Handoff("finder", "Talon", START_FINDER_TOOL, start_finder),
-    FIND_ESSAY_TOPICS: Handoff("essay", "Quill", FIND_ESSAY_TOPICS_TOOL, find_essay_topics),
+    START_OUTREACH: Handoff("outreach", "Beaker", START_OUTREACH_TOOL, start_outreach,
+                            _outreach_offer, "one of your Beaker tries"),
+    START_FINDER: Handoff("finder", "Talon", START_FINDER_TOOL, start_finder,
+                          _finder_offer, "one of your Talon finds"),
+    FIND_ESSAY_TOPICS: Handoff("essay", "Quill", FIND_ESSAY_TOPICS_TOOL, find_essay_topics,
+                               _essay_offer, "one of your Quill topic searches"),
     SUGGEST_MOCK: Handoff("interview", "Poise", SUGGEST_MOCK_TOOL, suggest_mock),
 }
 
@@ -430,6 +495,52 @@ def one_per_reply() -> dict:
             "message": "Only one agent can be started per message. Offer the other one in your next reply."}
 
 
+def _schema_args(entry: Handoff, args: dict) -> dict:
+    """Only the keys the tool declares: nothing else rides in the sealed offer."""
+    keys = set((entry.tool.get("input_schema") or {}).get("properties") or {})
+    return {k: v for k, v in args.items() if k in keys}
+
+
+def offer(tool: str, user_id: str, args: dict, writer) -> dict:
+    """A paid hand-off the advisor asked for: a card with Start, never a run."""
+    entry = HANDOFFS[tool]
+    args = _schema_args(entry, args if isinstance(args, dict) else {})
+    shown, error = entry.offer(args)
+    if error is not None:
+        return error
+    token, expires_at = consent.seal(user_id, tool, args)
+    writer({"event": "agent_offer", "agent": entry.agent, "token": token, "expires_at": expires_at,
+            "action": shown, "cost": entry.cost})
+    return {"success": True, "outcome": "offered", "agent": entry.name,
+            "note": (f"Nothing has run and nothing is spent yet. A card under your reply shows the student exactly "
+                     f"what {entry.name} will do, with a Start button; it runs, and uses {entry.cost.replace('your', 'their')}, "
+                     f"only if they tap it. Say in a sentence what the card will do. Never say {entry.name} has "
+                     f"started or describe what it found.")}
+
+
+def claim_offer(user_id: str, token) -> tuple[Handoff, dict]:
+    """The student tapped Start: (the hand-off, its sealed arguments), claimed
+    so it runs once. Raises consent.Refused for an offer that is not theirs,
+    expired or already started, or for an agent switched off since. Nothing
+    is spent here: the run itself spends, exactly as from the Agents page."""
+    tool, args, nonce = consent.unseal(token, user_id)
+    entry = HANDOFFS.get(tool)
+    if entry is None or entry.offer is None:
+        raise consent.Refused(400, "bad_offer", consent.INVALID)
+    if not _enabled(entry.agent):
+        raise consent.Refused(404, "not_available", f"{entry.name} is not available right now.")
+    if not consent.claim(nonce):
+        raise consent.Refused(409, "already_started", consent.USED)
+    return entry, args
+
+
+async def start_offer(user_id: str, token, writer) -> dict:
+    """Claim the offer and run it, telling the page through `writer` exactly as
+    a run from the chat turn did. Returns the run's result."""
+    entry, args = claim_offer(user_id, token)
+    return await entry.run(user_id, args, writer)
+
+
 def wants_handoff(state: StudentState) -> bool:
     """The advisor's last turn asked for a hand-off this reply still has room for."""
     if state.get("handoffs", 0) >= MAX_HANDOFFS:
@@ -449,7 +560,7 @@ async def handoff(state: StudentState) -> StudentState:
     writer = get_stream_writer()
     user_id = state["user_id"]
     last = (state.get("messages") or [{}])[-1]
-    writer({"tools_ran": True})          # a unit may be spent from here: the chat message is not given back
+    writer({"tools_ran": True})          # a record tool may write from here: the chat message is not given back
     results, handed = [], state.get("handoffs", 0)
     for block in last.get("content") or []:
         if not isinstance(block, dict) or block.get("type") != "tool_use":
@@ -464,7 +575,9 @@ async def handoff(state: StudentState) -> StudentState:
                 result = {"success": False, "error": "not_available", "message": f"{entry.name} is not available right now."}
             else:
                 handed += 1
-                result = await entry.run(user_id, dict(block.get("input") or {}), writer)
+                args = dict(block.get("input") or {})
+                result = (await entry.run(user_id, args, writer) if entry.offer is None
+                          else offer(block["name"], user_id, args, writer))
         else:
             # run_tool refuses a panel-only tool (change_today_task) off the Quest panel.
             result = await run_tool(user_id, block["name"], dict(block.get("input") or {}), writer,

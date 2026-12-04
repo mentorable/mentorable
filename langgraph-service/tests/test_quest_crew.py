@@ -786,7 +786,8 @@ def test_the_hand_off_node_never_runs_a_panel_tool_off_the_panel(faked, beaker_r
     graph = _turn(faked, tool_use("start_outreach", {"person_name": "Maria Lee", "purpose": "research"}, id="a"),
                   tool_use("change_today_task", {"request": "shorter"}, id="b"))
     drive(graph, inputs(surface=surface) if surface is not None else inputs())
-    assert len(beaker_run) == 1                                     # the hand-off still ran
+    assert _sent(faked)[0]["outcome"] == "offered"                  # the hand-off still got its card
+    assert beaker_run == []                                         # which only the student's Start runs
     assert faked.ran == []                                          # the swap never did
     assert _sent(faked)[1] == {"success": False, "error": "Unknown tool: change_today_task"}
 
