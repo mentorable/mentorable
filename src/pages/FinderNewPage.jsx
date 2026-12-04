@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { requireUser } from "../lib/auth.js";
 import { agentsApi, finderErrorMessage } from "../lib/agentsApi.js";
+import { questTaskFor, rememberQuestTask } from "../lib/questLink.js";
 import { TALON_LINES } from "../lib/agents/registry.js";
 import { LANES, WANT_MAX, updateItem } from "../lib/finder.js";
 import { MascotSays } from "../components/agents/SpeechBubble.jsx";
@@ -11,6 +12,7 @@ import { mergeProgress } from "../components/agents/outreach/ProgressChecklist.j
 import { mergeScreen } from "../components/agents/screen/screenModel.js";
 import BoardToast from "../components/agents/outreach/BoardToast.jsx";
 import StepRail from "../components/agents/StepRail.jsx";
+import QuestTaskBanner from "../components/quest/QuestTaskBanner.jsx";
 import LaneStep from "../components/agents/finder/LaneStep.jsx";
 import BriefStep, { INTERESTS_MAX, INTEREST_MAX, STATE_MAX } from "../components/agents/finder/BriefStep.jsx";
 import CheckStep from "../components/agents/finder/CheckStep.jsx";
@@ -29,7 +31,10 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 // results on the same page. Everything Talon keeps is on the board already.
 //
 // Query: ?lane=scholarship|activity opens on the details for that lane (the
-// board's empty state and its lane filter).
+// board's empty state and its lane filter). ?want= fills "what do you want"
+// when this tab has no want of its own yet, and ?quest_task=<id> is a Quest
+// task's "Do it with Talon" (kept in src/lib/questLink.js, sent with the
+// find, and shown as the banner back to Quest).
 //
 // Privacy: the draft kept in sessionStorage is the lane, the want and the
 // interests only. Citizenship and the eligibility chips live in memory for
@@ -98,13 +103,19 @@ const short = (t, n = 60) => {
 export default function FinderNewPage({ navigate, api = REAL_API, search }) {
   const isMobile = useIsMobile();
   const ink = useAgentInk();
-  const laneParam = useMemo(() => {
+  const query = search ?? (typeof window !== "undefined" ? window.location.search : "");
+  const { laneParam, wantParam } = useMemo(() => {
     let q;
-    try { q = new URLSearchParams(search ?? (typeof window !== "undefined" ? window.location.search : "")); }
+    try { q = new URLSearchParams(query); }
     catch { q = new URLSearchParams(); }
     const v = q.get("lane");
-    return isLane(v) ? v : null;
-  }, [search]);
+    return {
+      laneParam: isLane(v) ? v : null,
+      wantParam: (q.get("want") || "").replace(/\s+/g, " ").trim().slice(0, WANT_MAX),
+    };
+  }, [query]);
+  // Before the first render, so the banner and the find both see it.
+  useState(() => rememberQuestTask(query, "talon"));
 
   const [phase, setPhase] = useState("loading");   // loading | ready | error
   const [attempt, setAttempt] = useState(0);
@@ -178,7 +189,7 @@ export default function FinderNewPage({ navigate, api = REAL_API, search }) {
       setBrief({
         ...EMPTY_BRIEF,
         lane: laneParam || draft?.lane || null,
-        want: draft?.want || "",
+        want: draft?.want || wantParam,
         interests: draft?.interests ?? cleanInterests(pre.interests),
         grade: Number.isInteger(grade) && grade >= 9 && grade <= 12 ? grade : null,
         state: typeof pre.state === "string" ? pre.state.trim().slice(0, STATE_MAX) : "",
@@ -272,7 +283,7 @@ export default function FinderNewPage({ navigate, api = REAL_API, search }) {
       chips: brief.chips,
     };
     try {
-      const final = await api.find(body, onEvent, { signal: ctl.signal });
+      const final = await api.find(body, onEvent, { signal: ctl.signal, questTaskId: questTaskFor("talon")?.id ?? null });
       if (!alive.current) return;
       if (final?.type === "results" && Array.isArray(final.items)) {
         setOutcome({
@@ -411,6 +422,7 @@ export default function FinderNewPage({ navigate, api = REAL_API, search }) {
   return (
     <div data-sidebar-offset style={pagePad}>
       <div style={{ maxWidth: 760, margin: "0 auto", width: "100%" }}>
+        <QuestTaskBanner agent="talon" navigate={navigate} style={{ marginBottom: 12 }} />
         <button type="button" className="ag-focus" onClick={() => navigate?.(BOARD_PATH)}
           style={{ display: "inline-flex", alignItems: "center", gap: 8, minHeight: 44, padding: "0 6px", marginLeft: -6,
             border: "none", background: "none", cursor: "pointer", fontFamily: SANS, fontSize: "0.98rem", fontWeight: 700,

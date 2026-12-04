@@ -6,6 +6,7 @@ import { RADIUS, SURFACE } from "../ui/tokens.js";
 import { darken, lighten } from "../../lib/theme.js";
 import { Button, StampTile } from "../ui/kit.jsx";
 import { QuestStone, LIP, pictureFor } from "./QuestStone.jsx";
+import { AgentTaskButton, crewName, safeAgentLink } from "./QuestPanels.jsx";
 import {
   SANS, WHITE, INK, MID, MUTED, FAINT, LINE, STONE, STONE_EDGE, AMBER, AMBER_EDGE, AMBER_WASH,
   Chunky, Flame, useQuestColors,
@@ -111,7 +112,7 @@ function firstLine(text, max = 110) {
   return line.length > max ? `${line.slice(0, max).replace(/\s+\S*$/, "")}...` : line;
 }
 
-function TodayCallout({ state, task, onStart, onCatchUp, onReview, amp, slot }) {
+function TodayCallout({ state, task, onStart, onCatchUp, onReview, onOpenAgent, amp, slot }) {
   const c = useQuestColors();
   const todayState = state.today_state;
   const unlocks = state.backlog?.unlocks_milestone;
@@ -136,6 +137,8 @@ function TodayCallout({ state, task, onStart, onCatchUp, onReview, amp, slot }) 
   const nextDate = state.next_work_date
     || (state.stones || []).find((st) => st.slot > slot && st.state === "future")?.date;
 
+  const withAgent = !!(task && onOpenAgent && safeAgentLink(task.agent_link) && crewName(task.agent));
+
   let body;
   if (todayState === "open") {
     body = (
@@ -154,7 +157,13 @@ function TodayCallout({ state, task, onStart, onCatchUp, onReview, amp, slot }) 
             {order}
           </p>
         )}
-        <Chunky full onClick={onStart} disabled={!task} data-today-start style={{ marginTop: 12 }}>Start</Chunky>
+        {/* A task meant for an agent leads with it; Start (the plain
+            check-in) stays right under it. */}
+        {withAgent && <AgentTaskButton task={task} onOpen={onOpenAgent} full style={{ marginTop: 12 }} />}
+        <Chunky full tone={withAgent ? "quiet" : "accent"} onClick={onStart} disabled={!task} data-today-start
+          style={{ marginTop: withAgent ? 8 : 12 }}>
+          Start
+        </Chunky>
       </>
     );
   } else if (todayState === "done") {
@@ -293,7 +302,7 @@ function stoneLabel(stone, today) {
 /** `trail`: an optional block drawn just under today's stone (the
  *  backlog, beside the missed stones it is about), so today's Start comes
  *  first and the page lands on both. */
-export default function QuestMap({ state, todayRef, focusSlot, onOpen, onStartToday, onCatchUp, justDone, glowMilestone, isMobile, trail }) {
+export default function QuestMap({ state, todayRef, focusSlot, onOpen, onStartToday, onCatchUp, onOpenAgent, justDone, glowMilestone, isMobile, trail }) {
   const amp = isMobile ? 58 : 92;
   const stones = state.stones || [];
   const milestones = state.milestones || [];
@@ -308,7 +317,7 @@ export default function QuestMap({ state, todayRef, focusSlot, onOpen, onStartTo
           <Fragment key={s.slot}>
             {s.slot === todaySlot && (
               <TodayCallout state={state} task={state.today_task} onStart={onStartToday} onCatchUp={onCatchUp}
-                onReview={() => onOpen({ ...s, isTodaySlot: true })} amp={amp} slot={s.slot} />
+                onReview={() => onOpen({ ...s, isTodaySlot: true })} onOpenAgent={onOpenAgent} amp={amp} slot={s.slot} />
             )}
             <Stone
               ref={s.slot === focusSlot ? todayRef : undefined}

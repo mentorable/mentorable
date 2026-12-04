@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { formatDay } from "../../lib/quest.js";
+import { fetchTaskOutcome, formatDay } from "../../lib/quest.js";
+import { clearQuestTask, questTaskFor } from "../../lib/questLink.js";
 import Spinner from "../common/Spinner.jsx";
 import { FOCUS_CLASS, RADIUS, SURFACE } from "../ui/tokens.js";
 import { Button, Heading, INPUT_CLASS, SR_ONLY, Sheet, Tip, inputStyle } from "../ui/kit.jsx";
@@ -8,6 +9,7 @@ import {
   SANS, INK, MID, MUTED, LINE, AMBER,
   Chunky, ErrorLine, FLAME_GROWS_AT, Flame, GrowingFlame, useQuestColors,
 } from "./questUi.jsx";
+import { AgentTaskButton, crewName } from "./QuestPanels.jsx";
 
 function useCountUp(target, run) {
   const reduce = useReducedMotion();
@@ -190,7 +192,7 @@ function Resources({ slot, task, find, canSearch }) {
 
 export default function CheckInSheet({
   slot, stone, today, task, loading, loadError, onRetry, onSubmit, onAnswer, onFindResources, onClose,
-  draft = "", onDraft,
+  draft = "", onDraft, onOpenAgent, knownOutcome = null,
 }) {
   const c = useQuestColors();
   // The page keeps what was typed per day, so closing the sheet by a tap on
@@ -201,7 +203,10 @@ export default function CheckInSheet({
   const [error, setError] = useState(null);
   const [outcome, setOutcome] = useState(null);        // { checkin, result, state }
   const [answered, setAnswered] = useState(null);      // xp gained from the follow-up
+  const [filledFrom, setFilledFrom] = useState(null);  // the agent whose outcome filled the box
   const box = useRef(null);
+  const bodyRef = useRef(body);
+  bodyRef.current = body;
 
   const review = task?.status === "done" && !outcome;
   const catchUp = stone && stone.state === "missed";
@@ -210,6 +215,32 @@ export default function CheckInSheet({
     if (task && task.status !== "done" && !outcome) box.current?.focus();
   }, [task, outcome]);
 
+  // A task done with an agent: what happened there (built by the server from
+  // the agent's own rows) fills the box, but only while it is still empty, so
+  // nothing the student typed is ever replaced. The box stays usable while
+  // this loads, and a failure just leaves it as it was. Checking in is still
+  // the student's own tap. When the page already fetched it (opening the sheet
+  // on the way back from the agent), that answer is used instead of asking again.
+  const agentTask = task?.agent && task.status !== "done" ? task : null;
+  useEffect(() => {
+    if (!agentTask) return undefined;
+    let live = true;
+    const fill = (r) => {
+      const line = r?.outcome?.line;
+      if (!live || typeof line !== "string" || !line.trim() || bodyRef.current.trim()) return;
+      setBody(line);
+      onDraft?.(line);
+      setFilledFrom(crewName(r.outcome.agent || agentTask.agent));
+    };
+    if (knownOutcome?.line) fill({ outcome: knownOutcome });
+    else {
+      fetchTaskOutcome(slot)
+        .then(fill)
+        .catch(() => { /* no pre-fill; the check-in works as always */ });
+    }
+    return () => { live = false; };
+  }, [agentTask?.id, slot]); // once per task, not on every keystroke
+
   const submit = async () => {
     const text = body.trim();
     if (!text || busy) return;
@@ -217,6 +248,10 @@ export default function CheckInSheet({
     try {
       setOutcome(await onSubmit(slot, text));
       onDraft?.("");
+      // The agent page's "this is today's task" link has done its job, when
+      // it was this task's (checking in another day leaves it alone).
+      const kept = task?.agent ? questTaskFor(task.agent) : null;
+      if (kept && String(kept.id) === String(task.id)) clearQuestTask();
     } catch (e) {
       setError(e.message || "That did not go through. Try again.");
     } finally {
@@ -305,17 +340,27 @@ export default function CheckInSheet({
 
           {!review && !outcome && (
             <>
+              {/* The agent this task was meant for, one tap away; the check-in
+                  below stays the way to finish the day. */}
+              <AgentTaskButton task={task} onOpen={onOpenAgent} full style={{ marginBottom: 16 }} />
               <label htmlFor="quest-checkin" style={{ display: "block", fontFamily: SANS, fontWeight: 700,
                 fontSize: "1rem", color: INK, marginBottom: 8 }}>
                 What did you do? Any result?
               </label>
               <textarea
                 id="quest-checkin" ref={box} rows={3} value={body} maxLength={1000}
+                aria-describedby={filledFrom && body.trim() ? "quest-checkin-filled" : undefined}
                 onChange={(e) => { setBody(e.target.value); onDraft?.(e.target.value); }}
                 onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(); }}
                 placeholder="One or two lines is plenty."
                 className={INPUT_CLASS} style={{ ...inputStyle, resize: "vertical", minHeight: 88 }}
               />
+              {filledFrom && body.trim() && (
+                <p id="quest-checkin-filled" role="status"
+                  style={{ margin: "6px 0 0", fontFamily: SANS, fontSize: "0.9rem", fontWeight: 600, color: MUTED, lineHeight: 1.5 }}>
+                  Filled in from {filledFrom}. Add anything you want before checking in.
+                </p>
+              )}
               <ErrorLine>{error}</ErrorLine>
               <div style={{ marginTop: 16 }}>
                 <Chunky full onClick={submit} disabled={!body.trim() || busy}>

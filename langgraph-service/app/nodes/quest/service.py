@@ -24,6 +24,9 @@ from typing import Optional
 
 from app.db.supabase import get_supabase
 from app.llm import ModelUnavailable
+from app.nodes.agents.registry import get_agent
+from app.nodes.agents.usage import bucket as agent_bucket
+from app.nodes.quest import crew
 from app.nodes.quest import schedule as S
 from app.nodes.quest import xp as X
 from app.nodes.quest.checkin import canned_reply, looks_thin, reply_to_checkin
@@ -53,7 +56,22 @@ BUDGETS = {
     # at most five turns, so this leaves room for restarts; when it runs out the
     # talk just ends and they go on to their pace.
     "talk":            ("total", 20),
+    # The advisor panel beside the map (Haiku). Spent by /chat when it is
+    # called with surface "quest"; /chat's own cap is not touched.
+    "panel":           ("day", 20),
 }
+
+# Which agent budget is the unit a crew task needs: one Beaker try, one Talon
+# find, one Quill review, one Poise mock. A task is offered only while the
+# student has one left, so the button never opens a page that cannot start.
+CREW_UNITS = {
+    "beaker": ("outreach", "try"),
+    "talon": ("finder", "find"),
+    "quill": ("essay", "review"),
+    "poise": ("interview", "mock"),
+}
+
+SWAP_REQUEST_MAX = 300
 
 # Memory in the daily loop: a few of their earlier words, and never a long wait.
 MEMORY_RECALL_LIMIT = 3
@@ -290,6 +308,108 @@ def _left(ctx: Ctx, kind: str) -> int:
     return max(0, limit - _int((row or {}).get("used"), 0))
 
 
+# The panel's allowance. /chat spends and refunds it, so these take only the
+# student: the day is theirs (profiles.timezone), like Quest's other daily
+# budgets, and no quest needs loading.
+
+def _day_ctx(user_id: str) -> Ctx:
+    tz = resolve_timezone(user_id, None)
+    return Ctx(user_id=user_id, tz=tz, today=S.local_today(tz, _now()))
+
+
+def spend_panel(user_id: str) -> bool:
+    """Take one panel message. False only when today's are spent. Raises when
+    the allowance cannot be read (main answers 503), so a database hiccup is
+    never told to the student as "that's all for today"."""
+    ctx = _day_ctx(user_id)
+    _, limit = BUDGETS["panel"]
+    res = _sb().rpc("quest_bump_usage", {
+        "p_user_id": ctx.user_id, "p_kind": "panel",
+        "p_bucket": _bucket(ctx, "panel"), "p_limit": limit,
+    }).execute()
+    return bool((res.data or {}).get("allowed"))
+
+
+def refund_panel(user_id: str) -> None:
+    """Give a panel message back after its reply failed. Never raises."""
+    try:
+        _refund(_day_ctx(user_id), "panel")
+    except Exception as exc:
+        logger.warning(f"[quest] panel refund failed for {user_id}: {exc}")
+
+
+def _panel_left(ctx: Ctx) -> int:
+    try:
+        return _left(ctx, "panel")
+    except Exception as exc:
+        # Unreadable: show nothing rather than a count that may be wrong.
+        logger.warning(f"[quest] panel allowance unreadable for {ctx.user_id}: {exc}")
+        return BUDGETS["panel"][1]
+
+
+def panel_left(user_id: str) -> int:
+    """Panel messages left today. The full allowance when it cannot be read."""
+    try:
+        return _panel_left(_day_ctx(user_id))
+    except Exception as exc:
+        logger.warning(f"[quest] panel allowance unreadable for {user_id}: {exc}")
+        return BUDGETS["panel"][1]
+
+
+def agent_units_left(user_id: str) -> dict[str, int | None]:
+    """Units left for each crew agent: Beaker's tries, Talon's finds, Quill's
+    reviews, Poise's mocks. An agent that is switched off has 0. Never
+    raises: a value that cannot be read is None, and None is never offered."""
+    out: dict[str, int | None] = {agent: None for agent in CREW_UNITS}
+    try:
+        rows = (_sb().from_("agent_usage").select("agent, kind, bucket, used").eq("user_id", user_id)
+                .in_("agent", [a for a, _ in CREW_UNITS.values()]).execute().data or [])
+    except Exception as exc:
+        logger.warning(f"[quest] agent units unreadable for {user_id}: {exc}")
+        return out
+    for crew_id, (agent, kind) in CREW_UNITS.items():
+        try:
+            spec = get_agent(agent)
+            period, limit = spec.budgets[kind]
+            key = agent_bucket(period)
+            used = sum(_int(r.get("used"), 0) for r in rows
+                       if r.get("agent") == agent and r.get("kind") == kind and r.get("bucket") == key)
+            out[crew_id] = max(0, limit - used) if spec.enabled else 0
+        except Exception as exc:
+            logger.warning(f"[quest] {crew_id} units unreadable for {user_id}: {exc}")
+    return out
+
+
+def _crew_agents(ctx: Ctx, slot: int, milestone: dict, units: Optional[dict]) -> list[str]:
+    """The agents today's task may be done with. Any error means none."""
+    if not units:
+        return []
+    try:
+        return crew.eligible_agents(quest=ctx.quest, slot=slot, prior_tasks=ctx.tasks,
+                                    milestone_id=milestone["id"], units_left=units)
+    except Exception as exc:
+        logger.warning(f"[quest] crew eligibility failed for {ctx.user_id}: {exc}")
+        return []
+
+
+def _kept_agent(task: dict, agents: list[str]) -> tuple[Optional[str], Optional[dict]]:
+    """(agent, brief) to save: only an agent code allowed today, with a brief
+    that still cleans. Anything else saves a plain task."""
+    agent = task.get("agent")
+    if agent not in (agents or ()):
+        return None, None
+    brief = crew.clean_brief(agent, task.get("agent_brief"))
+    return (agent, brief) if brief is not None else (None, None)
+
+
+async def _units_or_none(user_id: str) -> Optional[dict]:
+    try:
+        return await asyncio.to_thread(agent_units_left, user_id)
+    except Exception as exc:
+        logger.warning(f"[quest] agent units failed for {user_id}: {exc}")
+        return None
+
+
 # ── Payloads ──────────────────────────────────────────────────────────────────
 
 def _stats_payload(ctx: Ctx) -> dict:
@@ -319,7 +439,17 @@ def _task_payload(t: dict, c: Optional[dict]) -> dict:
         "status": t.get("status"), "checkin": _checkin_payload(c),
         # None: never searched. A list (possibly empty): what was found.
         "resources": t.get("resources"),
+        "agent": t.get("agent") if t.get("agent") in crew.CREW_AGENTS else None,
+        "agent_link": _agent_link(t),
     }
+
+
+def _agent_link(t: dict) -> Optional[str]:
+    """The path the task's "Do it with" button opens, or None for a plain task."""
+    agent, brief = t.get("agent"), t.get("agent_brief")
+    if agent not in crew.CREW_AGENTS or not isinstance(brief, dict):
+        return None
+    return crew.agent_link(agent, brief, str(t["id"])) or None
 
 
 def _checkin_line(c: dict) -> str:
@@ -445,6 +575,8 @@ def state_payload(ctx: Ctx) -> dict:
         "remaining": v["remaining"],
         "total": v["n"],
     })
+    if q["status"] in ("active", "paused"):
+        out["panel_left"] = _panel_left(ctx)
 
     if q["status"] == "completed":
         start, end = _date(q.get("start_date")), _date(q.get("ended_on"))
@@ -858,15 +990,19 @@ async def open_task(user_id: str, tz_hint: Optional[str], slot: int) -> dict:
         earlier = await recall(
             user_id, f"{q.get('title') or ''}. {milestone.get('title') or ''}: {milestone.get('description') or ''}",
             limit=MEMORY_RECALL_LIMIT, timeout=MEMORY_RECALL_TIMEOUT)
+        # Agents code allows today; a units read that fails just means none.
+        agents = _crew_agents(ctx, slot, milestone, await _units_or_none(user_id))
         task = await generate_task(
             quest=q, milestone=milestone, milestone_count=len(ctx.milestones),
             day_in_ms=slot - first + 1,
             prior_titles=[t["title"] for t in ctx.tasks if t.get("milestone_id") == milestone["id"]],
             recent=_recent_checkins(ctx), grade=_grade(user_id),
             catch_up=stone["state"] == "missed", earlier=prompt_lines(earlier),
+            agents=agents,
         )
     else:
-        task = fallback_task(milestone, minutes)
+        task, agents = fallback_task(milestone, minutes), []
+    agent, brief = _kept_agent(task, agents)
 
     # ignore_duplicates + UNIQUE (quest_id, slot): if a second tab got here
     # first, keep its task rather than overwriting it.
@@ -874,6 +1010,7 @@ async def open_task(user_id: str, tz_hint: Optional[str], slot: int) -> dict:
         "user_id": user_id, "quest_id": q["id"], "milestone_id": milestone["id"], "slot": slot,
         "title": task["title"], "detail": task["detail"], "est_minutes": task["est_minutes"],
         "fallback": task["fallback"],
+        "agent": agent, "agent_brief": brief,
     }, on_conflict="quest_id,slot", ignore_duplicates=True).execute()
     saved = _first(
         _sb().from_("quest_tasks").select("*").eq("quest_id", q["id"]).eq("user_id", user_id)
@@ -928,22 +1065,74 @@ async def find_task_resources(user_id: str, tz_hint: Optional[str], slot: int) -
             raise QuestError(502, "resources_unavailable", "Could not look up resources right now. Try again in a bit.")
 
         # Only the first search for a task is kept; a second tab loses here and
-        # gets the winner's links.
+        # gets the winner's links. The title it searched for must still be the
+        # task's: the panel can swap a task while this runs, and links found
+        # for the old one must never land on the new one (a swap always
+        # changes the title).
         def save():
             return _sb().from_("quest_tasks").update({"resources": found, "resources_at": _iso_now()}) \
-                .eq("id", task["id"]).eq("user_id", user_id).is_("resources", "null").execute().data
+                .eq("id", task["id"]).eq("user_id", user_id).eq("title", task["title"]) \
+                .is_("resources", "null").execute().data
 
         saved = bool(await asyncio.to_thread(save))
         if not saved:
             row = _first(await asyncio.to_thread(
-                lambda: _sb().from_("quest_tasks").select("resources").eq("id", task["id"])
+                lambda: _sb().from_("quest_tasks").select("title, resources").eq("id", task["id"])
                 .eq("user_id", user_id).limit(1).execute().data or []))
+            if (row or {}).get("title") != task["title"]:
+                # Swapped meanwhile: the search is given back (finally, below).
+                raise QuestError(409, "task_changed",
+                                 "This task just changed, so those links no longer fit. Look again.")
             found = (row or {}).get("resources") or []
     finally:
         _RESOURCE_SEARCHES.discard(key)
         if not saved:
             _refund(ctx, "resources")
     return {"resources": found, "left": await asyncio.to_thread(_left, ctx, "resources")}
+
+
+def _agent_rows(user_id: str, agent: str, task_id: str) -> dict:
+    """The agent's rows started from this task, for crew.outcome_line. Only
+    the columns the line is built from are read: never an email body, essay
+    text, transcript or feedback. Every read is scoped by user_id."""
+    sb = _sb()
+    if agent == "beaker":
+        return {"contacts": sb.from_("outreach_contacts").select("name, organization, stage")
+                .eq("user_id", user_id).eq("quest_task_id", task_id).limit(20).execute().data or []}
+    if agent == "talon":
+        searches = (sb.from_("finder_searches").select("id, status, found_count")
+                    .eq("user_id", user_id).eq("quest_task_id", task_id).limit(10).execute().data or [])
+        ids = [r["id"] for r in searches if r.get("id")]
+        items = (sb.from_("finder_items").select("title, status").eq("user_id", user_id)
+                 .in_("search_id", ids).limit(40).execute().data or []) if ids else []
+        return {"searches": searches, "items": items}
+    if agent == "quill":
+        return {"essays": sb.from_("essays").select("title, word_count")
+                .eq("user_id", user_id).eq("quest_task_id", task_id).limit(10).execute().data or []}
+    if agent == "poise":
+        return {"mocks": sb.from_("interview_mocks").select("mode, status")
+                .eq("user_id", user_id).eq("quest_task_id", task_id).limit(10).execute().data or []}
+    return {}
+
+
+async def task_outcome(user_id: str, tz_hint: Optional[str], slot: int) -> dict:
+    """What happened with the agent a task was done with, as the line that
+    pre-fills its check-in. {"outcome": None} for a plain task or when nothing
+    has happened yet. Reads only; the check-in stays the student's to make."""
+    ctx = await asyncio.to_thread(load, user_id, tz_hint, with_checkins=False)
+    task = next((t for t in ctx.tasks if t["slot"] == slot), None) if ctx.quest else None
+    if not task:
+        raise QuestError(404, "no_task", "That task was not found.")
+    agent = task.get("agent")
+    if agent not in crew.CREW_AGENTS:
+        return {"outcome": None}
+    try:
+        rows = await asyncio.to_thread(_agent_rows, user_id, agent, task["id"])
+    except Exception as exc:
+        # Logged by type alone: these rows hold what students wrote and found.
+        logger.warning(f"[quest] {agent} rows unreadable for {user_id}: {type(exc).__name__}")
+        return {"outcome": None}
+    return {"outcome": crew.outcome_line(agent, rows)}
 
 
 async def check_in(user_id: str, tz_hint: Optional[str], slot: int, body_text) -> dict:
@@ -1225,6 +1414,10 @@ def brief_for_chat(user_id: str, tz_name: Optional[str]) -> Optional[dict]:
         "current_milestone": ctx.milestones[current]["title"] if current is not None else None,
         "today_state": v["today_state"],
         "today_task": today_task["title"] if today_task else None,
+        "today_task_detail": (today_task.get("detail") or "") if today_task else None,
+        "today_task_agent": (today_task.get("agent") if today_task and today_task.get("agent") in crew.CREW_AGENTS
+                             else None),
+        "today_task_done": bool(today_task and today_task.get("status") == "done"),
         "backlog": len(v["owed"]),
         "streak": streak,
         "projected_finish": _iso(v["projected_finish"]),
@@ -1235,6 +1428,131 @@ def brief_for_chat(user_id: str, tz_name: Optional[str]) -> Optional[dict]:
             for r in _recent_checkins(ctx, 5)
         ],
     }
+
+
+NO_OPEN_TASK = "There is no open task to change right now."
+TASK_ALREADY_DONE = "Today's task is already checked in, so it stays as it is."
+SWAPS_SPENT = "Today's task has been changed as many times as a day allows."
+SWAP_FAILED = "Could not come up with a different task right now. Try again in a moment."
+RESOURCES_BUSY = "Still looking up resources for this task. Try again in a moment."
+
+
+def _task_to_swap(ctx: Ctx) -> tuple[Optional[dict], Optional[str]]:
+    """(the task the panel may change, or the refusal). Today's task while it
+    is open. Today's task checked in is refused outright: "make that shorter"
+    after a check-in is about today, never a licence to rewrite another day.
+    Only when today has no task open for another reason (not opened yet, a
+    rest day) is the earliest missed day's open task changed instead, and the
+    caller says it was an earlier day."""
+    q, v = ctx.quest, ctx.view
+    if not q or q["status"] != "active" or not v:
+        return None, NO_OPEN_TASK
+    by_slot = {t["slot"]: t for t in ctx.tasks}
+
+    def open_and_doable(slot) -> Optional[dict]:
+        t = by_slot.get(slot)
+        if t and t.get("status") == "open" and 1 <= slot <= v["n"] and v["stones"][slot - 1]["doable"]:
+            return t
+        return None
+
+    today = by_slot.get(v["today_slot"]) if v["today_slot"] else None
+    if today and today.get("status") == "done":
+        return None, TASK_ALREADY_DONE
+    found = open_and_doable(v["today_slot"]) if today else None
+    if found is None:
+        found = next((t for t in (open_and_doable(s) for s in v["owed"]) if t), None)
+    if found is not None:
+        return found, None
+    return None, NO_OPEN_TASK
+
+
+async def swap_task_from_chat(user_id: str, tz_name: Optional[str], request: str) -> dict:
+    """The panel's change_today_task: replace an open task with one that fits
+    what the student asked for. Never raises; a refusal is
+    {"success": False, "error": ...}.
+
+    Everything that can refuse does so before the task budget is spent. After
+    that the unit is given back, once, unless a new task was written. The write
+    lands only on a task that is still open, so one checked in meanwhile is
+    never overwritten. Nothing here completes a task or touches XP or the streak.
+    """
+    hint = " ".join(str(request or "").split())[:SWAP_REQUEST_MAX] or "Something different."
+    try:
+        ctx = await asyncio.to_thread(load, user_id, None, tz=tz_name)
+    except Exception as exc:
+        logger.warning(f"[quest] swap could not load the quest for {user_id}: {exc}")
+        return {"success": False, "error": SWAP_FAILED}
+    task, refusal = _task_to_swap(ctx)
+    if refusal:
+        return {"success": False, "error": refusal}
+    if (user_id, task["id"]) in _RESOURCE_SEARCHES:
+        # A search in flight would save the old task's links onto the new one.
+        return {"success": False, "error": RESOURCES_BUSY}
+    if not await asyncio.to_thread(_spend, ctx, "task"):
+        return {"success": False, "error": SWAPS_SPENT}
+
+    written = False
+    slot = task["slot"]
+    try:
+        v = ctx.view
+        stone = v["stones"][slot - 1]
+        index = stone["milestone"]
+        milestone = ctx.milestones[index]
+        first, _ = v["bounds"][index]
+        q = ctx.quest
+        earlier = await recall(
+            user_id, f"{q.get('title') or ''}. {milestone.get('title') or ''}: {hint}",
+            limit=MEMORY_RECALL_LIMIT, timeout=MEMORY_RECALL_TIMEOUT)
+        agents = _crew_agents(ctx, slot, milestone, await _units_or_none(user_id))
+        new = await generate_task(
+            quest=q, milestone=milestone, milestone_count=len(ctx.milestones),
+            day_in_ms=slot - first + 1,
+            prior_titles=[t["title"] for t in ctx.tasks if t.get("milestone_id") == milestone["id"]],
+            recent=_recent_checkins(ctx), grade=await asyncio.to_thread(_grade, user_id),
+            catch_up=stone["state"] == "missed", earlier=prompt_lines(earlier),
+            agents=agents, swap_hint=hint, replacing=task["title"],
+        )
+        # The fallback means the model gave nothing usable, and the same title
+        # back is not a change: either way the student keeps what they had.
+        if new.get("fallback") or new["title"].strip().lower() == str(task["title"]).strip().lower():
+            return {"success": False, "error": SWAP_FAILED}
+        agent, brief = _kept_agent(new, agents)
+        values = {
+            "title": new["title"], "detail": new["detail"], "est_minutes": new["est_minutes"],
+            "fallback": False, "agent": agent, "agent_brief": brief,
+            "resources": None, "resources_at": None,
+            "swapped_at": _iso_now(), "updated_at": _iso_now(),
+        }
+
+        # Checked again at write time: a search the student started while the
+        # model was writing would otherwise run on for the old task. (Its own
+        # save also matches on the old title, so links can never land here.)
+        if (user_id, task["id"]) in _RESOURCE_SEARCHES:
+            return {"success": False, "error": RESOURCES_BUSY}
+
+        def save():
+            return _sb().from_("quest_tasks").update(values).eq("id", task["id"]).eq("user_id", user_id) \
+                .eq("status", "open").execute().data
+
+        written = bool(await asyncio.to_thread(save))
+        if not written:
+            return {"success": False, "error": TASK_ALREADY_DONE}
+    except Exception as exc:
+        logger.warning(f"[quest] swap failed for {user_id}: {exc}")
+        return {"success": False, "error": SWAP_FAILED}
+    finally:
+        if not written:
+            # Off the event loop, like every other read and write here.
+            await asyncio.to_thread(_refund, ctx, "task")
+    if slot == ctx.view["today_slot"]:
+        return {"success": True, "kind": "quest", "title": new["title"], "changed": ["today's task"], "slot": slot}
+    # Today had no open task (not opened yet, or a rest day), so the earliest
+    # missed day's changed. Say so: never call it today's task.
+    day = stone.get("date")
+    return {"success": True, "kind": "quest", "title": new["title"], "changed": ["an earlier day's task"],
+            "slot": slot, "date": day,
+            "note": f"Today had no open task, so this changed the task for a missed day ({day}), not today's. "
+                    "Tell them which day changed."}
 
 
 def update_from_chat(user_id: str, tz_name: Optional[str], changes: dict) -> dict:

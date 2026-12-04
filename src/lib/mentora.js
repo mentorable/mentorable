@@ -11,7 +11,7 @@ function sanitizeInput(text) {
 // the frontend no longer constructs it. This must be set in every environment.
 const LANGGRAPH_CHAT_URL = import.meta.env.VITE_LANGGRAPH_CHAT_URL;
 
-export async function streamChatResponse({ history, onChunk, onDone, onEvent, nodeId, sessionId, model }) {
+export async function streamChatResponse({ history, onChunk, onDone, onEvent, nodeId, sessionId, model, surface }) {
   const anthropicMessages = history
     .filter((m) => m.content && m.content.trim())
     .map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: sanitizeInput(m.content) }));
@@ -36,7 +36,12 @@ export async function streamChatResponse({ history, onChunk, onDone, onEvent, no
   // backend keeps one memory note per conversation with it, and leaves this
   // conversation's own note out of the prompt while it is going.
   // model: a key from lib/chatModels.js; the backend falls back to its default.
-  const body = JSON.stringify({ messages: normalized, node_id: nodeId ?? null, session_id: sessionId ?? null, model: model ?? null });
+  // surface: "quest" from the Quest page's side panel (Haiku, the panel's own
+  // daily allowance, the quest first in the prompt); null is the Chat page.
+  const body = JSON.stringify({
+    messages: normalized, node_id: nodeId ?? null, session_id: sessionId ?? null, model: model ?? null,
+    surface: surface ?? null,
+  });
   const headers = { "Content-Type": "application/json", "Authorization": `Bearer ${session.access_token}` };
 
   const res = await withRetry(
@@ -46,7 +51,17 @@ export async function streamChatResponse({ history, onChunk, onDone, onEvent, no
 
   if (!res.ok) {
     let detail = res.statusText;
-    try { const j = await res.json(); detail = j.error || detail; } catch {}
+    let json = null;
+    try { json = await res.json(); detail = json.error || detail; } catch {}
+    // The panel's daily allowance is spent: a quiet line, not an error. Its
+    // message comes from the server, and Chat's own LIMIT_REACHED path below
+    // is unchanged.
+    const d = json?.detail;
+    if (res.status === 429 && (d?.error === "PANEL_LIMIT" || json?.error === "PANEL_LIMIT")) {
+      const err = new Error(d?.message || json?.message || "That's all the Quest chat for today. Come back tomorrow, or keep going in Chat.");
+      err.code = "PANEL_LIMIT";
+      throw err;
+    }
     throw new Error(`Chat request failed (${res.status}): ${detail}`);
   }
 

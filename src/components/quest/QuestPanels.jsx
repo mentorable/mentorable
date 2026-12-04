@@ -2,6 +2,8 @@ import { forwardRef, useEffect, useId, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { formatDay, relativeDay } from "../../lib/quest.js";
 import { Glyph } from "../ui/Icons.jsx";
+import Mascot from "../agents/Mascot.jsx";
+import { getAgent } from "../../lib/agents/registry.js";
 import { FOCUS_CLASS, RADIUS, SURFACE, TEXT } from "../ui/tokens.js";
 import { Button, ChoiceChips, FieldLabel, Heading, INPUT_CLASS, Notice, Sheet as Dialog, StampTile, Tip, inputStyle } from "../ui/kit.jsx";
 import {
@@ -15,6 +17,35 @@ export const MINUTE_OPTIONS = [
   { key: 30, value: 30, label: "30 min" },
   { key: 45, value: 45, label: "45 min" },
 ];
+
+// ─── Doing a task with an agent ───────────────────────────────────────────────
+
+/** The name a task's agent goes by ("beaker" is Beaker), or null. */
+export function crewName(agent) {
+  return agent ? getAgent(agent)?.name || null : null;
+}
+
+/** Only an in-app path: the link comes from the server, but a task's button
+ *  never leaves the app or opens another origin. */
+export function safeAgentLink(link) {
+  return typeof link === "string" && link.startsWith("/") && !link.startsWith("//") && !link.startsWith("/\\")
+    ? link : null;
+}
+
+/** "Do it with Beaker": opens the agent's page already filled in for this
+ *  task. Only there when the task has an agent and a link; the plain
+ *  check-in stays beside it, and the agent never checks in for the student. */
+export function AgentTaskButton({ task, onOpen, full, style }) {
+  const link = safeAgentLink(task?.agent_link);
+  const name = crewName(task?.agent);
+  if (!link || !name || !onOpen) return null;
+  return (
+    <Chunky full={full} onClick={() => onOpen(link)} style={{ paddingLeft: 12, ...style }}>
+      <Mascot agent={task.agent} size={28} animate={false} title="" />
+      Do it with {name}
+    </Chunky>
+  );
+}
 
 // ─── Top bar ──────────────────────────────────────────────────────────────────
 

@@ -83,7 +83,7 @@ def faked(monkeypatch):
     monkeypatch.setattr(graph_mod, "load_context", fake_load)
     monkeypatch.setattr(graph_mod, "build_prompt", fake_build)
     monkeypatch.setattr(advisor, "execute_chat_tool", fake_tool)
-    monkeypatch.setattr(advisor, "tools_for", lambda profile: [{"name": "view_portfolio"}])
+    monkeypatch.setattr(advisor, "tools_for", lambda profile, surface=None: [{"name": "view_portfolio"}])
     monkeypatch.setattr(advisor.posthog_client, "capture",
                         lambda event, distinct_id, properties: world.captured.append((event, properties)))
 

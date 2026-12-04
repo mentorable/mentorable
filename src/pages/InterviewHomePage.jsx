@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { requireUser } from "../lib/auth.js";
 import { agentsApi, interviewErrorMessage, needsSignIn } from "../lib/agentsApi.js";
+import { questTaskFor, rememberQuestTask } from "../lib/questLink.js";
 import { POISE_LINES } from "../lib/agents/registry.js";
 import { deleteMock, holdCall, listMocks } from "../lib/interview.js";
 import { loadCollegeList } from "../lib/collegeList.js";
@@ -12,6 +13,7 @@ import MarshScene, { PoiseLine } from "../components/agents/interview/MarshScene
 import MockList from "../components/agents/interview/MockList.jsx";
 import SetupSheet from "../components/agents/interview/SetupSheet.jsx";
 import { HandoffPanel } from "../components/agents/interview/CallStage.jsx";
+import QuestTaskBanner from "../components/quest/QuestTaskBanner.jsx";
 import {
   MOCKS_LIMIT, UNFINISHED, callPath, micCheck, reportPath, short, targetLine,
 } from "../components/agents/interview/interviewUi.js";
@@ -34,13 +36,18 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 // status call names them (live_ids), and the page asks the server to finish
 // each in turn, so a call that ran always ends up in the list. One that is
 // still being read says so, and the next visit tries again.
+//
+// Query: ?mode=&target=&role= fill the setup sheet (below), and
+// ?quest_task=<id> is a Quest task's "Do it with Poise" (kept in
+// src/lib/questLink.js, sent when a mock starts, and shown as the banner
+// back to Quest).
 
 // The real calls. The page takes them as one object so it can be driven with
 // made-up data when checking it by hand (see CollegeListPage).
 const REAL_API = {
   requireUser, listMocks, deleteMock, loadCollegeList, micCheck, holdCall,
   status: () => agentsApi.interviewStatus(),
-  start: (body) => agentsApi.interviewStart(body),
+  start: (body, opts) => agentsApi.interviewStart(body, opts),
   finish: (id) => agentsApi.interviewFinish(id),
 };
 
@@ -104,6 +111,9 @@ export default function InterviewHomePage({ navigate, api = REAL_API }) {
     if (mode !== "college" && mode !== "internship") return null;
     return { mode, target: searchParams.get("target") || "", role: mode === "internship" ? searchParams.get("role") || "" : "" };
   });
+  // Before the first render (and before the address is cleared below), so the
+  // banner and the start both see it.
+  useState(() => rememberQuestTask(searchParams, "poise"));
   const prefillOpened = useRef(false);
   const alive = useRef(true);
   const toastTimer = useRef(null);
@@ -277,7 +287,7 @@ export default function InterviewHomePage({ navigate, api = REAL_API }) {
     }
     let res = null;
     try {
-      res = await api.start(body);
+      res = await api.start(body, { questTaskId: questTaskFor("poise")?.id ?? null });
     } catch (e) {
       if (!alive.current) return;
       setStarting(false);
@@ -363,7 +373,11 @@ export default function InterviewHomePage({ navigate, api = REAL_API }) {
 
   return (
     <div data-sidebar-offset className="ui-page" style={pagePad}>
-      <div style={{ maxWidth: 1400, margin: "0 auto", width: "100%" }}>{scene}</div>
+      <div style={{ maxWidth: 1400, margin: "0 auto", width: "100%" }}>
+        {/* Came from a Quest task's "Do it with Poise": the way back to check in. */}
+        <QuestTaskBanner agent="poise" navigate={navigate} style={{ maxWidth: 760, marginBottom: 14 }} />
+        {scene}
+      </div>
 
       <div style={{ maxWidth: 1120, margin: "0 auto", width: "100%" }}>
         {handoff && (

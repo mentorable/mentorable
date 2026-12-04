@@ -61,6 +61,10 @@ export function warmBackend() {
   fetch(`${BASE}/health`, { mode: "no-cors" }).catch(() => {});
 }
 
+// Tasks carry `agent` (beaker | talon | quill | poise | null) and
+// `agent_link` (the in-app path its "Do it with" button opens, or null), and
+// the active quest's state carries `panel_left`, the side panel's messages
+// left today.
 export const questApi = {
   state:            ()             => call("/quest"),
   summary:          ()             => call("/quest/summary"),
@@ -82,6 +86,15 @@ export const questApi = {
   portfolioSave:    (id, fields)   => post(`/quest/${id}/portfolio-save`, fields),
   portfolioDismiss: (id)           => post(`/quest/${id}/portfolio-dismiss`),
 };
+
+/** What happened with the agent a task was done with (Beaker, Talon, Quill or
+ *  Poise), as `{ outcome }`: null when the task has no agent or nothing has
+ *  happened yet, else `{ agent, line, done }`. The line is built by the server
+ *  from the agent's own rows, never by a model, and only pre-fills the
+ *  check-in: the student still checks in themselves. */
+export async function fetchTaskOutcome(slot) {
+  return call(`/quest/tasks/${slot}/outcome`);
+}
 
 /** What the nav chip needs, derived from a full state so a check-in does not
  *  cost a second request. */

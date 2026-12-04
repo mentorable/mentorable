@@ -59,6 +59,7 @@ from app.nodes.agents.finder import research, rules
 from app.nodes.agents.outreach.research import Emit, progress_line
 from app.nodes.agents.outreach.service import AgentError
 from app.nodes.agents.registry import get_agent
+from app.nodes.quest import links
 from app.nodes.quest.common import clean_text, student_context
 from app.nodes.quest.schedule import valid_zone
 
@@ -520,13 +521,26 @@ async def _spend_find(user_id: str) -> None:
         raise AgentError(409, "no_searches", NO_SEARCHES)
 
 
-async def _new_search(user_id: str, brief: dict) -> dict:
-    """The ledger row for a find just spent, with the stored brief only. If it
-    cannot be written the find goes straight back: nothing was done with it."""
+async def _quest_task(user_id: str, body) -> Optional[str]:
+    """The request's quest_task_id when it names an open Talon task of this
+    student (app/nodes/quest/links.py), else None. A bad one is ignored, never
+    refused: the find runs exactly as it would without it."""
+    raw = body.get("quest_task_id") if isinstance(body, dict) else None
+    if not raw:
+        return None
+    return await asyncio.to_thread(links.valid_quest_task, user_id, raw, "talon")
+
+
+async def _new_search(user_id: str, brief: dict, quest_task: Optional[str] = None) -> dict:
+    """The ledger row for a find just spent, with the stored brief only, and
+    the Quest task it was started from when there is one (so the Quest page can
+    pre-fill the check-in). If it cannot be written the find goes straight
+    back: nothing was done with it."""
     def insert():
         return _first(_sb().from_("finder_searches").insert({
             "user_id": user_id, "lane": brief["lane"], "status": "running", "brief": _stored(brief),
             "updated_at": _iso_now(),
+            **({"quest_task_id": quest_task} if quest_task else {}),
         }).execute().data or [])
     try:
         row = await asyncio.to_thread(insert)
@@ -739,10 +753,11 @@ async def find(user_id: str, body: dict, emit: Emit) -> dict:
     search; gives the find back when nothing reached the board."""
     _require_enabled()
     brief = _brief(body)
+    quest_task = await _quest_task(user_id, body)
     with _busy(user_id):
         await _sweep(user_id)
         await _spend_find(user_id)
-        search = await _new_search(user_id, brief)
+        search = await _new_search(user_id, brief, quest_task)
         return await _search_and_save(user_id, search, brief, emit)
 
 

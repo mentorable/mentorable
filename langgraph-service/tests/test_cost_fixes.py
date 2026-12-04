@@ -318,7 +318,7 @@ def chat_app(monkeypatch):
     monkeypatch.setattr(advisor, "_anthropic", NS(messages=NS(stream=stream)))
     monkeypatch.setattr(main, "spawn", spawn)
     monkeypatch.setattr(advisor, "execute_chat_tool", run_tool)
-    monkeypatch.setattr(advisor, "tools_for", lambda profile: [{"name": "view_portfolio"}])
+    monkeypatch.setattr(advisor, "tools_for", lambda profile, surface=None: [{"name": "view_portfolio"}])
     monkeypatch.setattr(costs, "_queue", lambda row: None)
     main.app.dependency_overrides[verify_jwt] = lambda: "u1"
     world.client = TestClient(main.app)

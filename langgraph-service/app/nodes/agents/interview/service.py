@@ -100,6 +100,7 @@ from app.nodes.agents.interview.feedback import progress_line, write_feedback
 from app.nodes.agents.names import research_record
 from app.nodes.agents.outreach.service import AgentError
 from app.nodes.agents.registry import get_agent
+from app.nodes.quest import links
 from app.nodes.quest.common import student_context
 
 logger = logging.getLogger(__name__)
@@ -512,6 +513,17 @@ def _record_text(user_id: str) -> str:
     return research_record(str(text or ""))
 
 
+async def _quest_task(user_id: str, body) -> Optional[str]:
+    """The request's quest_task_id when it names an open Poise task of this
+    student (app/nodes/quest/links.py), else None. A bad one is ignored, never
+    refused. Only the link is stored: the Quest page reads that a mock was
+    done, never what was said in it."""
+    raw = body.get("quest_task_id") if isinstance(body, dict) else None
+    if not raw:
+        return None
+    return await asyncio.to_thread(links.valid_quest_task, user_id, raw, "poise")
+
+
 async def start_mock(user_id: str, body) -> dict:
     """Spend a mock and open the voice line. Everything that can refuse comes
     before the spend, in this order: the body (400), the voice line being set
@@ -523,6 +535,7 @@ async def start_mock(user_id: str, body) -> dict:
     fields = _start_fields(body)
     if not elevenlabs.is_configured():
         raise AgentError(503, "not_configured", NOT_CONFIGURED)
+    quest_task = await _quest_task(user_id, body)
     with _busy(user_id, "start"):
         if await asyncio.to_thread(_under_way, user_id):
             raise AgentError(409, "busy", BUSY)
@@ -530,7 +543,7 @@ async def start_mock(user_id: str, body) -> dict:
         if counted is None:
             raise AgentError(429, "no_mocks", NO_MOCKS.format(limit=_limit("mock")))
         try:
-            return await _open_line(user_id, fields)
+            return await _open_line(user_id, fields, quest_task)
         except AgentError:
             raise                               # _open_line's own endings refund before they raise
         except Exception as exc:
@@ -540,10 +553,11 @@ async def start_mock(user_id: str, body) -> dict:
             raise AgentError(500, "server_error", f"{SERVER_ERROR} {GAVE_BACK if refunded else KEPT}")
 
 
-async def _open_line(user_id: str, fields: dict) -> dict:
+async def _open_line(user_id: str, fields: dict, quest_task: Optional[str] = None) -> dict:
     """Everything a spent mock does before the call: the prompt, the signed
     URL, the row. Spent from the first line: it ends with a live row, or in
-    one of the two outright refunds."""
+    one of the two outright refunds. quest_task (already checked) goes on the
+    row when the mock was started from a day's Quest task."""
     started = time.monotonic()
     record_text = await asyncio.to_thread(_record_text, user_id)
     prompt = prompts.interviewer_prompt(fields["mode"], fields["target"], fields["role"], fields["details"],
@@ -570,6 +584,7 @@ async def _open_line(user_id: str, fields: dict) -> dict:
     row = await asyncio.to_thread(_insert_mock, user_id, {
         "id": mock_id, **fields, "status": "live", "conversation_id": conversation_id,
         "started_at": now, "updated_at": now,
+        **({"quest_task_id": quest_task} if quest_task else {}),
     })
     if not row:
         refunded = await asyncio.to_thread(_refund_outright, user_id)

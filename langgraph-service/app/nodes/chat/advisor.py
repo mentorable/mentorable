@@ -27,7 +27,9 @@ from app import llm
 from app.llm import _anthropic
 from app.models import CHAT_DEFAULT, CHAT_MODELS
 from app.nodes.chat.handoff import HANDOFFS, one_per_reply
-from app.nodes.chat.tools import QUEST_WRITE_TOOLS, TOOL_VERB, WRITE_TOOLS, execute_chat_tool, tools_for
+from app.nodes.chat.tools import (
+    PANEL_ONLY_TOOLS, QUEST_WRITE_TOOLS, TOOL_VERB, WRITE_TOOLS, execute_chat_tool, tools_for,
+)
 from app.posthog_client import posthog_client
 from app.state import StudentState
 
@@ -174,8 +176,9 @@ async def _claude_call(state: StudentState, pick: dict, writer) -> StudentState:
         {"type": "text", "text": state.get("_system_shared") or "", "cache_control": _CACHE},
         {"type": "text", "text": state.get("_system_student") or "", "cache_control": _CACHE},
     ]
-    # recall_memory is only offered while the student has memory on.
-    chat_tools = tools_for(state.get("profile") or {})
+    # recall_memory is only offered while the student has memory on, and
+    # change_today_task only in the Quest page's side panel.
+    chat_tools = tools_for(state.get("profile") or {}, surface=state.get("surface"))
     messages = list(state.get("messages") or [])
     strip_before = state.get("_strip_thinking_before")
     default = CHAT_MODELS[CHAT_DEFAULT]
@@ -233,7 +236,7 @@ async def _openai_call(state: StudentState, pick: dict, writer) -> StudentState:
     model, effort = pick["model"], pick["effort"]
     system = (state.get("_system_shared") or "") + "\n\n" + (state.get("_system_student") or "")
     messages = [{"role": "system", "content": system}] + _to_openai(state.get("messages") or [])
-    params = {"model": model, "messages": messages, "tools": _openai_tools(tools_for(state.get("profile") or {})),
+    params = {"model": model, "messages": messages, "tools": _openai_tools(tools_for(state.get("profile") or {}, surface=state.get("surface"))),
               "stream": True, "stream_options": {"include_usage": True},
               "max_completion_tokens": CHAT_MAX_TOKENS_OPENAI}
     if state.get("rounds", 0) >= MAX_TOOL_ROUNDS:
@@ -313,14 +316,21 @@ async def tools(state: StudentState) -> StudentState:
         if block.get("_bad_args"):
             result = {"success": False, "error": "The tool arguments were not valid JSON."}
         else:
-            result = await run_tool(user_id, block["name"], dict(block.get("input") or {}), writer)
+            result = await run_tool(user_id, block["name"], dict(block.get("input") or {}), writer,
+                                    surface=state.get("surface"))
         results.append({"type": "tool_result", "tool_use_id": block["id"], "content": json.dumps(result)})
     return {"messages": [{"role": "user", "content": results}], "rounds": state.get("rounds", 0) + 1}
 
 
-async def run_tool(user_id: str, name: str, args: dict, writer) -> dict:
+async def run_tool(user_id: str, name: str, args: dict, writer, *, surface: str | None) -> dict:
     """Run one chat tool, and tell the page about a write. A hand-off only runs
-    in its own graph node; one that reaches here is past the per-reply cap."""
+    in its own graph node; one that reaches here is past the per-reply cap.
+
+    `surface` is the request's (state["surface"]): both the tools node and the
+    hand-off node pass it, so this is the one guard on the panel-only tools."""
+    if name in PANEL_ONLY_TOOLS and surface != "quest":
+        # Never offered outside the Quest panel, so never run there either.
+        return {"success": False, "error": f"Unknown tool: {name}"}
     if name in HANDOFFS:
         return one_per_reply()
     result = await execute_chat_tool(user_id, name, args)

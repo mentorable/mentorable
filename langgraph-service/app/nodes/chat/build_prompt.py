@@ -591,6 +591,55 @@ def _quest_section(quest: dict | None) -> str | None:
     return "## Their Quest\n" + "\n".join(lines)
 
 
+# The agents a Quest task can be "done with" (app/nodes/quest/crew.py), by name.
+CREW_NAMES = {"beaker": "Beaker", "talon": "Talon", "quill": "Quill", "poise": "Poise"}
+
+
+def _panel_task_line(quest: dict | None) -> str:
+    """Today's task as the panel section shows it: title, whether it is an
+    agent's task, its detail, and whether it is done."""
+    if not quest or quest.get("status") not in ("active", "paused"):
+        return "- They have no active quest right now. If they want one, they can start it on this page."
+    paused = " Their quest is paused." if quest.get("status") == "paused" else ""
+    title = _one_line(quest.get("today_task"), 160)
+    if not title:
+        state = quest.get("today_state")
+        if state == "rest":
+            return "- Today is a rest day." + paused
+        if state == "blocked":
+            return "- Today's task is locked until they catch up on the milestone before it." + paused
+        return "- Today's task: not opened yet." + paused
+    agent = CREW_NAMES.get(quest.get("today_task_agent") or "")
+    kind = f"a {agent} task: its button opens {agent} set up for it" if agent else "a plain task"
+    detail = _one_line(quest.get("today_task_detail"), 600)
+    done = ("Done: they already checked in on it." if quest.get("today_task_done") or quest.get("today_state") == "done"
+            else "Not done yet.")
+    return f"- Today's task: **{title}** ({kind})." + (f" {detail}" if detail else "") + f" {done}" + paused
+
+
+def _one_line(value, limit: int) -> str:
+    """Task text (written by the Quest task model) as one line, capped."""
+    return " ".join(str(value or "").split())[:limit].rstrip()
+
+
+def _panel_section(quest: dict | None) -> str:
+    """The Quest page's side panel (surface "quest"): the quest first. Placed
+    at the very end of the student block, so the shared block and everything
+    before it read the same as in the Chat page."""
+    return "\n".join([
+        "## Right now: the Quest page",
+        "They are talking to you from the side panel of their Quest page, so their quest comes first.",
+        _panel_task_line(quest),
+        "- Help them do today's step: what done looks like, the first move, how to get unstuck.",
+        "- `change_today_task` replaces today's open task with one that fits what they ask (shorter, different, "
+        "or with or without an agent). Use it when they ask or clearly agree. It cannot mark anything done.",
+        "- Check-ins, XP and the streak are theirs: they check in on the page. If they ask you to mark it done, "
+        "say so plainly.",
+        "- For big questions (their college list, an essay, their whole application), answer briefly and say the "
+        "Chat page is the place to go deeper.",
+    ])
+
+
 ADVISING_RULES = """
 ## How to advise
 
@@ -733,11 +782,13 @@ def _earlier_notes(profile: dict, chat_id) -> list[str]:
     return notes[-10:]
 
 
-def build_system_blocks(profile: dict, data: dict, chat_id=None) -> tuple[str, str]:
+def build_system_blocks(profile: dict, data: dict, chat_id=None, surface=None) -> tuple[str, str]:
     """(shared, student): the advisor's system prompt in two blocks. The shared
     one holds who it is and every rule; the student's holds their record,
     their agents, their Quest, notes from earlier chats and their own
-    instructions, in that order, with their own instructions last."""
+    instructions, in that order, with their own instructions last. From the
+    Quest page's side panel (surface "quest") one more section closes the
+    student's block; nothing before it changes."""
     shared = [SHARED_INTRO, ADVISING_RULES.strip(), PORTFOLIO_CAPABILITY.strip()]
     if memory_available(profile):
         shared.append(MEMORY_CAPABILITY.strip())
@@ -785,12 +836,18 @@ def build_system_blocks(profile: dict, data: dict, chat_id=None) -> tuple[str, s
             f"{custom}"
         )
 
+    # Last of all, after even their own instructions: it is about where they
+    # are talking from, not who they are, and anything placed earlier would
+    # change the prompt's front for the Chat page too.
+    if surface == "quest":
+        parts.append(_panel_section(data.get("quest")))
+
     return "\n\n".join(shared).strip(), "\n\n".join(parts).strip()
 
 
-def build_system_prompt(profile: dict, data: dict, chat_id=None) -> str:
+def build_system_prompt(profile: dict, data: dict, chat_id=None, surface=None) -> str:
     """Both blocks as one text (for tests and scripts that read the prompt)."""
-    return "\n\n".join(build_system_blocks(profile, data, chat_id))
+    return "\n\n".join(build_system_blocks(profile, data, chat_id, surface))
 
 
 async def build_prompt(state: StudentState) -> StudentState:
@@ -811,7 +868,7 @@ async def build_prompt(state: StudentState) -> StudentState:
         "essay_reviews_left": state.get("_essay_reviews_left"),
         "interviews": state.get("_interviews", []),
     }
-    shared, student = build_system_blocks(profile, data, state.get("chat_id"))
+    shared, student = build_system_blocks(profile, data, state.get("chat_id"), state.get("surface"))
     # Only the keys it sets: messages has an appending reducer.
     return {"_system_shared": shared, "_system_student": student,
             "_system_prompt": shared + "\n\n" + student}

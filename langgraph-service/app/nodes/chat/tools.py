@@ -26,6 +26,11 @@ student's daily-streak project, but there is deliberately no tool that completes
 a task, awards XP or touches the streak. Those only move when the student checks
 in on the Quest page, so "just mark today done" is not something the model can
 be talked into.
+
+change_today_task is offered only in the Quest page's side panel (tools_for
+with surface "quest"). It replaces today's open task with a new one that fits
+what the student asked for; it refuses a task already checked in, and like
+the others it cannot complete anything.
 """
 import asyncio
 import inspect
@@ -33,6 +38,7 @@ import logging
 from datetime import datetime, timezone
 
 from app.db.supabase import get_supabase
+from app.nodes.quest import service as quest_service
 from app.nodes.quest.service import brief_for_chat, retire_from_chat, update_from_chat
 from app.nodes.recall.retrieve import recall, tool_payload
 from app.nodes.recall.store import memory_available
@@ -383,6 +389,32 @@ CHAT_TOOLS = [
 ]
 
 
+# Only in the Quest page's side panel (tools_for with surface "quest").
+CHANGE_TODAY_TASK = {
+    "name": "change_today_task",
+    "description": (
+        "Replace today's open Quest task with a new one that fits what the student asks for: shorter, "
+        "different, something they can do on their phone, with or without an agent. Call it only when they "
+        "ask for a change or clearly agree to one you offered. It cannot mark a task done, award XP or "
+        "touch the streak, and it refuses a task they already checked in. When today's task is not opened "
+        "yet or today is a rest day, it changes the earliest missed day's task instead and its result says "
+        "which day: tell them."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "request": {"type": "string",
+                        "description": "What they want instead, in their words, at most 300 characters."},
+        },
+        "required": ["request"],
+    },
+}
+
+CHANGE_REQUEST_MAX = 300
+# The tools only the Quest panel is offered (and the tools node only runs there).
+PANEL_ONLY_TOOLS = {"change_today_task"}
+
+
 # ── Handlers ─────────────────────────────────────────────────────────────────
 
 def _now():
@@ -550,6 +582,20 @@ async def _recall_memory(user_id: str, args: dict) -> dict:
             "note": "Their own words, possibly out of date. Quote briefly and say roughly when."}
 
 
+async def _change_today_task(user_id: str, args: dict) -> dict:
+    """The panel's task swap. The service picks the task, spends the daily
+    task budget and refuses a done one; the time zone is the stored one (None
+    here, as for the other Quest tools)."""
+    request = " ".join(str(args.get("request") or "").split())[:CHANGE_REQUEST_MAX]
+    if not request:
+        return {"success": False, "error": "Say what today's task should be like instead."}
+    try:
+        return await quest_service.swap_task_from_chat(user_id, None, request)
+    except Exception as exc:
+        logger.warning(f"[change_today_task] failed for {user_id}: {type(exc).__name__}")
+        return {"success": False, "error": "Today's task could not be changed right now. Try again in a moment."}
+
+
 def _retire_quest(user_id: str, args: dict) -> dict:
     result = retire_from_chat(user_id, None)
     if result.get("success"):
@@ -567,20 +613,26 @@ _HANDLERS = {
     "update_quest":          _update_quest,
     "retire_quest":          _retire_quest,
     "recall_memory":         _recall_memory,
+    "change_today_task":     _change_today_task,
 }
 
 
-def tools_for(profile: dict) -> list[dict]:
+def tools_for(profile: dict, surface: str | None = None) -> list[dict]:
     """The chat tools for this student: all of them, minus recall_memory when
     memory is off or unavailable, plus the hand-offs to other agents
-    (app/nodes/chat/handoff.py), which the graph routes to their own node."""
+    (app/nodes/chat/handoff.py), which the graph routes to their own node.
+    In the Quest page's side panel (surface "quest") change_today_task too,
+    after everything else so the list the Chat page sends never changes."""
     from app.nodes.chat.handoff import handoff_tools
     tools = CHAT_TOOLS if memory_available(profile) else [t for t in CHAT_TOOLS if t["name"] != "recall_memory"]
-    return tools + handoff_tools()
+    tools = tools + handoff_tools()
+    if surface == "quest":
+        tools = tools + [CHANGE_TODAY_TASK]
+    return tools
 
 # Which tools changed something the student should see a confirmation for.
 WRITE_TOOLS = {"add_portfolio_item", "update_portfolio_item", "delete_portfolio_item", "update_gpa"}
-QUEST_WRITE_TOOLS = {"update_quest", "retire_quest"}
+QUEST_WRITE_TOOLS = {"update_quest", "retire_quest", "change_today_task"}
 
 TOOL_VERB = {
     "add_portfolio_item":    "Added",
@@ -589,6 +641,7 @@ TOOL_VERB = {
     "update_gpa":            "Updated",
     "update_quest":          "Updated",
     "retire_quest":          "Retired",
+    "change_today_task":     "Changed",
 }
 
 

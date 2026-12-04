@@ -59,6 +59,10 @@ class StudentState(TypedDict, total=False):
     user_id: str
     node_id: Optional[str]  # set when a chat conversation is scoped to one roadmap node
     chat_id: Optional[str]  # the chat_sessions row this conversation is saved in, when the page sends it
+    # Where the student is talking from: "quest" for the Quest page's side
+    # panel (its own section at the end of the prompt, and change_today_task),
+    # None for the Chat page. Declared, or LangGraph drops it between nodes.
+    surface: Optional[str]
 
     # ── Profile (loaded from Supabase on each request) ────────────────────────
     profile: ProfileSnapshot

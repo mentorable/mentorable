@@ -212,6 +212,24 @@ async function interviewStream(path, onEvent, opts) {
   throw new AgentApiError(0, "stream_lost", POISE_LOST);
 }
 
+// The five create calls (Beaker's shortlist and draft, Talon's find, Quill's
+// new essay, Poise's new mock) say which Quest task they were started from,
+// as `quest_task_id` (null when none; src/lib/questLink.js holds it). The
+// backend keeps it only when it names the student's own open task with that
+// agent, and ignores it otherwise. Each takes it as `questTaskId` in its
+// options, so every existing call works unchanged.
+const withQuestTask = (body, questTaskId) => ({
+  ...(body || {}),
+  quest_task_id: typeof questTaskId === "string" && questTaskId ? questTaskId : null,
+});
+
+/** A streamed create call: the Quest task goes in the body, the rest of the
+ *  options (the abort signal) to the stream. */
+function streamCreate(path, body, onEvent, opts) {
+  const { questTaskId, ...rest } = opts || {};
+  return stream(path, withQuestTask(body, questTaskId), onEvent, rest);
+}
+
 export const agentsApi = {
   /** Tries, today's sends, the per-card limits, Gmail, and any open try. */
   status:           ()                 => call("/agents/outreach/status"),
@@ -221,10 +239,12 @@ export const agentsApi = {
   googleDisconnect: ()                 => post("/agents/google/disconnect"),
   /** Saves the connection Google just granted, as the signed-in student. */
   googleFinish:     (code)             => post("/agents/google/finish", { code }),
-  /** SSE. Resolves to {type: "shortlist"} or {type: "error"}. */
-  shortlist:        (body, onEvent, opts) => stream("/agents/outreach/shortlist", body, onEvent, opts),
-  /** SSE. Resolves to {type: "draft" | "question" | "ambiguous" | "error"}. */
-  draft:            (body, onEvent, opts) => stream("/agents/outreach/draft", body, onEvent, opts),
+  /** SSE. Resolves to {type: "shortlist"} or {type: "error"}. `opts`:
+   *  { signal, questTaskId }. */
+  shortlist:        (body, onEvent, opts) => streamCreate("/agents/outreach/shortlist", body, onEvent, opts),
+  /** SSE. Resolves to {type: "draft" | "question" | "ambiguous" | "error"}.
+   *  `opts`: { signal, questTaskId }. */
+  draft:            (body, onEvent, opts) => streamCreate("/agents/outreach/draft", body, onEvent, opts),
   rewrite:          (id, body)         => post(`/agents/outreach/contacts/${encodeURIComponent(id)}/rewrite`, body),
   followup:         (id)               => post(`/agents/outreach/contacts/${encodeURIComponent(id)}/followup`),
   send:             (id, body)         => post(`/agents/outreach/contacts/${encodeURIComponent(id)}/send`, body),
@@ -232,8 +252,9 @@ export const agentsApi = {
   // Talon, the opportunity finder.
   /** Finds, searches and rechecks left, the limits, the prefill, and any open find. */
   finderStatus:     ()                 => call("/agents/finder/status"),
-  /** SSE. Resolves to {type: "results"} or {type: "error"}. */
-  finderFind:       (body, onEvent, opts) => stream("/agents/finder/find", body, onEvent, opts),
+  /** SSE. Resolves to {type: "results"} or {type: "error"}. `opts`:
+   *  { signal, questTaskId }. */
+  finderFind:       (body, onEvent, opts) => streamCreate("/agents/finder/find", body, onEvent, opts),
   /** -> { item, changed, gone }. */
   finderRecheck:    (id)               => post(`/agents/finder/items/${encodeURIComponent(id)}/recheck`),
 
@@ -242,8 +263,8 @@ export const agentsApi = {
   /** Reviews, record searches and brainstorm turns left, essays used, the
    *  limits, and how much is on the record. */
   essayStatus:      ()                 => call("/agents/essay/status"),
-  /** -> { essay }. */
-  essayCreate:      (body)             => post("/agents/essay/essays", body),
+  /** -> { essay }. `opts`: { questTaskId }. */
+  essayCreate:      (body, opts)       => post("/agents/essay/essays", withQuestTask(body, opts?.questTaskId)),
   /** Saves the essay's current text as a version. -> { version }. */
   essaySnapshot:    (id)               => post(`/agents/essay/essays/${encodeURIComponent(id)}/versions`),
   /** SSE: Quill's checklist and screen go to `onEvent` as they come. ->
@@ -265,8 +286,9 @@ export const agentsApi = {
    *  call's length and warning, and any mock still to finish (`live_ids`). */
   interviewStatus:   ()                => call("/agents/interview/status"),
   /** -> { mock, signed_url, overrides, dynamic_variables, max_seconds,
-   *  warn_seconds }. The signed URL is a credential: hold it in memory only. */
-  interviewStart:    (body)            => post("/agents/interview/mocks", body),
+   *  warn_seconds }. The signed URL is a credential: hold it in memory only.
+   *  `opts`: { questTaskId }. */
+  interviewStart:    (body, opts)      => post("/agents/interview/mocks", withQuestTask(body, opts?.questTaskId)),
   /** SSE, idempotent: Poise's checklist and screen go to `onEvent` (optional)
    *  as it fetches and reads the call. -> { status: "pending" | "done" |
    *  "no_feedback" | "refunded" | "handoff", mock, message, gave_back }. Ask

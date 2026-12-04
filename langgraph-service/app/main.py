@@ -33,6 +33,7 @@ from app.nodes.onboarding.intake import (
 )
 from app.nodes.portfolio.extract import extract_file_text, extract_portfolio_items
 from app.nodes.portfolio.resume import PdfEngineUnavailable, build_resume_tex, compile_tex_to_pdf
+from app.nodes.quest import service as quest_service
 from app.nodes.scorecard.improve import improve_axis
 from app.nodes.research.run import run_research
 from app.nodes.roadmap.generate import generate_roadmap
@@ -125,6 +126,11 @@ class ChatRequest(BaseModel):
     # A key of app.models.CHAT_MODELS (the page's model picker). Anything else
     # gets CHAT_DEFAULT.
     model: Optional[str] = None
+    # Where the message comes from. "quest" is the Quest page's side panel:
+    # always Haiku, its own daily allowance instead of the chat limit, a
+    # section about today's task at the end of the prompt, and the
+    # change_today_task tool. Anything else is the Chat page, unchanged.
+    surface: Optional[str] = None
 
 
 # What one /chat request may send to the model. A student pasting a long essay
@@ -133,6 +139,10 @@ class ChatRequest(BaseModel):
 CHAT_MAX_MESSAGE_CHARS = 8000
 CHAT_MAX_HISTORY_CHARS = 60000
 CHAT_MAX_HISTORY_MESSAGES = 40
+# Quest panel (surface "quest"): its model, and what it says when the day's
+# allowance (BUDGETS["panel"] in app/nodes/quest/service.py) is spent.
+PANEL_MODEL = "haiku-5-5"
+PANEL_LIMIT_MESSAGE = "That's all the Quest chat for today. Come back tomorrow, or keep going in Chat."
 # The longest /chat waits silently (a model thinking, a slow tool): an SSE
 # comment this often keeps an idle-connection timeout upstream from cutting it.
 CHAT_PING_SECONDS = 10
@@ -212,6 +222,29 @@ def _normalize_chat(messages: list[Message]) -> list[dict]:
     return kept
 
 
+async def _spend_panel(user_id: str) -> None:
+    """One message from the Quest panel's daily allowance, or a 429 the panel
+    shows as a quiet line. The chat's lifetime limit is never touched."""
+    try:
+        allowed = await asyncio.to_thread(quest_service.spend_panel, user_id)
+    except Exception as exc:
+        logger.error(f"[chat] panel allowance check failed for {user_id}: {type(exc).__name__}")
+        raise HTTPException(status_code=503, detail="The Quest chat isn't available right now. Try again soon.")
+    if not allowed:
+        raise HTTPException(status_code=429, detail={"error": "PANEL_LIMIT", "message": PANEL_LIMIT_MESSAGE})
+
+
+async def _give_back(user_id: str, panel: bool) -> None:
+    """Give the message back to whichever allowance paid for it. Never raises."""
+    if not panel:
+        await refund_usage(user_id, "chat")
+        return
+    try:
+        await asyncio.to_thread(quest_service.refund_panel, user_id)
+    except Exception as exc:
+        logger.warning(f"[chat] panel refund failed for {user_id}: {type(exc).__name__}")
+
+
 @app.post("/chat")
 async def chat(request: ChatRequest, user_id: str = Depends(verify_jwt)):
     normalized = _normalize_chat(request.messages)
@@ -223,30 +256,38 @@ async def chat(request: ChatRequest, user_id: str = Depends(verify_jwt)):
             f"That message is too long for one reply (over {CHAT_MAX_MESSAGE_CHARS:,} characters). "
             "Send a shorter part of it."))
     chat_id = _uuid_or_none(request.session_id)
-    pick = CHAT_MODELS.get(request.model or "") or CHAT_MODELS[CHAT_DEFAULT]
+    panel = request.surface == "quest"
+    if panel:
+        # The panel is always Haiku, whatever the conversation used before.
+        pick = CHAT_MODELS[PANEL_MODEL]
+    else:
+        pick = CHAT_MODELS.get(request.model or "") or CHAT_MODELS[CHAT_DEFAULT]
     if pick["provider"] == "openai" and not llm.openai_enabled():
         raise HTTPException(status_code=503, detail="That model isn't available right now. Pick another one.")
 
-    # Rate limit check
-    await check_rate_limit(user_id, "chat")
+    # Rate limit check: the panel's daily allowance, or the chat's limit.
+    if panel:
+        await _spend_panel(user_id)
+    else:
+        await check_rate_limit(user_id, "chat")
 
-    posthog_client.capture(
-        "chat_message_sent",
-        distinct_id=user_id,
-        properties={"has_node_context": request.node_id is not None, "model": pick["model"]},
-    )
+    properties = {"has_node_context": request.node_id is not None, "model": pick["model"]}
+    if panel:
+        properties["surface"] = "quest"
+    posthog_client.capture("chat_message_sent", distinct_id=user_id, properties=properties)
 
     # The whole reply is the chat graph (app/graphs/chat.py): load_context,
     # build_prompt, then the advisor ⇄ tools loop, streaming through its
     # writer. The advisor says "ready" before its first call, so a prompt that
     # failed to build is still a plain 500 before the stream starts.
     inputs = {"user_id": user_id, "node_id": request.node_id, "chat_id": chat_id,
+              "surface": "quest" if panel else None,
               "messages": normalized, "rounds": 0, "handoffs": 0, "_pick": pick}
     graph_stream = chat_graph.astream(inputs, stream_mode="custom")
     first = await anext(graph_stream, None)
     if not (isinstance(first, dict) and first.get("ready")):
         await graph_stream.aclose()
-        await refund_usage(user_id, "chat")
+        await _give_back(user_id, panel)
         raise HTTPException(status_code=500, detail="Failed to build system prompt")
 
     async def generate():
@@ -274,7 +315,7 @@ async def chat(request: ChatRequest, user_id: str = Depends(verify_jwt)):
             # Nothing reached the student and nothing was changed: the message
             # is given back. (A tool may already have written to their record.)
             if not text and not tools_ran:
-                await refund_usage(user_id, "chat")
+                await _give_back(user_id, panel)
             yield f"data: {json.dumps({'error': 'Stream failed'})}\n\n"
 
     return StreamingResponse(

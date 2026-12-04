@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { requireUser } from "../lib/auth.js";
-import { formatDay, questApi, summaryFromState } from "../lib/quest.js";
+import { fetchTaskOutcome, formatDay, questApi, summaryFromState } from "../lib/quest.js";
+import { questTaskFor } from "../lib/questLink.js";
 import { useQuest } from "../lib/QuestContext.jsx";
 import { useIsMobile } from "../hooks/useIsMobile.js";
 import { SIDEBAR_WIDTH } from "../components/common/Sidebar.jsx";
@@ -9,6 +10,7 @@ import Spinner from "../components/common/Spinner.jsx";
 import QuestMap from "../components/quest/QuestMap.jsx";
 import SkyBackdrop from "../components/quest/SkyBackdrop.jsx";
 import CheckInSheet from "../components/quest/CheckInSheet.jsx";
+import QuestChatPanel, { QUEST_PANEL_GAP, QUEST_PANEL_WIDTH } from "../components/quest/QuestChatPanel.jsx";
 import { QuestSetup, DraftReview } from "../components/quest/QuestSetup.jsx";
 import {
   TopBar, StickyHeader, CatchUpBanner, CatchUpPill, DeadlineNotice, RestNote, PausedCard,
@@ -21,6 +23,11 @@ import { Button, Card, Heading, SR_ONLY, Toast, pageStyle } from "../components/
 // the server's state: every rule about days, streaks and gates is decided by
 // the backend, and this renders what it says and sends the student's actions.
 
+// The map's own column never gets narrower than this beside the docked panel;
+// with less room the panel waits behind the Ask button instead.
+const MAP_MIN_WIDTH = 480;
+const MAP_MAX_WIDTH = 880;
+
 function focusSlotOf(state) {
   if (!state?.stones?.length) return null;
   if (state.today_slot) return state.today_slot;
@@ -30,6 +37,7 @@ function focusSlotOf(state) {
 
 export default function QuestPage({ navigate }) {
   const isMobile = useIsMobile();
+  const narrow = useIsMobile(1100);     // under 1100px the panel is a bottom sheet
   const c = useQuestColors();
   const { setSummary } = useQuest();
 
@@ -58,6 +66,11 @@ export default function QuestPage({ navigate }) {
   const bannerRef = useRef(null);
   const noticeTimer = useRef(null);
   const [headerH, setHeaderH] = useState(0);
+  const pageRef = useRef(null);
+  const [pageW, setPageW] = useState(0);                 // the content width, to decide if the panel fits beside the map
+  const sheetRef = useRef(null);
+  sheetRef.current = sheet;
+  const returnedFor = useRef(null);
   const [bannerGone, setBannerGone] = useState(false);   // the catch-up banner has scrolled under the bar
 
   const view = state?.view;
@@ -72,6 +85,10 @@ export default function QuestPage({ navigate }) {
   // the bar, and the catch-up pill under it), and the mobile nav at the foot.
   const coverTop = headerH + (behind ? 52 : 0);
   const coverBottom = isMobile ? 76 : 0;
+  // The advisor's side panel: beside an active or paused quest only. Docked
+  // as a column when the map keeps a usable width next to it.
+  const panelShown = showMap && (view === "active" || view === "paused");
+  const docked = panelShown && !isMobile && !narrow && pageW >= MAP_MIN_WIDTH + QUEST_PANEL_GAP + QUEST_PANEL_WIDTH;
 
   // ── Loading ────────────────────────────────────────────────────────────────
 
@@ -178,6 +195,40 @@ export default function QuestPage({ navigate }) {
     return () => cancelAnimationFrame(id);
   }, [state, scrollToToday]);
 
+  // Measured before paint, so a wide screen never flashes the Ask button first.
+  useLayoutEffect(() => {
+    const el = pageRef.current;
+    if (!el) return undefined;
+    setPageW(el.clientWidth);
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(() => setPageW(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [phase]);
+
+  // Back from the agent today's task was meant for: when something happened
+  // there, the check-in opens already filled in from it (the sheet fetches the
+  // line). Only once per task per visit, and only for the task the agent page
+  // was opened from. The student still checks in themselves.
+  useEffect(() => {
+    const t = state?.today_task;
+    if (!t?.agent || state.view !== "active" || state.today_state !== "open" || t.status === "done") return;
+    if (returnedFor.current === t.id) return;
+    const kept = questTaskFor(t.agent);
+    if (!kept || String(kept.id) !== String(t.id)) return;
+    returnedFor.current = t.id;
+    fetchTaskOutcome(t.slot)
+      // The sheet is handed this answer, so it does not fetch it again.
+      .then((r) => {
+        if (r?.outcome?.line && !sheetRef.current && state.today_slot) {
+          openStone(state.stones[state.today_slot - 1], { outcome: r.outcome });
+        }
+      })
+      .catch(() => { /* the plain Start is still there */ });
+  }, [state]); // openStone reads the same state
+
+  const openAgent = (link) => navigate(link);
+
   const showNotice = (text, { error = false } = {}) => {
     clearTimeout(noticeTimer.current);
     setNotice({ text, error });
@@ -205,7 +256,8 @@ export default function QuestPage({ navigate }) {
 
   const currentMilestone = state?.milestones?.find((m) => m.state === "current");
 
-  const openStone = async (stone) => {
+  // `extra.outcome`: what the agent did, when the page already fetched it.
+  const openStone = async (stone, extra) => {
     if (!state || stone.state === "future") return;
     const reviewing = stone.state === "done" || stone.state === "late";
     if (!reviewing && state.view !== "active") return;
@@ -215,7 +267,7 @@ export default function QuestPage({ navigate }) {
       return;
     }
     const cached = stone.slot === state.today_slot && state.today_task ? state.today_task : null;
-    setSheet({ slot: stone.slot, stone, task: cached, loading: !cached, error: null });
+    setSheet({ slot: stone.slot, stone, task: cached, loading: !cached, error: null, outcome: extra?.outcome || null });
     if (cached) return;
     try {
       const { task } = await questApi.openTask(stone.slot);
@@ -291,6 +343,13 @@ export default function QuestPage({ navigate }) {
   };
 
   const q = state?.quest;
+  // A day's kept draft, unless it was typed for another task: a task changed
+  // from the panel keeps its slot, and the old task's words must not land on it.
+  const draftFor = (s) => {
+    const d = drafts.current[`${q?.id}:${s.slot}`];
+    if (!d) return "";
+    return !s.task?.id || !d.taskId || d.taskId === s.task.id ? d.text : "";
+  };
   const rulesItem = { label: "How Quest works", onClick: () => setRulesOpen(true) };
   const menu = q && state.view === "active" ? [
     { label: "Change pace", onClick: () => setPaceOpen(true) },
@@ -382,7 +441,13 @@ export default function QuestPage({ navigate }) {
     <div data-sidebar-offset className="ui-page" style={pagePad}>
       <QuestStyles />
       {coverCss && <style>{coverCss}</style>}
-      <div style={{ maxWidth: 880, margin: "0 auto", width: "100%" }}>
+      <div ref={pageRef} style={{ width: "100%" }}>
+      {/* The map, with the advisor's column beside it when there is room. The
+          panel keeps this place in the tree either way, so its conversation
+          survives the window crossing the docked width. */}
+      <div style={{ display: "flex", alignItems: "flex-start", gap: docked ? QUEST_PANEL_GAP : 0, margin: "0 auto", width: "100%",
+        maxWidth: docked ? MAP_MAX_WIDTH + QUEST_PANEL_GAP + QUEST_PANEL_WIDTH : MAP_MAX_WIDTH }}>
+      <div style={{ flex: "1 1 0", minWidth: 0, maxWidth: MAP_MAX_WIDTH, margin: "0 auto", width: "100%" }}>
 
         {/* With a quest on the map, the whole section (the bar, the notices
             and the map) sits in the beach-to-space scene. */}
@@ -444,6 +509,7 @@ export default function QuestPage({ navigate }) {
               onOpen={openStone}
               onStartToday={startToday}
               onCatchUp={catchUp}
+              onOpenAgent={openAgent}
               justDone={justDone}
               glowMilestone={glow}
               isMobile={isMobile}
@@ -453,6 +519,12 @@ export default function QuestPage({ navigate }) {
         )}
         </div>
       </div>
+      {panelShown && (
+        <QuestChatPanel quest={q} todayTask={state.today_task} onQuestChanged={() => load()}
+          isMobile={isMobile} docked={docked} panelLeft={state.panel_left} />
+      )}
+      </div>
+      </div>
 
       <AnimatePresence>
         {sheet && (
@@ -460,10 +532,12 @@ export default function QuestPage({ navigate }) {
             key={`sheet-${sheet.slot}`}
             slot={sheet.slot} stone={sheet.stone} today={state.today}
             task={sheet.task} loading={sheet.loading} loadError={sheet.error}
-            draft={drafts.current[`${q?.id}:${sheet.slot}`] || ""}
-            onDraft={(text) => { drafts.current[`${q?.id}:${sheet.slot}`] = text; }}
+            draft={draftFor(sheet)}
+            onDraft={(text) => { drafts.current[`${q?.id}:${sheet.slot}`] = { text, taskId: sheet.task?.id ?? null }; }}
+            knownOutcome={sheet.outcome}
             onRetry={() => openStone(sheet.stone)}
             onSubmit={submitCheckIn} onAnswer={answerFollowup} onFindResources={findResources} onClose={closeSheet}
+            onOpenAgent={openAgent}
           />
         )}
         {milestoneCard && (

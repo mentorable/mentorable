@@ -81,6 +81,7 @@ from app.nodes.agents.essay import review as reviewer, rules, talk as talker, to
 from app.nodes.agents.names import research_record
 from app.nodes.agents.outreach.service import AgentError
 from app.nodes.agents.registry import get_agent
+from app.nodes.quest import links
 from app.nodes.quest.common import clean_text, student_context
 
 logger = logging.getLogger(__name__)
@@ -673,9 +674,20 @@ def _new_essay(user_id: str, fields: dict) -> dict:
     return row
 
 
+async def _quest_task(user_id: str, body: dict) -> Optional[str]:
+    """The request's quest_task_id when it names an open Quill task of this
+    student (app/nodes/quest/links.py), else None. A bad one is ignored, never
+    refused. Only the link is stored: the Quest page reads the essay's title
+    and word count, never its text."""
+    if not body.get("quest_task_id"):
+        return None
+    return await asyncio.to_thread(links.valid_quest_task, user_id, body.get("quest_task_id"), "quill")
+
+
 async def create_essay(user_id: str, body) -> dict:
     """Start an essay: a personal statement or a supplement (section 3.5).
-    Only the backend creates one, so the cap of 8 holds. Returns {"essay"}."""
+    Only the backend creates one, so the cap of 8 holds. Returns {"essay"}.
+    An essay started from a day's Quest task carries that task's id."""
     _require_enabled()
     body = body if isinstance(body, dict) else {}
     kind = body.get("kind")
@@ -685,6 +697,9 @@ async def create_essay(user_id: str, body) -> dict:
         if await asyncio.to_thread(_count_essays, user_id) >= ESSAYS_MAX:
             raise AgentError(409, "essays_full", ESSAYS_FULL.format(limit=ESSAYS_MAX))
         fields = await _essay_fields(user_id, kind, body)
+        quest_task = await _quest_task(user_id, body)
+        if quest_task:
+            fields["quest_task_id"] = quest_task
         row = await asyncio.to_thread(_new_essay, user_id, fields)
     logger.info(f"[essay] {user_id} started essay {row['id']} ({kind})")
     return {"essay": _public(row)}

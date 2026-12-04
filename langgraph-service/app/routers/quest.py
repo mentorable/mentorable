@@ -143,6 +143,13 @@ async def quest_task_resources(slot: int, raw: Request, user_id: str = Depends(v
     return result
 
 
+@router.get("/tasks/{slot}/outcome")
+async def quest_task_outcome(slot: int, raw: Request, user_id: str = Depends(verify_jwt)):
+    """What happened with the agent a task was done with: the line that
+    pre-fills the check-in. Reads only; checking in stays the student's act."""
+    return await _run(user_id, "task_outcome", lambda: svc.task_outcome(user_id, _tz(raw), slot))
+
+
 @router.post("/tasks/{slot}/checkin")
 async def quest_checkin(slot: int, raw: Request, user_id: str = Depends(verify_jwt)):
     body = await _body(raw)
