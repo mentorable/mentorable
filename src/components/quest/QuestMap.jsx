@@ -1,4 +1,4 @@
-import { Fragment, forwardRef } from "react";
+import { Fragment, forwardRef, useLayoutEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { formatDay, relativeDay } from "../../lib/quest.js";
 import { Glyph } from "../ui/Icons.jsx";
@@ -44,7 +44,7 @@ function Mark({ kind, color, size = 24 }) {
 
 // ─── A stone ──────────────────────────────────────────────────────────────────
 
-const Stone = forwardRef(function Stone({ stone, todayState, onOpen, justDone, amp, label }, ref) {
+const Stone = forwardRef(function Stone({ stone, todayState, onOpen, justDone, amp, label, beside = null }, ref) {
   const ink = useQuestColors();
   const reduce = useReducedMotion();
   const { state, doable } = stone;
@@ -97,12 +97,35 @@ const Stone = forwardRef(function Stone({ stone, todayState, onOpen, justDone, a
         >
           <QuestStone size={size} {...look} />
         </Tag>
+        {beside}
       </div>
     </div>
   );
 });
 
 // ─── Today's callout ──────────────────────────────────────────────────────────
+// Beside today's stone when there is room on one side (the side with more of
+// it, which is the side the path is swinging away from), otherwise above it.
+
+const TODAY_STONE = 72;         // today's stone, px across (18 cells of 4)
+const CALLOUT_GAP = 18;         // between the stone and the callout's tail side
+const CALLOUT_MIN = 260;        // narrower than this, it goes above instead
+const CALLOUT_MAX = 340;
+const EDGE_ROOM = 8;            // kept clear at the map's edge
+
+/** Where today's callout goes on a map `width` px wide: { side, width }, or
+ *  { side: null } when neither side has room for it. */
+function calloutPlace(width, offset) {
+  if (!width) return { side: null };
+  const half = width / 2;
+  const room = (dir) => half + dir * offset - TODAY_STONE / 2 - CALLOUT_GAP - EDGE_ROOM;
+  const leftRoom = room(1);     // from the stone's left edge to the map's left edge
+  const rightRoom = room(-1);
+  const side = leftRoom >= rightRoom ? "left" : "right";
+  const fits = Math.min(CALLOUT_MAX, Math.max(leftRoom, rightRoom));
+  return fits >= CALLOUT_MIN ? { side, width: Math.floor(fits) } : { side: null };
+}
+
 
 /** The first sentence of what the student wrote, for the done callout. */
 function firstLine(text, max = 110) {
@@ -157,7 +180,11 @@ function CalloutNudge({ nudge, onAction, onDismiss }) {
   );
 }
 
-function TodayCallout({ state, task, onStart, onCatchUp, onReview, onOpenAgent, amp, slot, nudge, onNudgeAction, onNudgeDismiss }) {
+/** `side`: "left" or "right" opens the callout beside today's stone (inside
+ *  the stone's own box, so it follows the stone), `width` px wide, its tail
+ *  pointing at the stone; null puts it above the stone, as on a phone. */
+function TodayCallout({ state, task, onStart, onCatchUp, onReview, onOpenAgent, amp, slot, nudge, onNudgeAction, onNudgeDismiss,
+  side = null, width = 320 }) {
   const c = useQuestColors();
   const todayState = state.today_state;
   const unlocks = state.backlog?.unlocks_milestone;
@@ -256,6 +283,32 @@ function TodayCallout({ state, task, onStart, onCatchUp, onReview, onOpenAgent, 
   const shift = Math.max(-amp, Math.min(amp, offsetFor(slot, amp)));
   // No outline: the white box and a soft shadow are enough on the sky.
   const lift = "0 1px 2px rgba(20,20,19,0.06), 0 10px 28px rgba(20,20,19,0.12)";
+  const content = (
+    <>
+      {body}
+      {nudge && <CalloutNudge nudge={nudge} onAction={onNudgeAction} onDismiss={onNudgeDismiss} />}
+    </>
+  );
+
+  if (side) {
+    // Beside the stone, centred on it. The placing and the entrance are on
+    // separate elements: both set transform.
+    const left = side === "left";
+    return (
+      <div data-today-callout style={{ position: "absolute", top: "50%", transform: "translateY(-50%)", zIndex: 5,
+        width, [left ? "right" : "left"]: `calc(100% + ${CALLOUT_GAP}px)` }}>
+        <motion.div initial={{ opacity: 0, x: left ? 8 : -8 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.3 }}
+          style={{ position: "relative", background: WHITE, borderRadius: RADIUS.card, padding: "14px 16px 16px",
+            boxSizing: "border-box", boxShadow: lift, textAlign: "left" }}>
+          {content}
+          <span aria-hidden="true" style={{ position: "absolute", top: "50%", marginTop: -8, [left ? "right" : "left"]: -8,
+            width: 16, height: 16, background: WHITE, transform: "rotate(45deg)",
+            boxShadow: left ? "4px -4px 8px rgba(20,20,19,0.05)" : "-4px 4px 8px rgba(20,20,19,0.05)" }} />
+        </motion.div>
+      </div>
+    );
+  }
+
   return (
     <motion.div
       data-today-callout
@@ -267,8 +320,7 @@ function TodayCallout({ state, task, onStart, onCatchUp, onReview, onOpenAgent, 
         background: WHITE, borderRadius: RADIUS.card, padding: "14px 16px 16px", boxSizing: "border-box",
         boxShadow: lift,
       }}>
-        {body}
-        {nudge && <CalloutNudge nudge={nudge} onAction={onNudgeAction} onDismiss={onNudgeDismiss} />}
+        {content}
         <span aria-hidden="true" style={{
           position: "absolute", left: `calc(50% + ${shift * 0.65}px - 9px)`, bottom: -9,
           width: 16, height: 16, background: WHITE, transform: "rotate(45deg)",
@@ -351,9 +403,27 @@ function stoneLabel(stone, today) {
 export default function QuestMap({ state, todayRef, focusSlot, onOpen, onStartToday, onCatchUp, onOpenAgent, justDone, glowMilestone, isMobile, trail,
   nudge = null, onNudgeAction, onNudgeDismiss }) {
   const amp = isMobile ? 58 : 92;
+  const rootRef = useRef(null);
+  const [mapW, setMapW] = useState(0);
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return undefined;
+    const read = () => setMapW(el.clientWidth);
+    read();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const watch = new ResizeObserver(read);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
   const stones = state.stones || [];
   const milestones = state.milestones || [];
   const todaySlot = state.today_slot;
+  const place = isMobile ? { side: null } : calloutPlace(mapW, offsetFor(todaySlot, amp));
+  const callout = (s) => (
+    <TodayCallout state={state} task={state.today_task} onStart={onStartToday} onCatchUp={onCatchUp}
+      onReview={() => onOpen({ ...s, isTodaySlot: true })} onOpenAgent={onOpenAgent} amp={amp} slot={s.slot}
+      nudge={nudge} onNudgeAction={onNudgeAction} onNudgeDismiss={onNudgeDismiss} side={place.side} width={place.width} />
+  );
   // Top to bottom: the last milestone (the finish) down to the start.
   const blocks = [...milestones].reverse().map((m, i) => {
     const mine = stones.filter((s) => s.slot >= m.first_slot && s.slot <= m.last_slot).reverse();
@@ -362,11 +432,7 @@ export default function QuestMap({ state, todayRef, focusSlot, onOpen, onStartTo
         <Plate milestone={m} isLast={i === 0} state={state} glow={glowMilestone === m.position} />
         {mine.map((s) => (
           <Fragment key={s.slot}>
-            {s.slot === todaySlot && (
-              <TodayCallout state={state} task={state.today_task} onStart={onStartToday} onCatchUp={onCatchUp}
-                onReview={() => onOpen({ ...s, isTodaySlot: true })} onOpenAgent={onOpenAgent} amp={amp} slot={s.slot}
-                nudge={nudge} onNudgeAction={onNudgeAction} onNudgeDismiss={onNudgeDismiss} />
-            )}
+            {s.slot === todaySlot && !place.side && callout(s)}
             <Stone
               ref={s.slot === focusSlot ? todayRef : undefined}
               stone={{ ...s, isTodaySlot: s.slot === todaySlot }}
@@ -375,6 +441,7 @@ export default function QuestMap({ state, todayRef, focusSlot, onOpen, onStartTo
               justDone={justDone === s.slot}
               amp={amp}
               label={stoneLabel(s, state.today)}
+              beside={s.slot === todaySlot && place.side ? callout(s) : null}
             />
             {s.slot === todaySlot && trail && (
               <div data-today-trail style={{ padding: "4px 0 8px" }}>{trail}</div>
@@ -386,7 +453,7 @@ export default function QuestMap({ state, todayRef, focusSlot, onOpen, onStartTo
   });
 
   return (
-    <div style={{ position: "relative", padding: "8px 0 24px" }}>
+    <div ref={rootRef} style={{ position: "relative", padding: "8px 0 24px" }}>
       {blocks}
       <div style={{ display: "flex", justifyContent: "center", paddingTop: 12 }}>
         <span style={{ fontFamily: SANS, fontSize: "0.9rem", fontWeight: 700, color: MUTED,

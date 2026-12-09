@@ -206,15 +206,18 @@ export default function QuestPage({ navigate }) {
     const stone = focusRef.current;
     if (!stone) return false;
     const slotEl = stone.closest("[data-slot]") || stone;
-    // From today's callout down to today's stone and the backlog banner under
-    // it, if any.
+    // From today's callout (above the stone, or beside it) down to today's
+    // stone and the backlog banner under it, if any.
     let first = slotEl;
     const prev = slotEl.previousElementSibling;
     if (prev?.hasAttribute("data-today-callout")) first = prev;
     const next = slotEl.nextElementSibling;
     const last = next?.hasAttribute("data-today-trail") ? next : slotEl;
-    const top = first.getBoundingClientRect().top + window.scrollY;
-    const bottom = last.getBoundingClientRect().bottom + window.scrollY;
+    // A callout beside the stone sits inside its row, centred on the stone, so
+    // it can reach above and below the row: count all of it.
+    const beside = slotEl.querySelector("[data-today-callout]")?.getBoundingClientRect();
+    const top = Math.min(first.getBoundingClientRect().top, beside ? beside.top : Infinity) + window.scrollY;
+    const bottom = Math.max(last.getBoundingClientRect().bottom, beside ? beside.bottom : -Infinity) + window.scrollY;
     const free = window.innerHeight - coverTop - coverBottom;
     const y = bottom - top > free - 24 ? top - coverTop - 12 : (top + bottom) / 2 - coverTop - free / 2;
     window.scrollTo({ top: Math.max(0, Math.round(y)), behavior });
