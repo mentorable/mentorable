@@ -11,3 +11,7 @@ build/
 .pytest_cache/
 .ruff_cache/
 supabase/.temp/
+
+# Synthetic data: Talon pairs hold the text of other sites' pages (synthetic/README.md)
+synthetic/pairs/talon_read.jsonl
+synthetic/rejected/talon_read.jsonl
