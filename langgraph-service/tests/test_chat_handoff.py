@@ -1,5 +1,6 @@
 """The chat advisor handing work to Beaker (app/nodes/chat/handoff.py): the
-graph routes start_outreach to its own node, which never runs Beaker: it
+graph routes start_outreach to its own node (a find for a goal, a draft for a
+named person), which never runs Beaker: it
 shows an offer card with a sealed token, and only the student's Start
 (start_offer, POST /chat/handoff) runs Beaker's own service with its own
 budgets, streaming its checklist and card. One hand-off per reply, a refusal
@@ -47,7 +48,7 @@ def service(monkeypatch):
         return world.final
 
     monkeypatch.setattr(beaker, "draft", lambda u, b, e: run("draft", u, b, e))
-    monkeypatch.setattr(beaker, "shortlist", lambda u, b, e: run("shortlist", u, b, e))
+    monkeypatch.setattr(beaker, "find", lambda u, b, e: run("find", u, b, e))
     monkeypatch.setattr(handoff.posthog_client, "capture", lambda *a, **k: None)
     return world
 
@@ -79,7 +80,7 @@ def test_a_named_person_goes_to_beaker_and_the_page_gets_its_checklist_and_card(
     chunks = drive(graph, inputs())
     assert service.runs == []                            # the advisor's call runs nothing
     offer = offer_in(chunks)
-    assert offer["agent"] == "outreach" and offer["cost"] == "one of your Beaker tries"
+    assert offer["agent"] == "outreach" and offer["cost"] == "one of your Beaker drafts"
     assert offer["action"] == {"mode": "draft", "name": "Maria Lee", "organization": "USF",
                                "purpose": "research", "voice": "warm"}
     told = results_sent(faked.model.calls[1])[0]
@@ -98,20 +99,42 @@ def test_a_named_person_goes_to_beaker_and_the_page_gets_its_checklist_and_card(
     assert "the whole email" not in json.dumps(result)  # nothing the advisor could paste
 
 
-def test_a_goal_becomes_a_shortlist_the_student_picks_from_on_the_agents_page(faked, service):
-    service.final = {"type": "shortlist", "try_id": "t1", "candidates": [{"name": "Ana Diaz"}, {"name": "Ben Ortiz"}]}
+def test_a_goal_becomes_a_find_the_student_picks_from_on_the_agents_page(faked, service):
+    service.final = {"type": "find", "find": {"id": "f1", "status": "ready", "candidates": [
+        {"index": 0, "kind": "person", "name": "Ana Diaz", "organization": "USF", "why": "Studies seagrass."},
+        {"index": 1, "kind": "org", "name": "", "organization": "Seagrass Trust", "why": "Takes volunteers."}]}}
     graph = faked.graph([
         {"stop": "tool_use", "content": [tool_use("start_outreach", {
-            "goal": "A marine biologist in Florida who works on seagrass", "purpose": "informational"})]},
+            "goal": "A marine biologist in Florida who works on seagrass", "purpose": "informational",
+            "note": "I run a beach cleanup club"})]},
         {"stop": "end_turn", "texts": ["Beaker found two people."]},
     ])
     chunks = drive(graph, inputs())
-    assert offer_in(chunks)["action"] == {"mode": "shortlist", "goal": "A marine biologist in Florida who works on seagrass"}
+    offer = offer_in(chunks)
+    assert offer["action"] == {"mode": "shortlist", "goal": "A marine biologist in Florida who works on seagrass",
+                               "purpose": "informational", "voice": "warm", "note": "I run a beach cleanup club"}
+    assert offer["cost"] == "one of your Beaker searches"
     events, result = press_start(chunks)
-    assert service.runs[0] == ("shortlist", {"goal": "A marine biologist in Florida who works on seagrass"})
+    assert service.runs[0] == ("find", {"goal": "A marine biologist in Florida who works on seagrass",
+                                        "purpose": "informational", "voice": "warm",
+                                        "note": "I run a beach cleanup club"})
     card = next(c for c in events if c.get("event") == "outreach_started")
-    assert card["outcome"] == "shortlist" and card["link"] == "/agents/outreach/new"
-    assert result["people"] == ["Ana Diaz", "Ben Ortiz"]
+    # The pick list for this find, with what the advisor collected for the Details step.
+    assert card["outcome"] == "shortlist" and card["link"] == (
+        "/agents/outreach/new?find=f1&purpose=informational&voice=warm&note=I+run+a+beach+cleanup+club")
+    assert result["people"] == ["Ana Diaz", "Seagrass Trust"] and result["count"] == 2
+    assert "Studies seagrass" not in json.dumps(result)    # names only, never the page text
+
+
+def test_a_goal_longer_than_a_find_takes_is_clipped_to_it(faked, service):
+    service.final = {"type": "find", "find": {"id": "f1", "candidates": []}}
+    graph = faked.graph([
+        {"stop": "tool_use", "content": [tool_use("start_outreach", {"goal": "marine biology " * 40,
+                                                                     "purpose": "research"})]},
+        {"stop": "end_turn", "texts": ["Card below."]},
+    ])
+    press_start(drive(graph, inputs()))
+    assert len(service.runs[0][1]["goal"]) <= beaker.GOAL_MAX
 
 
 def test_one_hand_off_per_reply(faked, service):
@@ -141,27 +164,26 @@ def test_two_hand_offs_in_one_turn_run_only_the_first(faked, service):
 
 
 def test_a_refusal_is_told_to_the_advisor_and_shown_on_the_page(faked, service):
-    service.refuse = beaker.AgentError(409, "no_tries", "You have used both of your tries.")
+    service.refuse = beaker.AgentError(429, "NO_DRAFTS", beaker.NO_DRAFTS)
     graph = faked.graph([
         {"stop": "tool_use", "content": [tool_use("start_outreach", {"person_name": "Maria Lee", "purpose": "research"})]},
-        {"stop": "end_turn", "texts": ["You're out of Beaker tries."]},
+        {"stop": "end_turn", "texts": ["You're out of Beaker drafts."]},
     ])
     events, told = press_start(drive(graph, inputs()))
-    assert told == {"success": False, "outcome": "refused", "error": "no_tries",
-                    "message": "You have used both of your tries."}
+    assert told == {"success": False, "outcome": "refused", "error": "NO_DRAFTS", "message": beaker.NO_DRAFTS}
     card = next(c for c in events if c.get("event") == "outreach_started")
-    assert card["outcome"] == "error" and "both of your tries" in card["message"]
+    assert card["outcome"] == "error" and card["message"] == beaker.NO_DRAFTS
 
 
-def test_a_failed_run_says_whether_the_try_came_back(faked, service):
-    service.final = {"type": "error", "error": "not_found", "message": "Beaker could not find them. Your try was given back.",
+def test_a_failed_run_says_whether_the_unit_came_back(faked, service):
+    service.final = {"type": "error", "error": "not_found", "message": "Beaker could not find them. Your draft was given back.",
                      "refunded": True}
     graph = faked.graph([
         {"stop": "tool_use", "content": [tool_use("start_outreach", {"person_name": "Maria Lee", "purpose": "research"})]},
         {"stop": "end_turn", "texts": ["No luck."]},
     ])
     _, told = press_start(drive(graph, inputs()))
-    assert told["success"] is False and told["try_given_back"] is True
+    assert told["success"] is False and told["unit_given_back"] is True
 
 
 def test_a_goal_too_thin_to_search_is_refused_before_anything_is_spent(faked, service):
@@ -222,7 +244,8 @@ def test_chat_offers_the_hand_off_only_while_beaker_is_on_and_never_a_send():
 
 def test_the_hand_off_wording_carries_no_em_dashes():
     texts = [json.dumps(handoff.START_OUTREACH_TOOL)] + [handoff._summary(f)[0]["note"] for f in (
-        {"type": "draft", "contact": CONTACT}, {"type": "shortlist", "candidates": []}, {"type": "question"})]
+        {"type": "draft", "contact": CONTACT}, {"type": "find", "find": {"candidates": []}},
+        {"type": "ambiguous", "candidates": []})] + [handoff._summary({"type": "error"})[0]["message"]]
     assert not [t for t in texts if "—" in t or "–" in t]
 
 

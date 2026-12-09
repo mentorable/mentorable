@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { requireUser } from "../lib/auth.js";
 import { agentsApi } from "../lib/agentsApi.js";
-import { AGENTS, BEAKER_LINES, POISE_LINES, QUILL_LINES, TALON_LINES } from "../lib/agents/registry.js";
+import { AGENTS, POISE_LINES, QUILL_LINES, TALON_LINES } from "../lib/agents/registry.js";
 import AgentCard from "../components/agents/AgentCard.jsx";
 import { Glyph } from "../components/agents/Icons.jsx";
 import {
   AMBER_TEXT, BG, SANS, TEXT_MUTED, ringVar, useAgentInk,
 } from "../components/agents/agentUi.js";
 import { BLOCK_COPY, budgetOf, researchBlock } from "../components/agents/outreach/options.js";
+import { beakerBudget, budgetText } from "../lib/outreach.js";
 import { SIDEBAR_WIDTH } from "../components/common/Sidebar.jsx";
 import { useIsMobile } from "../hooks/useIsMobile.js";
 
@@ -41,12 +42,12 @@ function CountLine({ stamp, stopped, still = "Your board still works.", children
   );
 }
 
-/** Tries left, or why Beaker can't start a new one: out of tries, or out of
- *  research runs (a failed try is given back, its run is not). */
-function TriesLine({ tries, block }) {
+/** Searches and emails left to send, or why Beaker can't start anything new
+ *  (no drafts left: every email Beaker writes spends one). */
+function BeakerLine({ text, block }) {
   return (
     <CountLine stamp="letter" stopped={!!block}>
-      {block === "searches" ? BLOCK_COPY.searches.title : BEAKER_LINES.triesLeft(tries.left, tries.limit)}
+      {block ? BLOCK_COPY[block].title : text}
     </CountLine>
   );
 }
@@ -117,7 +118,7 @@ export default function AgentsHubPage({ navigate, api = REAL_API }) {
       if (cancelled) return;
       if (!user) { navigate?.("/auth"); return; }
       await Promise.all([
-        load("status", () => api.status(), (s) => !!budgetOf(s?.tries), setStatus),
+        load("status", () => api.status(), (s) => !!budgetText(beakerBudget(s)), setStatus),
         load("finder status", () => api.finderStatus?.(), (s) => !!budgetOf(s?.finds), setFinder),
         load("essay status", () => api.essayStatus?.(), (s) => !!budgetOf(s?.reviews), setEssay),
         load("interview status", () => api.interviewStatus?.(), (s) => !!mocksOf(s), setInterview),
@@ -126,7 +127,7 @@ export default function AgentsHubPage({ navigate, api = REAL_API }) {
     return () => { cancelled = true; };
   }, [api, navigate]);
 
-  const tries = budgetOf(status?.tries);
+  const beaker = budgetText(beakerBudget(status));
   const block = researchBlock(status);
   const finds = budgetOf(finder?.finds);
   const searches = budgetOf(finder?.searches);
@@ -134,7 +135,7 @@ export default function AgentsHubPage({ navigate, api = REAL_API }) {
   const mocks = mocksOf(interview);
 
   const extraFor = (agent) => {
-    if (agent.id === "outreach" && tries) return <TriesLine tries={tries} block={block} />;
+    if (agent.id === "outreach" && beaker) return <BeakerLine text={beaker} block={block} />;
     if (agent.id === "finder" && finds) return <FindsLine finds={finds} searches={searches} />;
     if (agent.id === "essay" && reviews) return <ReviewsLine reviews={reviews} />;
     if (agent.id === "interview" && mocks) return <MocksLine mocks={mocks} />;

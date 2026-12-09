@@ -30,7 +30,7 @@ import httpx  # noqa: E402
 import pytest  # noqa: E402
 
 from app.llm import ModelUnavailable  # noqa: E402
-from app.models import OUTREACH_AGENT_MODEL, OUTREACH_DRAFT_MODEL, OUTREACH_FOLLOWUP_MODEL, OUTREACH_REWRITE_MODEL  # noqa: E402
+from app.models import OUTREACH_AGENT_MODEL, OUTREACH_FOLLOWUP_MODEL, OUTREACH_REWRITE_MODEL  # noqa: E402
 from app.nodes.agents.outreach import draft, pages, prompts, research, voices  # noqa: E402
 
 EM, EN = "\u2014", "\u2013"
@@ -1228,7 +1228,8 @@ def test_a_good_draft_is_cleaned_signed_and_grounded(model):
     assert out["body"].endswith("Thank you so much,\nSam") and EM not in out["body"]
     assert out["claims"] == [GOOD_CLAIM]
     call = m.calls[0]
-    assert call["model"] == OUTREACH_DRAFT_MODEL and call["system"] == prompts.DRAFT_SYSTEM
+    # The forced-tool path (unused since v2's write_batch_draft) runs on a model that takes a forced tool.
+    assert call["model"] == OUTREACH_REWRITE_MODEL and call["system"] == prompts.DRAFT_SYSTEM
     assert call["tool"]["name"] == "write_email" and "question" not in call["tool"]["input_schema"]["properties"]
     assert "Sign with their first name only: Sam" in call["prompt"]
     assert "a junior (11th grade)" in call["prompt"] and RESEARCH["facts"][0]["text"] in call["prompt"]

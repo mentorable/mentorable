@@ -14,16 +14,17 @@ const mocks = (n) => `${n === 1 ? "mock" : "mocks"}`;
 
 /** Beaker, the outreach pelican. Every line the outreach screens show. */
 export const BEAKER_LINES = {
-  hubTagline: "I'm your cold emailing tool. Most research spots, internships and mentors for high schoolers are never posted, so a short email to the right person is often the way in. I find that person, read up on their work, and help you write it.",
+  hubTagline: "I'm your cold emailing tool. Most research spots, internships and mentors for high schoolers are never posted, so a short email to the right person is often the way in. Give me a goal and I find real people to write to, read up on each one, and help you write to the ones you pick.",
 
   boardHello: "Welcome to the mail room. Cold emails are how students land research spots and mentors that are never posted. Everyone you're writing to lives here.",
-  boardEmpty: "Nothing in my pouch yet. A cold email is a short note to someone you haven't met, asking for one small thing, like advice or a spot in their lab. Tell me a person or a goal and I'll help you write one.",
-  boardNoTries: "You've used both of your tries, so I can't start a new search. Everything here still works: add people by hand, edit drafts and send what's ready.",
+  boardEmpty: "Nothing in my pouch yet. A cold email is a short note to someone you haven't met, asking for one small thing, like advice or a spot in their lab. Give me a goal and I'll find people to write to, or name someone you have in mind.",
   nudge: (name, n) => `It's been ${days(n)} since you wrote to ${name}. People get busy, so a short, friendly follow-up is fair.`,
 
-  who: "Who should this cold email go to? Name someone you have in mind, or give me a goal and I'll find a few people.",
+  who: "Who should your cold emails go to? Give me a goal and I'll find people to choose from, or name someone you have in mind.",
   shortlist: "I found a few people who fit. Pick the one you'd most like to hear from.",
+  pick: "Here's who I found, each with the page I found them on. Tick everyone you'd like to write to, and I'll draft each email.",
   details: "A few quick choices so the email says what you mean, in a voice that sounds like you.",
+  drafting: "Writing your emails now. Each one shows up here the moment it's ready, so you can start reading.",
   researching: [
     "Flying over to their corner of the internet.",
     "Reading about their recent work.",
@@ -38,6 +39,8 @@ export const BEAKER_LINES = {
   draftReady: "Special delivery! Here's your draft. Read it, make it yours, and check each fact against its source.",
   sendConfirm: "Ready to send? It goes from your Gmail exactly as written, and it can't be unsent.",
   sent: "Sent! Your letter is on its way. Replies often take a week or two, and that's normal.",
+  sentNext: "Sent! Your letter is on its way. Bringing up the next one.",
+  allSent: "All sent! Every letter in this batch is on its way. Replies often take a week or two, and that's normal.",
 
   gmailPitch: "Connect Gmail and I'll send emails for you, only when you press Send. I can't read your inbox.",
   safety: "A few ground rules. Use your school email or one your family approves. Tell a parent or teacher who you're writing to. Meet only in public or on campus. Never share your phone number or home address.",
@@ -47,9 +50,14 @@ export const BEAKER_LINES = {
     : "No reply yet? That's normal. You can send one short follow-up now."),
   followupReady: "It's been a while, and a gentle nudge is fair. I can draft a short follow-up in the same thread.",
 
-  triesLeft: (left, limit) => (left > 0
-    ? `${left} of ${limit} ${limit === 1 ? "try" : "tries"} left`
-    : "No tries left"),
+  /** "2 searches left, 10 emails left to send". `todayOnly`: the day's cap is
+   *  the tighter one, so the count is for today. */
+  budgetLeft: (finds, sends, todayOnly = false) =>
+    `${finds} ${finds === 1 ? "search" : "searches"} left, ${sends} ${sends === 1 ? "email" : "emails"} left to send${todayOnly ? " today" : ""}`,
+  /** The sends line on the review screen. */
+  sendsLeft: (n, todayOnly = false) => (n > 0
+    ? `${n} ${n === 1 ? "email" : "emails"} left to send${todayOnly ? " today" : ""}.`
+    : todayOnly ? "No sends left today." : "No emails left to send in this demo."),
   error: "A gust knocked me off course. Nothing was lost, so give it another try in a moment.",
 };
 

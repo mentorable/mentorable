@@ -8,8 +8,12 @@ import { looksPersonal, validEmail } from "./mailTools.js";
 // never guesses one), and the student can paste one they trust or open the
 // person's page to look. Editing it is always allowed; the tag only stays
 // while the address is still the one Beaker verified.
+//
+// `inbox`: the address Beaker found is the organization's team inbox (a
+// role address like info@ on their own site), not one person's. Said so
+// while the address is still that one.
 
-export default function RecipientField({ value, onChange, verifiedEmail, emailSourceUrl, lookUrl, readOnly = false }) {
+export default function RecipientField({ value, onChange, verifiedEmail, emailSourceUrl, lookUrl, readOnly = false, inbox = false }) {
   const ink = useAgentInk();
   const v = value.trim();
   const verified = !!verifiedEmail && v.toLowerCase() === verifiedEmail.trim().toLowerCase();
@@ -25,7 +29,7 @@ export default function RecipientField({ value, onChange, verifiedEmail, emailSo
           Verified
         </span>
         <span>
-          Found on{" "}
+          {inbox ? "Their team inbox, found on" : "Found on"}{" "}
           {emailSourceUrl ? <SourceLink url={emailSourceUrl}>{domainOf(emailSourceUrl)}</SourceLink> : "their own page"}
         </span>
       </span>
@@ -52,7 +56,7 @@ export default function RecipientField({ value, onChange, verifiedEmail, emailSo
 
   return (
     <div>
-      <FieldLabel htmlFor="oa-to">To</FieldLabel>
+      <FieldLabel htmlFor="oa-to">{verified && inbox ? "To (team inbox)" : "To"}</FieldLabel>
       {readOnly ? (
         <p id="oa-to" style={{ margin: 0, fontFamily: SANS, fontSize: "1rem", fontWeight: 600, color: TEXT, overflowWrap: "anywhere" }}>
           {v || "No address saved"}

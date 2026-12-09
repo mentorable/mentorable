@@ -13,13 +13,27 @@ message is fit to show the student.
 
 Facts about the student come only from their record, their note and their
 answer; facts about the recipient only from the research.
+
+Since Beaker v2 every first email is write_batch_draft: one Sonnet 5.5 call
+with structured output (it refuses the forced tool the other jobs use), the
+same checks, one repair call only when a check fails. write_draft and the
+second read (review_draft, revise_draft) stay for one release, unused by new
+code, on the model that takes a forced tool (OUTREACH_REWRITE_MODEL).
 """
+import json
 import logging
 import re
 from typing import Optional
 
+import anthropic
+
+import app.llm as llm
+from app import costs
 from app.llm import ModelUnavailable, tool_completion
-from app.models import OUTREACH_DRAFT_MODEL, OUTREACH_FOLLOWUP_MODEL, OUTREACH_REVIEW_MODEL, OUTREACH_REWRITE_MODEL
+from app.models import (
+    OUTREACH_DRAFT_EFFORT, OUTREACH_DRAFT_MODEL, OUTREACH_FOLLOWUP_MODEL, OUTREACH_REVIEW_MODEL,
+    OUTREACH_REWRITE_MODEL,
+)
 from app.nodes.agents.outreach import prompts
 from app.nodes.agents.outreach.research import Emit, progress_line
 from app.nodes.agents.outreach.voices import (
@@ -394,7 +408,7 @@ async def _draft_attempts(*, prompt: str, tool: dict, allowed: set[str], first: 
                           emit: Optional[Emit]) -> dict:
     extra = ""
     for attempt in (1, 2):
-        raw = await _call(model=OUTREACH_DRAFT_MODEL, system=prompts.DRAFT_SYSTEM, prompt=prompt + extra, tool=tool,
+        raw = await _call(model=OUTREACH_REWRITE_MODEL, system=prompts.DRAFT_SYSTEM, prompt=prompt + extra, tool=tool,
                           label="outreach_draft", max_tokens=1500)
         result, problems = check_draft(raw, allowed_urls=allowed, first=first, max_words=MAX_WORDS,
                                        min_words=MIN_FIRST_WORDS, allow_question=allow_question,
@@ -415,6 +429,136 @@ async def _draft_attempts(*, prompt: str, tool: dict, allowed: set[str], first: 
 
     await progress_line(emit, "check", "The draft still broke a rule", "failed")
     raise DraftFailed(COULD_NOT_WRITE)
+
+
+# ── The first email, one pass (Beaker v2) ────────────────────────────────────
+
+# A ceiling, not a spend: thinking and the reply share it. A reply is under
+# 1000 tokens; the rest is room to think at low effort.
+BATCH_MAX_TOKENS = 8000
+# A refusal by the model's safety classifiers is retried on the next model
+# down inside the same call (the server-side fallback beta), as Poise does. If
+# the API turns the beta down (a 400), the call is sent once without it.
+USE_FALLBACK = True
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+NO_REPLY = "No usable email came back. Write the whole email as JSON."
+
+
+def batch_system(*, record_text: str, first: str, grade: str, purpose: str, voice: str, length: str,
+                 student_note: str) -> list[dict]:
+    """The system blocks every draft in a batch shares: DRAFT_SYSTEM, then the
+    student, the purpose, the voice and the length, marked for the cache.
+    DRAFT_SYSTEM alone is about 1,200 words (1,600 tokens or more), well past
+    the 512 tokens Sonnet 5.5 needs before it caches a prefix, so the second
+    draft of a batch reads all of this from the cache and pays only for its
+    recipient."""
+    student = prompts.batch_student_block(record_text=record_text, first_name=first, grade=grade, purpose=purpose,
+                                          voice=voice, length=length, student_note=student_note)
+    return [{"type": "text", "text": prompts.DRAFT_SYSTEM},
+            {"type": "text", "text": student, "cache_control": {"type": "ephemeral"}}]
+
+
+async def _structured(system: list[dict], prompt: str) -> Optional[dict]:
+    """One structured call. The parsed reply, or None when it could not be
+    read (a refusal, a cut-off reply, no text block). Raises DraftFailed when
+    the model cannot be reached."""
+    try:
+        if USE_FALLBACK:
+            try:
+                return await _send(system, prompt, fallback=True)
+            except anthropic.BadRequestError:
+                logger.warning("[outreach_draft] the fallback beta was refused (400); sending without it")
+        return await _send(system, prompt, fallback=False)
+    except Exception as exc:
+        logger.warning(f"[outreach_draft] model unavailable: {type(exc).__name__}")
+        raise DraftFailed(UNAVAILABLE) from exc
+
+
+async def _send(system: list[dict], prompt: str, *, fallback: bool) -> Optional[dict]:
+    kwargs: dict = {
+        "model": OUTREACH_DRAFT_MODEL,
+        "max_tokens": BATCH_MAX_TOKENS,
+        "system": system,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    body: dict = {"output_config": {"effort": OUTREACH_DRAFT_EFFORT,
+                                    "format": {"type": "json_schema", "schema": prompts.draft_schema()}}}
+    if fallback:
+        body["fallbacks"] = "default"
+        kwargs["extra_headers"] = {"anthropic-beta": FALLBACK_BETA}
+    # In extra_body so an older SDK that does not know the parameters still sends them.
+    kwargs["extra_body"] = body
+    message = await llm._anthropic.messages.create(**kwargs)
+
+    stop = getattr(message, "stop_reason", None)
+    usage = getattr(message, "usage", None)
+    # After a fallback the reply is billed at the model that wrote it.
+    served = getattr(message, "model", None)
+    costs.record_anthropic("outreach_draft", served if isinstance(served, str) and served else OUTREACH_DRAFT_MODEL,
+                           usage)
+    logger.info(f"[outreach_draft] stop={stop} in={getattr(usage, 'input_tokens', '?')} "
+                f"cache_read={getattr(usage, 'cache_read_input_tokens', '?')} "
+                f"out={getattr(usage, 'output_tokens', '?')}")
+    if stop in ("refusal", "max_tokens"):
+        return None
+    # The last text block: after a fallback, any text before the switch is the
+    # declining model's and may be cut off. A thinking block is never the reply.
+    for block in reversed(list(getattr(message, "content", None) or [])):
+        if getattr(block, "type", None) == "text":
+            try:
+                parsed = json.loads(getattr(block, "text", "") or "")
+            except (TypeError, ValueError):
+                return None
+            return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+async def write_batch_draft(*, research: dict, record_text: str, student_name: str, grade: str, purpose: str,
+                            voice: str, length: str, student_note: str, emit: Optional[Emit] = None) -> dict:
+    """The first email in one pass: {"subject", "body", "claims",
+    "facts_to_verify"}, as write_draft returns it, never a question. One
+    structured call; one repair call, told what was wrong, only when a check
+    fails. Raises DraftFailed.
+
+    The shared system blocks (batch_system) come first and are cached; the
+    recipient's research follows in the message, so drafts in one batch share
+    a cached prefix. Progress goes to `emit` on the one line "draft"."""
+    if not valid_purpose(purpose):
+        raise DraftFailed("Pick what you would like from this person first.")
+    voice = voice if valid_voice(voice) else DEFAULT_VOICE
+    length = length if valid_length(length) else DEFAULT_LENGTH
+    first = first_name(student_name)
+    allowed = research_urls(research)
+    system = batch_system(record_text=record_text, first=first, grade=grade, purpose=purpose, voice=voice,
+                          length=length, student_note=clean_text(student_note, 300))
+    prompt = prompts.batch_recipient_prompt(research)
+    what = f"Writing a {LENGTHS[length]['label'].lower()} email in a {VOICES[voice]['label'].lower()} voice"
+    await progress_line(emit, "draft", what, "active")
+
+    extra = ""
+    try:
+        for attempt in (1, 2):
+            raw = await _structured(system, prompt + extra)
+            if isinstance(raw, dict):
+                result, problems = check_draft(raw, allowed_urls=allowed, first=first, max_words=MAX_WORDS,
+                                               min_words=MIN_FIRST_WORDS, allow_question=False, final=attempt == 2)
+            else:
+                result, problems = None, [NO_REPLY]
+            if not problems:
+                n = len(result["claims"])
+                tied = f", {n} detail{'s' if n != 1 else ''} tied to sources" if n else ""
+                await progress_line(emit, "draft", f"Draft written, {word_count(result['body'])} words{tied}", "done")
+                return result
+            logger.info(f"[outreach_draft] attempt {attempt} rejected: {len(problems)} problem(s)")
+            if attempt == 1:
+                await progress_line(emit, "draft", _fixing_label(problems), "active")
+            extra = prompts.correction(problems, tool=False)
+        raise DraftFailed(COULD_NOT_WRITE)
+    except DraftFailed as exc:
+        stopped = {SAFETY_STOP: "Stopped: this needs a trusted adult",
+                   UNAVAILABLE: "Could not reach the writing model"}.get(exc.message, "Could not write a clean draft")
+        await progress_line(emit, "draft", stopped, "failed")
+        raise
 
 
 async def rewrite_draft(*, research: dict, record_text: str, student_name: str, subject: str, body: str,
@@ -519,7 +663,7 @@ async def revise_draft(*, draft: dict, issues: list[dict], research: dict, recor
     ) + prompts.revision(draft, issues)
     await progress_line(emit, "revise", "Tightening it up", "active")
     try:
-        raw = await tool_completion(model=OUTREACH_DRAFT_MODEL, system=prompts.DRAFT_SYSTEM, prompt=prompt,
+        raw = await tool_completion(model=OUTREACH_REWRITE_MODEL, system=prompts.DRAFT_SYSTEM, prompt=prompt,
                                     tool=prompts.draft_tool(False), max_tokens=1500, label="outreach_revise")
         result, problems = check_draft(raw, allowed_urls=allowed, first=first, max_words=MAX_WORDS,
                                        min_words=MIN_FIRST_WORDS, allow_question=False, final=False)

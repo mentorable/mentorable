@@ -68,11 +68,12 @@ BUDGETS = {
     "wrapup":          ("total", 24),
 }
 
-# Which agent budget is the unit a crew task needs: one Beaker try, one Talon
-# find, one Quill review, one Poise mock. A task is offered only while the
-# student has one left, so the button never opens a page that cannot start.
+# Which agent budget is the unit a crew task needs: one Beaker find (a task's
+# link opens Beaker's goal box), one Talon find, one Quill review, one Poise
+# mock. A task is offered only while the student has one left, so the button
+# never opens a page that cannot start.
 CREW_UNITS = {
-    "beaker": ("outreach", "try"),
+    "beaker": ("outreach", "find"),
     "talon": ("finder", "find"),
     "quill": ("essay", "review"),
     "poise": ("interview", "mock"),
@@ -366,7 +367,7 @@ def panel_left(user_id: str) -> int:
 
 
 def agent_units_left(user_id: str) -> dict[str, int | None]:
-    """Units left for each crew agent: Beaker's tries, Talon's finds, Quill's
+    """Units left for each crew agent: Beaker's finds, Talon's finds, Quill's
     reviews, Poise's mocks. An agent that is switched off has 0. Never
     raises: a value that cannot be read is None, and None is never offered."""
     out: dict[str, int | None] = {agent: None for agent in CREW_UNITS}

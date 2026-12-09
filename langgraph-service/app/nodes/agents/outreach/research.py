@@ -11,6 +11,10 @@ model back for one more look:
 - find_people: a goal becomes a shortlist of three to five real people.
 - research_person: a named person becomes a few facts about their work, each
   with the page that states it, plus an email address if one is published.
+Since Beaker v2 the batch path is a fixed pipeline instead (discover.py for
+the candidates, facts.py for one candidate's pages), held to the same rules
+by calling the functions here: usable_url, supported_facts, same_person,
+looks_like_a_school_student, _verified_email.
 
 Nothing the model submits is trusted as sent. A link survives only if a
 search really returned it (or it is the page the student gave, fetched here),
@@ -164,18 +168,9 @@ class _SearchLines:
         self.open = []
 
 
-def _strict(schema):
-    """A tool's input schema as OpenAI's strict mode wants it: every property
-    required and no extras, all the way down. (Talon's research uses it.)"""
-    if isinstance(schema, dict):
-        out = {k: _strict(v) for k, v in schema.items()}
-        if out.get("type") == "object" and isinstance(out.get("properties"), dict):
-            out["required"] = list(out["properties"])
-            out["additionalProperties"] = False
-        return out
-    if isinstance(schema, list):
-        return [_strict(v) for v in schema]
-    return schema
+# A tool's input schema as OpenAI's strict mode wants it (Talon's research uses
+# it). It lives in prompts.py now, beside the draft's structured-output schema.
+_strict = prompts.strict_schema
 
 
 # ── Facts against the pages that state them ─────────────────────────────────
@@ -190,35 +185,123 @@ working research researches studies study using used uses lab labs professor uni
 SUPPORT_TEXT_MIN = 200             # shorter than this (a bare result title) says too little to check against
 
 
+SUPPORT_SHARE = 0.7                # of a fact's content words (by stem) that its page must hold
+
+# Capitalised words that start a sentence or stand for the person, not a name
+# the page has to hold.
+_PLAIN_CAPITALS = frozenset("""
+a an and as at by for from he her his in it its of on or our she the their they this that to we with dr prof
+mr mrs ms mx
+""".split()) | _STOPWORDS
+# Words of note, an award or a scandal, that no paraphrase of the page would
+# add: each one in a fact must be on its page, in some form.
+_NOTABLE = frozenset("""
+grant grants granted award awards awarded prize prizes fellowship fellowships tenure tenured million millions
+billion billions funded funding donation donated misconduct fired fraud accused accusation allegation
+allegations alleged investigation investigated lawsuit sued arrested scandal resigned retired died deceased
+closed shut suspended convicted charged plagiarism retracted retraction
+""".split())
+_NEGATION = re.compile(r"\b(no longer|never|not|no|neither|nor|without)\s+([a-z0-9]+)")
+
+
+def _stem(word: str) -> str:
+    """A rough stem, so a fair paraphrase still counts: reefs and reef,
+    recovery and recover, measures and measure."""
+    return re.sub(r"(?:ies|es|s|ing|ed|ly|y)$", "", word)[:6] or word[:6]
+
+
 def _content_words(text: str) -> set[str]:
     words = re.findall(r"[a-z0-9]+", (text or "").lower())
     return {w for w in words if len(w) >= 4 and w not in _STOPWORDS}
 
 
-def fact_supported(fact_text: str, source_text: str, *, share: float = 0.5) -> bool:
+def _numbers(text: str) -> set[str]:
+    """Every number in a text, without its commas: "$2,000,000" is 2000000,
+    "2021" is 2021, "3.5" is 3.5."""
+    return {n.replace(",", "").rstrip(".") for n in re.findall(r"\d[\d,.]*", text or "")}
+
+
+def _negations(text: str) -> set[tuple[str, str]]:
+    """Each negation with the word it negates ("not", "accept" for "does not
+    accept", "isn't accepting"), so "does not study" in a fact needs the page
+    to say so, not merely to hold a "not" somewhere."""
+    text = (text or "").lower().replace("’", "'").replace("n't", " not")
+    return {(neg, _stem(word)) for neg, word in _NEGATION.findall(text)}
+
+
+_ABBREVIATION = re.compile(r"(?:\b(?:Dr|Prof|Mr|Mrs|Ms|Mx|St|Jr|Sr|Inc|Co|Ltd|vs|Mt|Ft)|\b[A-Z]|\.[a-zA-Z])\.$")
+
+
+def _named_words(text: str) -> list[str]:
+    """The capitalised words of a text that are not a sentence's first word,
+    lowercased, split at hyphens and without a possessive: the names, places
+    and funders a fact mentions."""
+    out = []
+    for m in re.finditer(r"[A-Z][A-Za-z0-9'-]*", text or ""):
+        before = text[:m.start()].rstrip()
+        if not before or (before[-1] in ".!?:;\"(" and not _ABBREVIATION.search(before)):
+            continue                        # a sentence's first word is capitalised anyway
+        if m.start() > 0 and (text[m.start() - 1].isalnum() or text[m.start() - 1] in "'-"):
+            continue                        # inside a word (McDonald, O'Brien's tail)
+        word = re.sub(r"'s$", "", m.group(0).lower())
+        out.extend(p for p in re.split(r"[^a-z0-9]+", word) if p)
+    return out
+
+
+def fact_supported(fact_text: str, source_text: str, *, share: float = SUPPORT_SHARE,
+                   names: tuple = ()) -> bool:
     """Whether a fact is borne out by the text of the page (or the search
-    snippet) it cites: at least half of its content words appear there. A
-    model reading a page can still embroider it (a result the page never
-    states, a title it guessed); this catches the plain cases in code, and the
-    second reader of the draft catches the rest."""
-    words = _content_words(fact_text)
+    snippet) it cites, in code. Nothing reads the draft a second time, so a
+    clause the model added to a true sentence (a grant, a date, an award, an
+    allegation) must fail here:
+    - every number (a year, an amount, a count) is on the page;
+    - every capitalised word (a name, a place, a funder) is on the page,
+      apart from the words of `names` (the person's and organization's own,
+      which a page about them may leave out);
+    - every word of note (_NOTABLE: grants, awards, tenure, scandals) is on
+      the page in some form;
+    - a negation (not, no longer, never) is on the page too;
+    - and at least SUPPORT_SHARE of its content words, by rough stem.
+    A fair paraphrase of the page passes; a sentence with something new in it
+    does not."""
+    fact_text = fact_text or ""
+    source_text = source_text or ""
+    page_lower = source_text.lower()
+    page_words = set(re.findall(r"[a-z0-9]+", page_lower))
+    page_stems = {_stem(w) for w in page_words}
+    exempt = {w for name in names for w in re.findall(r"[a-z0-9]+", (name or "").lower())}
+
+    if not _numbers(fact_text) <= _numbers(source_text):
+        return False
+    for key in _named_words(fact_text):
+        if key not in _PLAIN_CAPITALS and key not in exempt and key not in page_words:
+            return False
+    fact_words = set(re.findall(r"[a-z0-9]+", fact_text.lower()))
+    for word in fact_words & _NOTABLE:
+        if word not in page_words and _stem(word) not in page_stems:
+            return False
+    if not _negations(fact_text) <= _negations(source_text):
+        return False
+    words = _content_words(fact_text) - exempt
     if not words:
         return True
-    have = _content_words(source_text)
-    return len(words & have) / len(words) >= share
+    have = sum(1 for w in words if w in page_words or _stem(w) in page_stems)
+    return have / len(words) >= share
 
 
-def supported_facts(raw, texts: dict) -> list:
+def supported_facts(raw, texts: dict, *, names: tuple = ()) -> list:
     """The submitted facts, less those the text seen at their URL does not
-    bear out. A fact whose page was never read (only its title came back) is
-    left to the URL check, as before."""
+    bear out (fact_supported; `names` are the person's and organization's
+    own). A fact whose page was never read (only its title came back) is left
+    to the URL check, as before."""
+    names = tuple(n for n in names if isinstance(n, str) and n)
     out = []
     for item in (raw if isinstance(raw, list) else []):
         if not isinstance(item, dict):
             continue
         source = texts.get(item.get("url")) if isinstance(item.get("url"), str) else None
         if isinstance(source, str) and len(source) >= SUPPORT_TEXT_MIN and not fact_supported(
-                str(item.get("text") or ""), source):
+                str(item.get("text") or ""), source, names=names):
             logger.info("[outreach_research] dropped a fact its page does not bear out")
             continue
         out.append(item)
@@ -718,7 +801,9 @@ async def research_person(target: dict, *, emit: Emit) -> Optional[dict]:
             return None, refusal(REFUSE_MINOR if kind == "minor" else REFUSE_PRIVATE)
 
         if status == "found":
-            checked = {**raw, "facts": supported_facts(raw.get("facts"), texts)}
+            person_raw = raw.get("person") if isinstance(raw.get("person"), dict) else {}
+            own = (name, organization, str(person_raw.get("name") or ""), str(person_raw.get("organization") or ""))
+            checked = {**raw, "facts": supported_facts(raw.get("facts"), texts, names=own)}
             result = await _found(checked, wanted_name=name, wanted_org=organization, searched=from_search,
                                   given=from_student, titles=titles, fetched=fetched, emit=emit)
             if result is None and not final:

@@ -11,6 +11,12 @@ which a model wrote and which can use the name.
 import re
 
 
+# Capitalised words that come before a name without making a proper noun of
+# it: "I'm Ada", "Hi Ada", "Dear Ada" lose the name like "my name is Ada".
+_NOT_A_NAME_PART = frozenset({"i", "i'm", "im", "i'd", "i've", "i'll", "hi", "hello", "hey", "dear", "me", "name",
+                              "it's", "this", "from", "thanks"})
+
+
 def without_name(text: str, full: str) -> str:
     """text with the student's name taken out, as a name only.
 
@@ -33,7 +39,9 @@ def without_name(text: str, full: str) -> str:
 
         def swap(m, text=text):
             before, after = text[max(0, m.start() - 60):m.start()], text[m.end():m.end() + 60]
-            if re.search(r"(?<![\w'-])[A-Z][\w'-]*[ \t]+$", before) or re.match(r"(?:'s)?[ \t]+[A-Z]", after):
+            prev = re.search(r"(?<![\w'-])([A-Z][\w'-]*)[ \t]+$", before)
+            if (prev and prev.group(1).lower().replace("’", "'") not in _NOT_A_NAME_PART) \
+                    or re.match(r"(?:'s)?[ \t]+[A-Z]", after):
                 return m.group(0)       # part of another proper noun: Central Park, Will Rogers
             return "the student"
         text = found.sub(swap, text)

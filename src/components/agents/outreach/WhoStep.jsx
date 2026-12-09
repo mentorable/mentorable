@@ -1,23 +1,23 @@
 import { useState } from "react";
 import { ArrowGlyph, Glyph } from "../Icons.jsx";
 import {
-  AMBER_BG, AMBER_TEXT, BORDER, DANGER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
+  AMBER_BG, AMBER_LINE, AMBER_TEXT, BORDER, DANGER, RADIUS, SANS, TEXT, TEXT_MUTED, WHITE, useAgentInk,
 } from "../agentUi.js";
 import {
   Button, CHOICE_CLASS, Counter, FieldLabel, INPUT_CLASS, Notice, SR_ONLY, inputStyle,
 } from "./flowUi.jsx";
 import {
-  BLOCK_COPY, EXAMPLE_GOALS, GOAL_MAX, GOAL_MIN, GOAL_RUNS, NAME_MAX, ORG_MAX, URL_MAX, researchBlock,
+  BLOCK_COPY, GOAL_MAX, GOAL_MIN, NAME_MAX, ORG_MAX, URL_MAX, blockFor,
 } from "./options.js";
 
 // Step 1: who the letter is for. A person the student has in mind (name,
-// school or company, an optional link), or a goal Beaker turns into a
-// shortlist of real people. Says what it costs before anything is spent, and
-// stops here when no tries are left.
+// school or company, an optional link), or a goal Beaker turns into a list
+// of 10 to 15 real people to pick from. Says what it costs before anything
+// is spent, and stops here when nothing is left to start with.
 
 const MODES = [
   { key: "person", label: "Someone I have in mind", hint: "A professor, scientist or professional you already know of." },
-  { key: "goal", label: "A goal", hint: "Tell Beaker what you're after, and it finds a few real people to pick from." },
+  { key: "goal", label: "A goal", hint: "Tell Beaker what you're after, and it finds 10 to 15 real people. You pick who to write to." },
 ];
 
 function ModeChoice({ mode, onMode }) {
@@ -54,12 +54,22 @@ function ModeChoice({ mode, onMode }) {
   );
 }
 
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/** "1 of your 2 searches (1 left)", or "1 of your searches (1 left)" when
+ *  status gave only what is left. */
+function uses(units, one, many) {
+  if (!units) return null;
+  const of = units.limit !== null ? `1 of your ${plural(units.limit, one, many)}` : `1 of your ${many}`;
+  return `${of} (${units.left} left)`;
+}
+
 /** The cost line, or the stop when nothing is left to start with. `block`:
- *  researchBlock's reason ("tries" or "searches"), or null. */
-function Tries({ tries, block, onBoard }) {
+ *  blockFor's reason ("finds" or "drafts"), or null. */
+function Cost({ mode, finds, drafts, block, onBoard }) {
   if (block) {
     return (
-      <div role="status" style={{ background: AMBER_BG, border: "1px solid #f3d9a4", borderRadius: RADIUS.control,
+      <div role="status" style={{ background: AMBER_BG, border: `1px solid ${AMBER_LINE}`, borderRadius: RADIUS.control,
         padding: "12px 14px", fontFamily: SANS, color: AMBER_TEXT, lineHeight: 1.55 }}>
         <p style={{ margin: 0, fontWeight: 800, fontSize: "1rem" }}>{BLOCK_COPY[block].title}</p>
         <p style={{ margin: "4px 0 10px", fontWeight: 600, fontSize: "0.98rem" }}>{BLOCK_COPY[block].line}</p>
@@ -67,27 +77,26 @@ function Tries({ tries, block, onBoard }) {
       </div>
     );
   }
-  if (!tries) return null;
+  const line = mode === "goal"
+    ? (uses(finds, "search", "searches") ? `Uses ${uses(finds, "search", "searches")}. Each email you pick uses a draft.` : null)
+    : (uses(drafts, "draft", "drafts") ? `Uses ${uses(drafts, "draft", "drafts")}.` : null);
+  if (!line) return null;
   return (
-    <p style={{ margin: 0, display: "flex", alignItems: "center", gap: 8, fontFamily: SANS, fontSize: "0.98rem",
-      fontWeight: 600, color: TEXT_MUTED, fontVariantNumeric: "tabular-nums" }}>
-      <Glyph kind="letter" size={16} />
-      Uses 1 of your {tries.limit} tries ({tries.left} left).
+    <p style={{ margin: 0, display: "flex", alignItems: "flex-start", gap: 8, fontFamily: SANS, fontSize: "0.98rem",
+      fontWeight: 600, color: TEXT_MUTED, fontVariantNumeric: "tabular-nums", lineHeight: 1.5 }}>
+      <span style={{ display: "flex", marginTop: 3, flexShrink: 0 }}><Glyph kind="letter" size={16} /></span>
+      {line}
     </p>
   );
 }
 
-/** tries, searches: the counts from status, or null when unknown. */
+/** finds, drafts: { left, limit } from unitsOf, or null when unknown. */
 export default function WhoStep({
-  mode, onMode, person, onPerson, goal, onGoal, tries, searches, busy, error, onContinue, onBoard,
+  mode, onMode, person, onPerson, goal, onGoal, finds, drafts, busy, error, onContinue, onBoard,
 }) {
-  const ink = useAgentInk();
   const [tried, setTried] = useState(false);   // show field errors only after a first attempt
-  const block = researchBlock({ tries, searches });
+  const block = blockFor({ finds, drafts }, { goal: mode === "goal" });
   const blocked = !!block;
-  // A goal takes two runs (find people, then read up on the pick). With one
-  // left, the shortlist would work and the pick would be refused.
-  const goalShort = !blocked && mode === "goal" && !!researchBlock({ tries, searches }, { runs: GOAL_RUNS });
 
   const name = person.name.trim();
   const goalLen = goal.trim().length;
@@ -99,7 +108,7 @@ export default function WhoStep({
   const submit = (e) => {
     e.preventDefault();
     setTried(true);
-    if (problem || blocked || goalShort || busy) return;
+    if (problem || blocked || busy) return;
     onContinue();
   };
 
@@ -138,35 +147,15 @@ export default function WhoStep({
           <textarea id="oa-goal" className={INPUT_CLASS} value={goal} maxLength={GOAL_MAX} rows={3}
             aria-invalid={tried && !!problem} aria-describedby={`oa-goal-count${tried && problem ? " oa-who-error" : ""}`}
             onChange={(e) => onGoal(e.target.value)}
-            placeholder="A professor near Tampa who studies coral reefs"
             style={{ ...inputStyle, resize: "vertical", minHeight: 96 }} />
           <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 4 }}>
             <Counter id="oa-goal-count" n={goal.length} max={GOAL_MAX} />
           </div>
-          <p style={{ margin: "6px 0 8px", fontFamily: SANS, fontSize: "0.95rem", fontWeight: 700, color: TEXT_MID }}>
-            Or start from an example:
-          </p>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            {EXAMPLE_GOALS.map((g) => (
-              <button key={g} type="button" className={FOCUS_CLASS} onClick={() => onGoal(g)}
-                style={{ fontFamily: SANS, fontSize: "0.95rem", fontWeight: 600, color: TEXT, textAlign: "left",
-                  background: goal === g ? ink.soft : WHITE, border: `1.5px solid ${goal === g ? ink.ring : BORDER}`,
-                  borderRadius: RADIUS.control, padding: "9px 12px", minHeight: 44, cursor: "pointer", lineHeight: 1.4,
-                  maxWidth: "100%" }}>
-                {g}
-              </button>
-            ))}
-          </div>
         </div>
       )}
 
-      <Tries tries={tries} block={block} onBoard={onBoard} />
-      {goalShort && (
-        <Notice tone="warn">
-          Beaker has one research run left, and a goal takes two: one to find people and one to read up on the
-          person you pick. Name someone you have in mind instead, and one run is enough.
-        </Notice>
-      )}
+      <Cost mode={mode} finds={finds} drafts={drafts} block={block}
+        onBoard={block === "finds" ? null : onBoard} />
 
       {tried && problem && <p id="oa-who-error" role="alert" style={{ margin: 0, fontFamily: SANS, fontWeight: 700,
         fontSize: "0.98rem", color: DANGER }}>{problem}</p>}
@@ -174,13 +163,13 @@ export default function WhoStep({
 
       {!blocked && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-          <Button kind="primary" type="submit" busy={busy} disabled={goalShort} style={{ minWidth: 180 }}>
+          <Button kind="primary" type="submit" busy={busy} style={{ minWidth: 180 }}>
             {mode === "goal" ? "Find people" : "Continue"}
             {!busy && <ArrowGlyph size={16} />}
           </Button>
           {mode === "goal" && (
             <span style={{ fontFamily: SANS, fontSize: "0.95rem", color: TEXT_MUTED, fontWeight: 600 }}>
-              This starts your try.
+              Nothing is written until you pick.
             </span>
           )}
         </div>

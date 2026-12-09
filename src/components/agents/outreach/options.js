@@ -4,8 +4,6 @@
 // the other. The backend also holds each option's prompt guidance, which the
 // page never needs.
 
-import { BEAKER_LINES } from "../../../lib/agents/registry.js";
-
 export const PURPOSES = [
   { key: "research", label: "Research opportunity",
     hint: "How a high school student could start learning their research, or who handles that." },
@@ -65,54 +63,62 @@ export const FOLLOWUP_MAX = 1500;
 export const MAX_WORDS = 175;
 export const FOLLOWUP_MAX_WORDS = 70;
 
-/** Tap-to-fill goals on the Who step. */
-export const EXAMPLE_GOALS = [
-  "A professor near me who studies marine biology and might talk to a high school student",
-  "Someone who works on apps for people with disabilities",
-  "A nurse or doctor who could tell me what their first years were like",
-];
-
 export const labelOf = (list, key) => list.find((o) => o.key === key)?.label || "";
 
 // ── What is left to spend (GET /agents/outreach/status) ──────────────────────
-// A try is one recipient; a research run is one paid search (a goal's
-// shortlist, or reading up on one person). Starting a try spends one of each,
-// and a pick from a list spends another run. A try whose research fails is
-// given back, but its run is not, so runs can run out while tries remain.
+// A find is one search for a goal: it shows 10 to 15 real people, and costs
+// nothing more however many of them the student picks. A draft is one email
+// Beaker researches and writes, from a pick or for a named person. A find
+// that turns up too few people, and a draft that fails, are given back.
 
 /** A { used, limit, left } count from status, or null when missing or malformed. */
 export function budgetOf(b) {
   return b && Number.isFinite(b.left) && Number.isFinite(b.limit) ? b : null;
 }
 
-/** A goal needs two runs: one to find people, one to read up on the pick. */
-export const GOAL_RUNS = 2;
+/** The most picks one batch drafts (service.PICK_MAX). */
+export const PICK_MAX = 10;
+
+/** What is left of a unit ("finds" or "drafts") as { left, limit }, from
+ *  status's `<unit>_left` (a number, or a { used, limit, left } count) or its
+ *  older `<unit>` count. `limit` is null when status only gave a number; the
+ *  whole thing is null when status said nothing readable. */
+export function unitsOf(status, unit) {
+  const raw = status?.[`${unit}_left`] ?? status?.[unit];
+  if (Number.isFinite(raw)) return { left: Math.max(0, raw), limit: null };
+  const b = budgetOf(raw);
+  return b ? { left: Math.max(0, b.left), limit: b.limit } : null;
+}
 
 /**
- * Why Beaker cannot start: "tries", "searches" or null. `charge`: false for a
- * pick from a list the student already has (no new try, but still a run).
- * `runs`: how many research runs the step needs.
+ * Why Beaker cannot start: "drafts", "finds" or null, from the counts
+ * unitsOf gives. `goal`: a search is about to run, so a find is needed too.
+ * `need`: how many drafts the step spends (a batch spends one per pick).
  */
-export function researchBlock(status, { charge = true, runs = 1 } = {}) {
-  const tries = budgetOf(status?.tries);
-  const searches = budgetOf(status?.searches);
-  if (charge && tries && tries.left <= 0) return "tries";
-  if (searches && searches.left < runs) return "searches";
+export function blockFor({ finds, drafts }, { goal = false, need = 1 } = {}) {
+  if (drafts && drafts.left < Math.max(1, need)) return "drafts";
+  if (goal && finds && finds.left <= 0) return "finds";
   return null;
 }
 
-/** The stop, in words, for each reason researchBlock gives: a heading, what
+/** blockFor, read straight from status. With no options it says whether
+ *  anything can be started at all (a named person needs only a draft). */
+export function researchBlock(status, opts) {
+  return blockFor({ finds: unitsOf(status, "finds"), drafts: unitsOf(status, "drafts") }, opts);
+}
+
+/** The stop, in words, for each reason blockFor gives: a heading, what
  *  Beaker says, and a short note for beside a disabled button. */
 export const BLOCK_COPY = {
-  tries: {
-    title: "No tries left",
-    line: BEAKER_LINES.boardNoTries,
-    short: "No tries left. Everything else here still works.",
+  finds: {
+    title: "No searches left",
+    line: "You've used both of your searches, so I can't look for new people. You can still write to someone you have in mind, add people to your board by hand, and send what's ready.",
+    short: "No searches left. You can still write to someone you have in mind.",
   },
-  searches: {
-    title: "No research runs left",
-    line: "I've run all the research this demo allows, so I can't start a new search. Everything here still works: add people by hand, edit drafts and send what's ready.",
-    short: "No research runs left. Everything else here still works.",
+  drafts: {
+    title: "No drafts left",
+    line: "You've used all the drafts this demo allows, so I can't write a new email. Everything here still works: edit your drafts, add people by hand and send what's ready.",
+    short: "No drafts left. Everything else here still works.",
   },
 };
 

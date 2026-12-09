@@ -4,14 +4,17 @@ import {
   BORDER, DANGER, RADIUS, SANS, SURFACE, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../agentUi.js";
 import { Button, CHOICE_CLASS, Counter, FieldLabel, INPUT_CLASS, Notice, SR_ONLY, inputStyle } from "./flowUi.jsx";
-import { BLOCK_COPY, LENGTHS, NOTE_MAX, PURPOSES, VOICES, researchBlock } from "./options.js";
+import { BLOCK_COPY, LENGTHS, NOTE_MAX, PURPOSES, VOICES, blockFor } from "./options.js";
 
 const PURPOSE_MISSING = "Pick one, so Beaker knows what to ask for.";
 
 // Step 3: what the email is for and how it sounds. Purpose (4), voice (4,
 // each with the example opening it would write), length (2) and one
 // optional line in the student's own words. Everything else Beaker knows
-// about the student comes from their Portfolio record.
+// about the student comes from their Portfolio record. For a batch it is
+// asked once, and every email in the batch is written with the same choices.
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function RadioCards({
   name, legend, hint, options, value, onChange, columns = "repeat(auto-fit, minmax(240px, 1fr))", render,
@@ -66,20 +69,30 @@ function Example({ text }) {
   );
 }
 
+/** The cost line beside the button. */
+function costLine({ batch, charge, drafts }) {
+  const left = drafts ? ` (${drafts.left} left)` : "";
+  if (batch) return `Uses ${plural(batch, "draft", "drafts")}${left}. A draft Beaker can't write is given back.`;
+  if (!charge) return "Part of the draft you already started. No extra cost.";
+  return drafts?.limit ? `Uses 1 of your ${drafts.limit} drafts${left}.` : `Uses 1 of your drafts${left}.`;
+}
+
 /**
- * choices: { purpose, voice, length, note }. charge: true when "Research and
- * draft" starts a new try (a named person), false for a pick from a list
- * (no new try, but still a research run). tries, searches: the counts from
- * status, or null when unknown.
+ * choices: { purpose, voice, length, note }. who: { name, organization } for
+ * one person, or null. batch: how many people a batch writes to (0 for one
+ * person). charge: true when submitting spends a draft (a named person, or a
+ * batch), false for a look-alike picked after the draft was already started.
+ * drafts: { left, limit } from unitsOf, or null when unknown. changeLabel:
+ * the words on the button beside `who` (or the batch line).
  */
 export default function DetailsStep({
-  who, onChangeWho, choices, onChoices, charge, tries, searches, busy, error, onSubmit,
+  who, batch = 0, onChangeWho, changeLabel = "Change", choices, onChoices, charge, drafts, busy, error, onSubmit,
 }) {
   const ink = useAgentInk();
   const [tried, setTried] = useState(false);
   const purposeRef = useRef(null);
   const missing = !choices.purpose;
-  const block = researchBlock({ tries, searches }, { charge });
+  const block = charge ? blockFor({ drafts }, { need: batch || 1 }) : null;
   const blocked = !!block;
 
   const submit = (e) => {
@@ -100,20 +113,28 @@ export default function DetailsStep({
 
   return (
     <form onSubmit={submit} noValidate style={{ display: "flex", flexDirection: "column", gap: 22 }}>
-      {who && (
+      {(who || batch > 0) && (
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 12px", background: WHITE,
           border: `1px solid ${BORDER}`, borderRadius: RADIUS.control, padding: "8px 8px 8px 14px" }}>
           <span style={{ flex: "1 1 200px", minWidth: 0, fontFamily: SANS, fontSize: "1rem", color: TEXT_MID, lineHeight: 1.5,
             overflowWrap: "anywhere" }}>
-            Writing to <strong style={{ color: TEXT }}>{who.name}</strong>
-            {who.organization ? `, ${who.organization}` : ""}
+            {batch > 0 ? (
+              <>Writing to <strong style={{ color: TEXT }}>{plural(batch, "person", "people")}</strong> from your list</>
+            ) : (
+              <>
+                Writing to <strong style={{ color: TEXT }}>{who.name}</strong>
+                {who.organization ? `, ${who.organization}` : ""}
+              </>
+            )}
           </span>
-          {onChangeWho && <Button kind="quiet" onClick={onChangeWho} disabled={busy}>Change</Button>}
+          {onChangeWho && <Button kind="quiet" onClick={onChangeWho} disabled={busy}>{changeLabel}</Button>}
         </div>
       )}
 
       <div>
-        <RadioCards name="oa-purpose" legend="What would you like from them?" options={PURPOSES} value={choices.purpose}
+        <RadioCards name="oa-purpose" legend="What would you like from them?"
+          hint={batch > 0 ? "One ask for the whole batch. You can change any email before you send it." : undefined}
+          options={PURPOSES} value={choices.purpose}
           onChange={(purpose) => onChoices({ purpose })} columns="repeat(auto-fit, minmax(290px, 1fr))"
           fieldsetRef={purposeRef} describedBy={tried && missing ? "oa-purpose-error" : undefined} />
         {tried && missing && (
@@ -134,7 +155,7 @@ export default function DetailsStep({
 
       <div>
         <FieldLabel htmlFor="oa-note" optional
-          hint="One line in your own words, like a project you did or why this caught your interest. Beaker uses only your Portfolio and what you write here.">
+          hint={`One line in your own words, like a project you did or why this caught your interest. Beaker uses only your Portfolio and what you write here${batch > 0 ? ", in every email of this batch" : ""}.`}>
           Anything Beaker should know?
         </FieldLabel>
         <textarea id="oa-note" className={INPUT_CLASS} rows={2} maxLength={NOTE_MAX} value={choices.note}
@@ -164,15 +185,14 @@ export default function DetailsStep({
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
         <Button kind="primary" type="submit" busy={busy} disabled={blocked} style={{ minWidth: 200 }}>
-          Research and draft
+          {batch > 0 ? `Write ${plural(batch, "email", "emails")}` : "Research and draft"}
           {!busy && <ArrowGlyph size={16} />}
         </Button>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontFamily: SANS, fontSize: "0.95rem",
-          fontWeight: 600, color: TEXT_MUTED, fontVariantNumeric: "tabular-nums" }}>
-          <span style={{ color: ink.text, display: "flex" }}><Glyph kind="letter" size={16} /></span>
-          {charge
-            ? (tries ? `Uses 1 of your ${tries.limit} tries (${tries.left} left).` : "Uses 1 of your tries.")
-            : "Part of the try you already started. No extra cost."}
+        <span style={{ display: "inline-flex", alignItems: "flex-start", gap: 8, fontFamily: SANS, fontSize: "0.95rem",
+          fontWeight: 600, color: TEXT_MUTED, fontVariantNumeric: "tabular-nums", lineHeight: 1.5, minWidth: 0,
+          flex: "1 1 220px" }}>
+          <span style={{ color: ink.text, display: "flex", marginTop: 3, flexShrink: 0 }}><Glyph kind="letter" size={16} /></span>
+          {costLine({ batch, charge, drafts })}
         </span>
       </div>
     </form>

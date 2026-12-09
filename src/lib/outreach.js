@@ -1,4 +1,5 @@
 import { supabase } from "./supabase.js";
+import { BEAKER_LINES } from "./agents/registry.js";
 
 // Beaker's board: the student's outreach pipeline (outreach_contacts).
 //
@@ -11,6 +12,10 @@ import { supabase } from "./supabase.js";
 // A card read here has the same shape as one the backend returns
 // (ContactPayload): every column except user_id and research, plus
 // email_verified and what is left of each per-card allowance.
+//
+// A card from a batch (one search, many drafts) carries find_id, and
+// address_kind says whether its address is a person's or a team inbox. Both
+// are the backend's columns: read here, never written.
 
 export const STAGES = [
   { key: "to_contact", label: "To contact",      hint: "People you'd like to reach." },
@@ -46,8 +51,10 @@ const BOARD_COLUMNS = [
 ].join(", ");
 const CONTACT_COLUMNS = [
   BOARD_COLUMNS, "voice", "length", "student_note", "why", "subject", "body", "claims", "sources",
-  "facts_to_verify", "followup_body", "gmail_thread_id", "message_id_header",
+  "facts_to_verify", "followup_body", "gmail_thread_id", "message_id_header", "find_id", "address_kind",
 ].join(", ");
+// What the review queue needs to know about each card of a batch.
+const QUEUE_COLUMNS = "id, name, stage, sent_at, last_sent_at, manual_sent_at, created_at";
 
 // The database's column grants for the `authenticated` role.
 const INSERT_COLUMNS = ["stage", "name", "title", "organization", "email", "notes", "follow_up_on", "position"];
@@ -293,6 +300,95 @@ export function placeAt(list, index) {
   return { position: i, respace };
 }
 
+// ─── The review queue (pure) ──────────────────────────────────────────────────
+// A batch's drafts open one after another on the review page. The order is
+// the order of the find's list (the candidate index), and a card that has
+// gone out, by Gmail or marked by hand, is skipped by Previous and Next.
+
+const isSent = (row) => !!lastSentAt(row);
+
+/**
+ * The queue for a find: [{ id, name, sent }] in the find's own order.
+ * `find`: the find payload (its `cards` map index to contact_id), or null
+ * when it could not be read. `rows`: the find's cards on the board
+ * (loadFindCards). A card the payload does not list comes after the rest,
+ * oldest first, and a card no longer on the board is left out.
+ */
+export function queueOrder(find, rows) {
+  const list = Array.isArray(rows) ? rows.filter((r) => r && r.id) : [];
+  const byId = new Map(list.map((r) => [r.id, r]));
+  const seen = new Set();
+  const out = [];
+  const cards = find && find.cards && typeof find.cards === "object" ? find.cards : {};
+  Object.entries(cards)
+    .map(([key, card]) => [Number(key), card])
+    .filter(([key, card]) => Number.isInteger(key) && card && typeof card.contact_id === "string")
+    .sort((a, b) => a[0] - b[0])
+    .forEach(([, card]) => {
+      const row = byId.get(card.contact_id);
+      if (row && !seen.has(row.id)) { seen.add(row.id); out.push(row); }
+    });
+  list.filter((r) => !seen.has(r.id))
+    .sort((a, b) => (Date.parse(a.created_at || "") || 0) - (Date.parse(b.created_at || "") || 0))
+    .forEach((r) => out.push(r));
+  return out.map((r) => ({ id: r.id, name: typeof r.name === "string" ? r.name : "", sent: isSent(r) }));
+}
+
+/** The nearest unsent card before (dir -1) or after (dir 1) `currentId`, or
+ *  null. With the current card not in the queue, "after" is the first unsent. */
+export function queueStep(items, currentId, dir) {
+  const list = Array.isArray(items) ? items : [];
+  const i = list.findIndex((x) => x.id === currentId);
+  if (i === -1) return dir > 0 ? (list.find((x) => !x.sent)?.id ?? null) : null;
+  for (let k = i + dir; k >= 0 && k < list.length; k += dir) {
+    if (!list[k].sent) return list[k].id;
+  }
+  return null;
+}
+
+/** Where the queue goes after `currentId` is sent: the next unsent card after
+ *  it, else the first one before it the student skipped, else null (all sent). */
+export function nextUnsent(items, currentId) {
+  return queueStep(items, currentId, 1) ?? (Array.isArray(items) ? items.find((x) => !x.sent && x.id !== currentId)?.id ?? null : null);
+}
+
+// ─── What is left to spend (GET /agents/outreach/status) ─────────────────────
+// Beaker's demo limits: searches (finds, each one shows 10 to 15 people),
+// drafts (one per email written), and sends (a lifetime total and a daily
+// cap). The status gives each as a number left; an older { left } object
+// reads the same.
+
+/** A count left, as a whole number, or null when missing or malformed. */
+export function leftOf(v) {
+  if (typeof v === "number" && Number.isFinite(v)) return Math.max(0, Math.trunc(v));
+  if (v && typeof v === "object" && typeof v.left === "number" && Number.isFinite(v.left)) return Math.max(0, Math.trunc(v.left));
+  return null;
+}
+
+/**
+ * { finds, drafts, sends, todayOnly } from the status, each null when the
+ * status did not say. `sends` is the tighter of the lifetime and daily
+ * counts; `todayOnly` is true when that is the day's cap.
+ */
+export function beakerBudget(status) {
+  const s = status && typeof status === "object" ? status : {};
+  const total = leftOf(s.sends_left_total);
+  const today = leftOf(s.sends_left_today);
+  const sends = total === null ? today : today === null ? total : Math.min(total, today);
+  return {
+    finds: leftOf(s.finds_left),
+    drafts: leftOf(s.drafts_left),
+    sends,
+    todayOnly: today !== null && (total === null || today < total),
+  };
+}
+
+/** "2 searches left, 10 emails left to send", or "" when the status lacks either. */
+export function budgetText(budget) {
+  if (!budget || budget.finds === null || budget.sends === null) return "";
+  return BEAKER_LINES.budgetLeft(budget.finds, budget.sends, budget.todayOnly);
+}
+
 // ─── Writes: only the student's columns ──────────────────────────────────────
 
 function text(value, max) {
@@ -379,7 +475,17 @@ export async function getContact(userId, id) {
   return toContact(data);
 }
 
-/** A card the student adds by hand (free, outside the tries). */
+/** The cards one find drafted (the review queue's rows), or [] when none. */
+export async function loadFindCards(userId, findId) {
+  const { data, error } = await supabase.from("outreach_contacts").select(QUEUE_COLUMNS)
+    .eq("user_id", userId).eq("find_id", findId)
+    .order("created_at", { ascending: true })
+    .limit(BOARD_LIMIT);
+  if (error) throw new OutreachError("Couldn't load this batch. Try again.", "load");
+  return data || [];
+}
+
+/** A card the student adds by hand (free, outside Beaker's limits). */
 export async function addContact(userId, fields) {
   const row = { user_id: userId, stage: "to_contact", ...clean(fields || {}, INSERT_COLUMNS) };
   if (!row.name) throw new OutreachError("Add a name.", "name_required");

@@ -259,29 +259,35 @@ def _outreach_line(c: dict) -> str:
 
 def _outreach_section(cards: list[dict], tries_left: int | None = None) -> str:
     """Beaker, the outreach agent on the Agents page, and their board. Always
-    included, so a question about emailing a professor finds its way there."""
+    included, so a question about emailing a professor finds its way there.
+    tries_left is the Beaker searches they have left (None when unknown)."""
     if tries_left is None:
-        tries = "Beaker has a small number of tries (a demo limit)."
+        tries = "Beaker has a small number of searches and drafts (a demo limit: about 10 emails in all)."
     elif tries_left > 0:
-        tries = f"They have {tries_left} Beaker {'try' if tries_left == 1 else 'tries'} left (a demo limit)."
+        tries = (f"They have {tries_left} Beaker {'search' if tries_left == 1 else 'searches'} left (a demo limit; "
+                 "about 10 emails in all).")
     else:
-        tries = "They have used all their Beaker tries, so Beaker cannot start a new outreach for them."
+        tries = ("They have used all their Beaker searches, so Beaker cannot look for new people for them. It may "
+                 "still have drafts left for a person they name.")
     text = (
         "## Beaker, the outreach agent\n"
         "Call Beaker what it is, a cold emailing tool. When it comes up, say in a sentence why cold emailing matters: "
         "most research spots, internships and mentorships open to high school students are never posted, so a short, "
         "specific email to the right person is often how they start.\n"
-        "On the Agents page, Beaker (a pelican) helps them reach a professor or professional about research, an "
-        "internship, an informational chat or advice: it finds the right person, checks the email address on a public "
-        "page, ties every fact about that person to a real source, and drafts a short email they review, edit and "
-        "send themselves. You can start Beaker for them from here with start_outreach; you cannot send, edit or "
-        "change their outreach. " + tries + "\n"
-        "- A first email to someone new: talk through who and what to ask. If they have a try left, offer to hand it "
-        "to Beaker, since an email written here has no sources behind it. Calling start_outreach only puts a card "
-        "under your reply that shows what Beaker will do and uses one of their tries if they tap Start, so call it "
-        "when they want Beaker: with person_name when they named someone, or with a goal (who to reach and why) to "
-        "have Beaker find a few people. Then say in a sentence what the card will do; never say Beaker has started, "
-        "and never write the email out yourself. If they have no tries left, do "
+        "On the Agents page, Beaker (a pelican) helps them reach professors, labs, companies and organisations about "
+        "research, an internship, an informational chat or advice. From one goal it finds 10 to 15 real people or "
+        "organisations, the student ticks who to write to, and Beaker drafts a short email to each: it checks every "
+        "address on a public page, ties every fact about the person to a real source, and the student reviews, "
+        "edits and sends each email themselves, one at a time. It can also write to one person they name. You can "
+        "start Beaker for them from here with start_outreach; you cannot send, edit or change their outreach. "
+        + tries + "\n"
+        "- A first email to someone new: talk through who and what to ask. Offer to hand it to Beaker, since an "
+        "email written here has no sources behind it. Calling start_outreach only puts a card under your reply that "
+        "shows what Beaker will do, and uses one of their searches (for a goal) or drafts (for a named person) only "
+        "if they tap Start, so call it when they want Beaker: with person_name when they named someone, or with a "
+        "goal (who to reach and why) to have Beaker find people to pick from. Include the purpose, and the voice and "
+        "a note if they said. Then say in a sentence what the card will do; never say Beaker has started, and never "
+        "write the email out yourself. If they have no searches left and name nobody, do "
         "not call it: help them write the email themselves, with one small ask and only facts about the person they "
         "have checked on a real page.\n"
         "- A reply to someone who wrote back, or anything after the first email: help them write it here. Beaker "

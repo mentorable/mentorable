@@ -202,11 +202,39 @@ def domain_of(url_or_email: str) -> str:
 _SECOND_LEVEL = {"ac", "co", "com", "edu", "gov", "net", "org", "sch", "gob", "go", "or", "ne"}
 
 
+# Hosts where every subdomain is somebody else's site (alice.github.io and
+# bob.github.io are two people, not one organization). On these the site is
+# the whole name down to the user's own label.
+SHARED_HOSTS = (
+    "github.io", "gitlab.io", "wordpress.com", "blogspot.com", "wixsite.com", "squarespace.com", "weebly.com",
+    "sites.google.com", "netlify.app", "vercel.app", "pages.dev", "herokuapp.com", "web.app", "firebaseapp.com",
+    "tumblr.com", "substack.com", "carrd.co", "webflow.io", "glitch.me", "notion.site", "square.site",
+    "godaddysites.com", "myshopify.com", "business.site", "wix.com", "strikingly.com", "jimdosite.com",
+    "edublogs.org", "wpengine.com", "azurewebsites.net", "onrender.com", "fly.dev", "repl.co", "neocities.org",
+)
+# Locality names under a US state (pinellas.k12.fl.us, ci.tampa.fl.us): the
+# state's .us space is shared by every school district, city and county in it.
+_US_LOCALITY = {"k12", "lib", "cc", "state", "co", "ci", "city", "county", "town", "vil", "pvt", "tec", "gen",
+                "dst", "mus", "cog", "isd"}
+
+
 def site_of(url_or_email: str) -> str:
     """The organization's domain, near enough without the public suffix list:
     biology.usf.edu and mail.usf.edu are both usf.edu, and cam.ac.uk stays
-    cam.ac.uk."""
-    labels = [label for label in domain_of(url_or_email).split(".") if label]
+    cam.ac.uk. On a shared host (SHARED_HOSTS: alice.github.io,
+    harbor.wordpress.com) and under a US state's .us space
+    (pinellas.k12.fl.us), it is the user's own name, never the provider's."""
+    host = domain_of(url_or_email)
+    labels = [label for label in host.split(".") if label]
+    for shared in SHARED_HOSTS:
+        if host == shared:
+            return host
+        if host.endswith("." + shared):
+            return ".".join(labels[-(shared.count(".") + 2):])
+    if len(labels) >= 3 and labels[-1] == "us" and len(labels[-2]) == 2:
+        if len(labels) >= 4 and labels[-3] in _US_LOCALITY:
+            return ".".join(labels[-4:])
+        return ".".join(labels[-3:])
     if len(labels) >= 3 and labels[-2] in _SECOND_LEVEL and len(labels[-1]) == 2:
         return ".".join(labels[-3:])
     return ".".join(labels[-2:])

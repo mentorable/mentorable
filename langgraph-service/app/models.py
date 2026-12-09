@@ -15,8 +15,9 @@ extraction jobs where quality barely moves but cost moves a lot.
 # price is not the whole story, because Claude 4.7 and later tokenize to roughly
 # 30% more tokens for the same text, so the real saving is nearer 13% than 33%.
 SONNET = "claude-sonnet-5"
-# Sonnet 5.5, used by one job only (Poise's feedback, below); the rest of the
-# app stays on Sonnet 5 until a check script shows the newer one is worth it.
+# Sonnet 5.5, used by two jobs (Poise's feedback and Beaker's first email,
+# below); the rest of the app stays on Sonnet 5 until a check script shows the
+# newer one is worth it.
 SONNET_55 = "claude-sonnet-5-5"
 # Haiku 5.5 replaced Haiku 4.5 on 2026-11-18: $0.10/$0.50 per MTok against
 # $1/$5, and better at following instructions. Its tokenizer counts the same
@@ -94,14 +95,29 @@ QUEST_WRAPUP_MODEL  = HAIKU
 # The research is an agent loop (outreach/graph.py): the model decides what to
 # search, which page to open and when it has enough, so it needs the stronger
 # model's judgement about whether a page really is the right person. It is
-# capped (searches, opens, turns) per run, and a student has two tries.
+# capped (searches, opens, turns) per run.
 # Nothing it submits is trusted as sent: links, facts, addresses and minors are
 # all checked in code.
+# Since Beaker v2 the agent loop serves only the named-person research.
 OUTREACH_AGENT_MODEL    = SONNET
-# The second reader of a draft (outreach/graph.py's critique): checks each
-# sentence about the recipient against its fact, the ask, the voice.
+# The batch (Beaker v2) is a fixed pipeline instead (outreach/discover.py and
+# facts.py): Haiku writes the searches, reads the results into 10 to 15
+# candidates, and reads each picked candidate's pages for facts and addresses.
+# Code checks every link, fact, name and address afterwards, as before.
+OUTREACH_FIND_MODEL     = HAIKU
+OUTREACH_FACTS_MODEL    = HAIKU
+# The first email (draft.write_batch_draft): one Sonnet 5.5 pass per draft, no
+# critique or revise, at low effort (it thinks by default). Sonnet 5.5 refuses
+# a forced tool call, so it is asked for structured output instead, the way
+# Poise's feedback is.
+OUTREACH_DRAFT_MODEL    = SONNET_55
+OUTREACH_DRAFT_EFFORT   = "low"
+# The second reader of a draft (outreach/graph.py's critique), no longer used
+# by new code: checks each sentence about the recipient against its fact, the
+# ask, the voice.
 OUTREACH_REVIEW_MODEL   = SONNET
-OUTREACH_DRAFT_MODEL    = SONNET
+# The tone rewrites, and the old forced-tool draft path (draft.write_draft and
+# revise_draft, unused since v2), which needs a model that takes a forced tool.
 OUTREACH_REWRITE_MODEL  = SONNET
 OUTREACH_FOLLOWUP_MODEL = HAIKU
 

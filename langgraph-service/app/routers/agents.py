@@ -10,11 +10,13 @@ calls in the student's browser: the signed state it carries says whose
 connection it is. The browser sends its time zone in an X-Timezone header,
 used only while none is stored.
 
-The long calls (Beaker's shortlist and draft, Talon's find) are Server-Sent
+The long calls (Beaker's find, batch and draft, Talon's find) are Server-Sent
 Events: a checklist of progress events, then one final event, then [DONE].
-The work runs as a task that keeps going if the browser goes away, so a paid
-try or find always ends on the board or refunded. The service stops a run at
-its own deadline and gives the unit back ("timed_out"); the stream has a later
+Beaker's batch also sends one card event per pick as it lands or fails
+({"type": "card", "event": "card", ...}), before its final event. The work
+runs as a task that keeps going if the browser goes away, so a paid find or
+draft always ends on the board or refunded. The service stops a run at its
+own deadline and gives the unit back ("timed_out"); the stream has a later
 one of its own, in case a run ever gets stuck past that. Anything refused
 before the work starts (a bad body, nothing left to spend) is a plain HTTP
 error instead of a stream.
@@ -28,7 +30,7 @@ stream too (fetching, reading, notes, scores), its other calls are plain
 JSON, and all are private the same way: there the message can carry what a
 student said in a mock interview.
 
-The create calls (Beaker's shortlist and draft, Talon's find, Quill's new
+The create calls (Beaker's find and draft, Talon's find, Quill's new
 essay, Poise's new mock) may carry an optional quest_task_id: the day's Quest
 task the page was opened from. The body goes to the service whole, and the
 service checks the id (app/nodes/quest/links.py) and stores it on the rows it
@@ -68,7 +70,7 @@ SERVER_ERROR = "Something went wrong. Try again."
 STREAM_GRACE = 30.0
 TIMED_OUT = "Beaker took too long on this one and stopped."
 
-# The running shortlist, draft and find tasks. A bare create_task can be
+# The running find, batch, draft and review tasks. A bare create_task can be
 # garbage collected mid-flight, and these must finish even after the browser
 # leaves.
 _TASKS: set[asyncio.Task] = set()
@@ -146,7 +148,7 @@ async def _sse(user_id: str, label: str, work: Callable[[Callable], Awaitable[di
 
     deadline is the service's own run deadline (Beaker's when not given; read
     at call time), timed_out the message if the stream's later one fires, and
-    event the agent's PostHog prefix ("outreach_shortlist", "finder_find"),
+    event the agent's PostHog prefix ("outreach_find", "finder_find"),
     sent with `props` and the result.
 
     private: log an unexpected error by its type and where it was raised,
@@ -244,10 +246,25 @@ async def outreach_status(raw: Request, user_id: str = Depends(verify_jwt)):
     return await _run(user_id, "status", lambda: svc.status(user_id, _tz(raw)))
 
 
-@router.post("/outreach/shortlist")
-async def outreach_shortlist(raw: Request, user_id: str = Depends(verify_jwt)):
+# The goal and the picks never go to PostHog: only how many were picked.
+
+@router.post("/outreach/find")
+async def outreach_find(raw: Request, user_id: str = Depends(verify_jwt)):
     body = await _body(raw)
-    return await _sse(user_id, "shortlist", lambda emit: svc.shortlist(user_id, body, emit))
+    return await _sse(user_id, "find", lambda emit: svc.find(user_id, body, emit), deadline=svc.FIND_DEADLINE)
+
+
+@router.get("/outreach/finds/{find_id}")
+async def outreach_get_find(find_id: str, user_id: str = Depends(verify_jwt)):
+    return await _run(user_id, "get_find", lambda: svc.get_find(user_id, find_id))
+
+
+@router.post("/outreach/finds/{find_id}/draft")
+async def outreach_draft_batch(find_id: str, raw: Request, user_id: str = Depends(verify_jwt)):
+    body = await _body(raw)
+    picks = body.get("picks")
+    return await _sse(user_id, "batch", lambda emit: svc.draft_batch(user_id, find_id, body, emit),
+                      deadline=svc.BATCH_DEADLINE, props={"picks": len(picks) if isinstance(picks, list) else 0})
 
 
 @router.post("/outreach/draft")

@@ -4,8 +4,9 @@ import { requireUser } from "../lib/auth.js";
 import { agentsApi } from "../lib/agentsApi.js";
 import { BEAKER_LINES } from "../lib/agents/registry.js";
 import {
-  STAGES, addContact, defaultFollowUpOn, deleteContact, followUpDue, groupByStage, lastSentAt, loadBoard,
-  moveContact, placeAt, sentStampFor, stageLabel, toContact, topPosition, updateContact, daysSinceSent,
+  STAGES, addContact, beakerBudget, budgetText, defaultFollowUpOn, deleteContact, followUpDue, groupByStage,
+  lastSentAt, loadBoard, moveContact, placeAt, sentStampFor, stageLabel, toContact, topPosition, updateContact,
+  daysSinceSent,
 } from "../lib/outreach.js";
 import { ArrowGlyph, Glyph } from "../components/agents/Icons.jsx";
 import {
@@ -20,15 +21,15 @@ import BoardSkeleton from "../components/agents/outreach/BoardSkeleton.jsx";
 import BoardToast from "../components/agents/outreach/BoardToast.jsx";
 import ContactDrawer from "../components/agents/outreach/ContactDrawer.jsx";
 import { pageLinkIn } from "../components/agents/outreach/ContactForm.jsx";
-import { COLUMN_GAP, COLUMN_MIN, SCROLL_CLASS, SR_ONLY, boardRing, triesText } from "../components/agents/outreach/BoardUi.js";
-import { BLOCK_COPY, budgetOf, researchBlock } from "../components/agents/outreach/options.js";
+import { COLUMN_GAP, COLUMN_MIN, SCROLL_CLASS, SR_ONLY, boardRing } from "../components/agents/outreach/BoardUi.js";
+import { BLOCK_COPY, researchBlock } from "../components/agents/outreach/options.js";
 import { SIDEBAR_WIDTH } from "../components/common/Sidebar.jsx";
 import { useIsMobile } from "../hooks/useIsMobile.js";
 
 // Beaker's board (/agents/outreach): everyone the student is reaching out to,
 // from a first idea to a finished conversation, in six stages. Cards come
-// from Beaker's tries and from the student's own hand (free). Calm shell,
-// playful pelican.
+// from Beaker's searches and drafts and from the student's own hand (free).
+// Calm shell, playful pelican.
 //
 // Moves are optimistic: the card jumps at once and jumps back, with a
 // message, if the save fails. Desktop drags between columns; every card also
@@ -98,7 +99,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
     if (!alive.current) return;
     if (!user) { navigate?.("/auth"); return; }
     setUserId(user.id);
-    // Tries and Gmail come from the backend; the board works without them.
+    // What is left to spend, and Gmail, come from the backend; the board works without them.
     api.status()
       .then((s) => { if (alive.current) setStatus(s || null); })
       .catch((e) => console.warn("[outreach] status failed:", e));
@@ -131,12 +132,19 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
 
   const grouped = useMemo(() => groupByStage(cards), [cards]);
   const today = new Date();
-  const tries = budgetOf(status?.tries);
-  // Nothing new can start: no tries, or no research runs (which a try whose
-  // research failed still used up). Everything else on the board still works.
+  // "2 searches left, 10 emails left to send", once the status has answered.
+  const budget = beakerBudget(status);
+  const counts = budgetText(budget);
+  // Nothing new can start: no drafts left (a named person needs one, and so
+  // does every pick from a search). Everything else on the board still works.
   const block = researchBlock(status);
   const stop = block ? BLOCK_COPY[block] : null;
-  const openTry = status?.open_try?.id ? status.open_try : null;
+  // Out of searches but not drafts: Beaker can still write to someone named.
+  const noFinds = !stop && budget.finds === 0;
+  // A search waiting on its picks, or still writing; else (the named path) a
+  // try waiting on one answer.
+  const openFind = status?.open_find?.id ? status.open_find : null;
+  const openTry = !openFind && status?.open_try?.id ? status.open_try : null;
   const due = cards.filter((c) => followUpDue(c, today))
     .sort((a, b) => (daysSinceSent(b, today) ?? 0) - (daysSinceSent(a, today) ?? 0));
   const activeTab = tab || STAGES.find((s) => grouped[s.key].length)?.key || STAGES[0].key;
@@ -385,10 +393,11 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
   // the invitation on an empty board, the follow-up that is due (the nudge
   // under it lists the cards), or hello.
   const hello = stop ? stop.line
-    : empty ? BEAKER_LINES.boardEmpty
+    : empty ? (noFinds ? BLOCK_COPY.finds.line : BEAKER_LINES.boardEmpty)
     : due.length ? BEAKER_LINES.nudge(due[0].name, daysSinceSent(due[0], today))
+    : noFinds ? BLOCK_COPY.finds.line
     : BEAKER_LINES.boardHello;
-  const counts = Object.fromEntries(STAGES.map((s) => [s.key, grouped[s.key].length]));
+  const stageCounts = Object.fromEntries(STAGES.map((s) => [s.key, grouped[s.key].length]));
   const columnProps = {
     today, stages: STAGES, busyIds: pending,
     onOpen: openCard, onDetails: openDetails, onMove: moveToStage, onReorder: reorder,
@@ -402,7 +411,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
 
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px 12px", margin: "18px 0 22px" }}>
           <button type="button" className={`${FOCUS_CLASS} ${stop ? "" : PRESS_CLASS}`}
-            aria-disabled={!!stop || undefined} aria-describedby={tries || stop ? "ob-tries" : undefined}
+            aria-disabled={!!stop || undefined} aria-describedby={counts || stop ? "ob-budget" : undefined}
             onClick={() => { if (!stop) navigate?.(newPath({})); }}
             style={{ minHeight: 48, padding: "0 22px", display: "inline-flex", alignItems: "center", gap: 9,
               borderRadius: RADIUS.control, border: stop ? `1.5px solid ${BORDER}` : "none",
@@ -416,27 +425,31 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
               background: WHITE, color: TEXT_MID, fontFamily: SANS, fontSize: "1rem", fontWeight: 700, cursor: "pointer" }}>
             Add a contact
           </button>
-          {(tries || stop) && (
-            <span id="ob-tries" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontFamily: SANS,
+          {(counts || stop) && (
+            <span id="ob-budget" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontFamily: SANS,
               fontSize: "0.95rem", fontWeight: 700, color: stop ? AMBER_TEXT : TEXT_MUTED, fontVariantNumeric: "tabular-nums" }}>
-              {stop ? stop.title : triesText(tries.left)}
+              {stop ? (counts ? `${stop.title}. ${counts}` : stop.title) : counts}
               {stop && <span style={SR_ONLY}>. {stop.line}</span>}
             </span>
           )}
         </div>
 
-        {openTry && (
+        {(openFind || openTry) && (
           <div style={{ maxWidth: 760, margin: "-6px 0 22px", padding: "12px 12px 12px 16px", background: WHITE,
             borderStyle: "solid", borderWidth: "1px 1px 1px 4px", borderRadius: RADIUS.control,
             borderColor: `${BORDER} ${BORDER} ${BORDER} ${boardRing(ink.accent)}`,
             display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 14px" }}>
             <p style={{ flex: "1 1 260px", margin: 0, fontFamily: SANS, fontSize: "1rem", fontWeight: 600, color: TEXT, lineHeight: 1.5 }}>
-              {openTry.pending_question
-                ? "Beaker has one quick question before it can write your draft."
-                : "You have an outreach in progress."}
+              {openFind
+                ? (openFind.status === "drafting"
+                  ? "Beaker is writing your emails. Open them to start reading the ones that are ready."
+                  : "Beaker found people for you. Pick who you'd like to write to.")
+                : openTry.pending_question
+                  ? "Beaker has one quick question before it can write your draft."
+                  : "You have an outreach in progress."}
             </p>
             <button type="button" className={`${FOCUS_CLASS} ${PRESS_CLASS}`}
-              onClick={() => navigate?.(newPath({ try: openTry.id }))}
+              onClick={() => navigate?.(newPath(openFind ? { find: openFind.id } : { try: openTry.id }))}
               style={{ minHeight: 44, padding: "0 16px", display: "inline-flex", alignItems: "center", gap: 8,
                 borderRadius: RADIUS.control, border: "none", background: ink.button.bg, color: ink.button.fg,
                 fontFamily: SANS, fontSize: "0.95rem", fontWeight: 700, cursor: "pointer" }}>
@@ -447,7 +460,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
         )}
 
         {empty ? (
-          <BoardEmpty stopLine={stop?.line || null} onGoal={(goal) => navigate?.(newPath({ goal }))} />
+          <BoardEmpty stopped={!!stop} canFind={!noFinds} onNew={() => navigate?.(newPath({}))} />
         ) : (
           <>
             <BoardNudges cards={due} today={today} onOpen={openCard} />
@@ -455,7 +468,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
             <h2 ref={boardHeadingRef} tabIndex={-1} style={SR_ONLY}>Your board</h2>
             {isMobile ? (
               <>
-                <BoardTabs stages={STAGES} counts={counts} value={activeTab}
+                <BoardTabs stages={STAGES} counts={stageCounts} value={activeTab}
                   onChange={(key) => { setTab(key); writeTab(key); }} />
                 <div ref={panelRef} id={PANEL_ID} role="tabpanel" aria-labelledby={tabId(activeTab)} tabIndex={-1}
                   style={{ outline: "none", marginTop: 6 }}>

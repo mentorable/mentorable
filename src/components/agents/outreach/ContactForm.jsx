@@ -229,7 +229,7 @@ export default function ContactForm({
             <p id={id("draft-how")} style={{ margin: "0 0 10px", fontFamily: SANS, fontSize: "0.95rem", fontWeight: 600,
               color: TEXT, lineHeight: 1.5 }}>
               Want Beaker to read up on {values.name.trim() || "them"} and draft an email? Your changes here are saved
-              first. Beaker puts its draft on a new card, and this card stays as it is. It uses one of your tries.
+              first. Beaker puts its draft on a new card, and this card stays as it is. It uses one of your drafts.
               {link && ` It starts from the link in your notes (${hostOf(link) || "their page"}).`}
             </p>
             <button type="button" className={`${FOCUS_CLASS} ${PRESS_CLASS}`} aria-disabled={!canDraft || undefined}

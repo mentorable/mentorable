@@ -96,15 +96,16 @@ def _load(user_id: str) -> StudentState:
     except Exception as exc:
         logger.warning(f"[chat] outreach board failed to load for {user_id}: {exc}")
         outreach = []
-    # Beaker's tries left, so the advisor never sends a student to a tool that
-    # cannot start anything for them. None when it cannot be read.
+    # Beaker's finds (searches) left, so the advisor never sends a student to a
+    # tool that cannot start anything for them. None when it cannot be read.
+    # It travels as _outreach_tries_left, which the prompt reads as searches.
     try:
         used = sum(int(r.get("used") or 0) for r in (
             supabase.from_("agent_usage").select("used").eq("user_id", user_id)
-            .eq("agent", "outreach").eq("kind", "try").execute().data or []))
-        tries_left = max(0, get_agent("outreach").budgets["try"][1] - used)
+            .eq("agent", "outreach").eq("kind", "find").execute().data or []))
+        tries_left = max(0, get_agent("outreach").budgets["find"][1] - used)
     except Exception as exc:
-        logger.warning(f"[chat] outreach tries failed to load for {user_id}: {exc}")
+        logger.warning(f"[chat] outreach finds failed to load for {user_id}: {type(exc).__name__}")
         tries_left = None
 
     # Their Talon board (the Agents page's opportunity hawk): only what they

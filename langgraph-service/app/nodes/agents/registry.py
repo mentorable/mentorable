@@ -2,7 +2,7 @@
 The agents: playful specialists on the Agents page, each with its own screen,
 its own prompt and its own budgets. This is the backend's list of them.
 
-A budget is (period, limit): "total" is a lifetime cap (the demo's two tries,
+A budget is (period, limit): "total" is a lifetime cap (the demo's two finds,
 no monthly reset), "day" resets at midnight UTC. Not the student's own
 midnight: profiles.timezone is theirs to edit, and moving it would start a new
 day, so a daily cap counted in it could be spent several times over in one.
@@ -24,25 +24,37 @@ class AgentSpec:
 
 
 AGENTS: dict[str, AgentSpec] = {
-    # Beaker the pelican: researches a professor or professional, drafts a
-    # sourced email, and sends it through the student's own Gmail.
-    # A try is one recipient start to finish; sends count first emails and
-    # follow-ups together. A search is one paid research run (a shortlist, or
-    # researching a person). A try is given back when its research fails, but
-    # the search it ran is not: that caps what failed retries can cost. Two
-    # tries need at most four; the rest covers a few honest retries.
+    # Beaker the pelican: finds real people for a goal, researches the ones the
+    # student picks, drafts a sourced email to each, and sends each one through
+    # the student's own Gmail, one tap at a time.
+    # A find is one search pass for a goal that shows 10 to 15 people. It is
+    # given back when the search fails or keeps fewer than three people.
+    # A draft is one picked person researched and written to (or one named
+    # person, from the Who step or from chat). Spent up front, one per pick,
+    # and given back for each pick that fails, at most once.
     # A write is every other paid model call: a rewrite or a follow-up draft.
     # Each card has its own caps (3 of each), but students can add cards by
     # hand, and a rewrite can be made to fail on purpose, so the per-card counts
     # (given back when the model's answer is unusable) cannot bound the spend.
     # A write is taken before the call and never given back, so a failure
-    # cannot be repeated for free. Two agent cards need at most 12.
-    # Since the research became an agent loop (outreach/graph.py), one search
-    # unit pays for a whole run of up to five searches, five page opens and
-    # eight Sonnet turns, with one look again when the first answer falls short.
+    # cannot be repeated for free.
+    # send counts first emails and follow-ups together per UTC day; send_total
+    # counts first emails only, for the life of the demo. A send that Gmail
+    # refused gives both back; one Gmail may have sent keeps them.
+    # The old "try" and "search" units are gone; their agent_usage rows stay.
+    # find_back and draft_back count the finds and drafts given back after a
+    # paid run that did not land (Quill's pattern), and are never given back
+    # themselves. Once one is spent, a failed run keeps its unit. Without them
+    # a goal nobody fits, a name that does not exist, or a batch whose picks
+    # always fail could be run again for free for ever, each run paying for
+    # searches and model calls. Sized for honest retries: as many again as
+    # the budget itself, so a student's paid runs are bounded at 4 finds and
+    # 40 drafts. Nothing that ran no search counts (a write that failed, a
+    # batch cut off by a restart).
     "outreach": AgentSpec("outreach", "Beaker", True,
-                          {"try": ("total", 2), "search": ("total", 10), "write": ("total", 20),
-                           "send": ("day", 5)}),
+                          {"find": ("total", 2), "draft": ("total", 20), "write": ("total", 20),
+                           "send": ("day", 10), "send_total": ("total", 10),
+                           "find_back": ("total", 2), "draft_back": ("total", 20)}),
     # Talon the hawk: finds real scholarships and activities, checks each one
     # against its own page, and keeps the ones the student wants on a board.
     # A find is one brief searched once, in either lane, given back when the

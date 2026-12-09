@@ -304,6 +304,12 @@ def _beaker(rows: dict) -> tuple[str, bool] | None:
             return f"Emailed {_join(names)} with Beaker", True
         return f"Emailed {_plural(len(sent), 'person', 'people')} with Beaker", True
     drafted = [c for c in contacts if c.get("stage") == "drafted"]
+    if len(drafted) > 1:
+        # A batch from one find: several drafts at once.
+        names = _names(who(c) for c in drafted)
+        if names:
+            return f"Drafted emails to {_join(names, total=max(len(drafted), len(names)))} with Beaker", True
+        return f"Drafted {_plural(len(drafted), 'email', 'emails')} with Beaker", True
     if drafted:
         names = _names(who(c) for c in drafted)
         return (f"Drafted an email to {names[0]} with Beaker" if names

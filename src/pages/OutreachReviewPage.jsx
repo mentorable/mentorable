@@ -3,7 +3,8 @@ import { AnimatePresence } from "framer-motion";
 import { requireUser } from "../lib/auth.js";
 import { agentsApi, agentErrorMessage, finishGmailReturn, needsSignIn } from "../lib/agentsApi.js";
 import {
-  STAGES, defaultFollowUpOn, getContact, lastSentAt, markSentByHand, updateContact,
+  STAGES, beakerBudget, defaultFollowUpOn, getContact, lastSentAt, loadFindCards, markSentByHand, nextUnsent,
+  queueOrder, updateContact,
 } from "../lib/outreach.js";
 import { BEAKER_LINES } from "../lib/agents/registry.js";
 import { MascotSays } from "../components/agents/SpeechBubble.jsx";
@@ -23,6 +24,7 @@ import RecipientField from "../components/agents/outreach/RecipientField.jsx";
 import SendSheet from "../components/agents/outreach/SendSheet.jsx";
 import GmailConnectSheet from "../components/agents/outreach/GmailConnectSheet.jsx";
 import FollowUpPanel from "../components/agents/outreach/FollowUpPanel.jsx";
+import QueueBar from "../components/agents/outreach/QueueBar.jsx";
 import QuestTaskBanner from "../components/quest/QuestTaskBanner.jsx";
 import { copyText, emailAsText, mailtoHref, sendProblems, validEmail } from "../components/agents/outreach/mailTools.js";
 import { BODY_MAX, MAX_WORDS, TWEAKS, labelOf, wordCount } from "../components/agents/outreach/options.js";
@@ -37,10 +39,16 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 // Send with Gmail (after a confirm), Copy, Open in my mail app, or Mark as
 // sent. Edits save to the card as the student types. Once it's sent, the
 // follow-up lives here too.
+//
+// With ?find=<id> the page is the review queue for that batch: the QueueBar
+// steps through its drafts, and after a send the server confirmed, the next
+// unsent one opens on its own a moment later (the sent state shows first).
+// The queue never sends: every email still goes only from Send, after the
+// confirm that names the address.
 
 // The real calls. The page takes them as one object so it can be driven with
 // made-up data when checking it by hand (see CollegeListPage).
-const REAL_API = { requireUser, ...agentsApi, getContact, updateContact, markSentByHand };
+const REAL_API = { requireUser, ...agentsApi, getContact, updateContact, markSentByHand, loadFindCards };
 
 const BOARD = "/agents/outreach";
 const SAVE_AFTER_MS = 900;
@@ -52,6 +60,12 @@ const DRAFT_KEY = (id) => `mentorable.outreachDraft.${id}`;
 const GROUND_KEY = (id) => `mentorable.outreachGrounding.${id}`;
 // Follow-ups the student sent from their own mail (see readHand).
 const HAND_KEY = (id) => `mentorable.outreachHandSent.${id}`;
+// The batch a card was opened from, kept across the trip to Google (whose
+// return path can't carry a query), for this tab only.
+const QUEUE_KEY = (id) => `mentorable.outreachQueue.${id}`;
+
+// How long the sent state shows before the queue opens the next draft.
+const ADVANCE_MS = 1100;
 
 // A first email's subject as the backend will send it (draft.email_problems):
 // 12 words and 120 characters at most. The card's column holds more, so the
@@ -227,6 +241,42 @@ function readParams(search) {
   try { return new URLSearchParams(search || "").get("gmail") || ""; } catch { return ""; }
 }
 
+const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The batch in the URL (?find=<id>), or "". */
+function readFind(search) {
+  let v = "";
+  try { v = new URLSearchParams(search || "").get("find") || ""; } catch { v = ""; }
+  return ID_RE.test(v) ? v : "";
+}
+
+function readQueueReturn(contactId) {
+  try {
+    const v = sessionStorage.getItem(QUEUE_KEY(contactId)) || "";
+    return ID_RE.test(v) ? v : "";
+  } catch { return ""; }
+}
+
+function writeQueueReturn(contactId, findId) {
+  try {
+    if (findId) sessionStorage.setItem(QUEUE_KEY(contactId), findId);
+    else sessionStorage.removeItem(QUEUE_KEY(contactId));
+  } catch { /* storage blocked: back from Google the page opens without its queue */ }
+}
+
+const queuePath = (id, findId) => `${BOARD}/${id}${findId ? `?find=${encodeURIComponent(findId)}` : ""}`;
+
+/** A reply from the backend may not carry the batch columns (find_id,
+ *  address_kind); keep the ones the page already read for this card. */
+function keepBatch(next, prev) {
+  if (!prev || prev.id !== next.id) return next;
+  return {
+    ...next,
+    find_id: next.find_id === undefined ? prev.find_id : next.find_id,
+    address_kind: next.address_kind === undefined ? prev.address_kind : next.address_kind,
+  };
+}
+
 // ── Small pieces ──────────────────────────────────────────────────────────────
 
 function SaveState({ state, onRetry }) {
@@ -272,6 +322,12 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
   const narrow = useIsMobile(1100);
   const ink = useAgentInk();
   const gmailParam = useMemo(() => readParams(search ?? (typeof window !== "undefined" ? window.location.search : "")), [search]);
+  // The batch this card was opened from: the URL's, or (back from Google)
+  // the one kept before leaving. Read again when the card changes.
+  const findId = useMemo(() => {
+    const q = search ?? (typeof window !== "undefined" ? window.location.search : "");
+    return readFind(q) || (gmailParam ? readQueueReturn(contactId) : "");
+  }, [search, contactId, gmailParam]);
 
   const [phase, setPhase] = useState("loading");   // loading | ready | missing | error
   const [userId, setUserId] = useState(null);
@@ -307,6 +363,14 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
   const [followText, setFollowText] = useState("");
   const [drafting, setDrafting] = useState(false);
   const [followError, setFollowError] = useState(null);
+
+  // The review queue (with ?find): the batch's cards, [{ id, name, sent }].
+  const [queue, setQueue] = useState(null);         // null | { findId, items }
+  const [advancing, setAdvancing] = useState(false); // sent; the next draft opens in a moment
+  const [finishing, setFinishing] = useState(false); // sent the batch's last; "All sent" in a moment
+  const [queueDone, setQueueDone] = useState(false); // that last send has settled
+  const advanceTimer = useRef(null);
+  const focusOnReady = useRef(null);                 // the card whose name takes focus once it loads
 
   // Null status after loading means the call failed: Gmail is unknown, not off.
   const gmail = status?.gmail || GMAIL_UNKNOWN;
@@ -352,7 +416,7 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
   const adopt = useCallback((row, { keepTo = false } = {}) => {
     const c = withHand(withDerived(row, limits));
     if (!c) return;
-    setContact(c);
+    setContact((prev) => keepBatch(c, prev));
     setSubject(c.subject || "");
     setBody(c.body || "");
     const kept = readGround(c);
@@ -489,7 +553,9 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
     let cancelled = false;
     setPhase("loading");
     setNotice(null); setJustSent(false); setUndo(null); setActive(null); setRewriteError(null); setFollowError(null);
-    setSheet(null); setSave("idle"); setSendDoubt(false);
+    setSheet(null); setSave("idle"); setSendDoubt(false); setAdvancing(false); setFinishing(false);
+    setQueueDone(false);
+    clearTimeout(advanceTimer.current);
     (async () => {
       let user = null;
       try { user = await api.requireUser(); } catch { user = null; }
@@ -533,17 +599,91 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
       } else if (kept) {
         setNotice({ tone: "info", text: "Your last edits hadn't saved when you left, so they're back and saving now." });
       }
-      if (back) navigate?.(`${BOARD}/${contactId}`, { replace: true });
+      if (gmailOutcome) writeQueueReturn(contactId, "");
+      if (back) navigate?.(queuePath(contactId, findId), { replace: true });
       setPhase("ready");
     })();
     return () => {
       cancelled = true;
+      clearTimeout(advanceTimer.current);
       // Leaving this card (for another, or the page): save what was typed.
       if (timer.current) flushRef.current?.();
     };
     // gmailParam is read on arrival only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, contactId]);
+
+  // ── The review queue ───────────────────────────────────────────────────────
+
+  // The batch's cards, in the find's own order (its list may be unreadable,
+  // and then the board's order stands in). Read once per batch: the page
+  // keeps the sent marks up to date itself. A batch that can't be read just
+  // means no bar: the card works as it always has.
+  useEffect(() => {
+    if (!findId || !userId) { setQueue(null); return undefined; }
+    let cancelled = false;
+    (async () => {
+      try {
+        const [res, rows] = await Promise.all([
+          api.getFind ? api.getFind(findId).catch(() => null) : Promise.resolve(null),
+          api.loadFindCards(userId, findId),
+        ]);
+        if (cancelled) return;
+        const items = queueOrder(res?.find || res, rows);
+        setQueue(items.length ? { findId, items } : null);
+      } catch (e) {
+        console.warn("[outreach] could not load the batch:", e?.code || e?.name || "error");
+        if (!cancelled) setQueue(null);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [api, findId, userId]);
+
+  // The card on the page went out (by Gmail or marked by hand): its mark in
+  // the queue follows.
+  useEffect(() => {
+    if (!contact?.id) return;
+    setQueue((q) => {
+      if (!q) return q;
+      const item = q.items.find((x) => x.id === contact.id);
+      if (!item || item.sent === sent) return q;
+      return { ...q, items: q.items.map((x) => (x.id === contact.id ? { ...x, sent } : x)) };
+    });
+  }, [contact?.id, sent]);
+
+  // Leaving the page: an advance still waiting goes with it.
+  useEffect(() => () => clearTimeout(advanceTimer.current), []);
+
+  // After the queue opens another draft, focus lands on its name, once that
+  // card (not the one before it) is on the page.
+  useEffect(() => {
+    if (phase !== "ready" || !contact?.id || focusOnReady.current !== contact.id) return;
+    focusOnReady.current = null;
+    requestAnimationFrame(() => heading.current?.focus?.());
+  }, [phase, contact?.id]);
+
+  const goTo = (id) => {
+    clearTimeout(advanceTimer.current);
+    focusOnReady.current = id;
+    navigate?.(queuePath(id, findId));
+  };
+
+  /** After a first email the server confirmed: mark it in the queue and, a
+   *  moment later, open the next unsent draft, or say the batch is all sent. */
+  const advanceAfterSend = (sentId) => {
+    if (!queue || !queue.items.some((x) => x.id === sentId)) return null;
+    const items = queue.items.map((x) => (x.id === sentId ? { ...x, sent: true } : x));
+    setQueue({ ...queue, items });
+    const next = nextUnsent(items, sentId);
+    clearTimeout(advanceTimer.current);
+    setAdvancing(!!next);
+    setFinishing(!next);
+    advanceTimer.current = setTimeout(() => {
+      if (next) goTo(next);
+      else { setFinishing(false); setQueueDone(true); }
+    }, ADVANCE_MS);
+    return next ? items.find((x) => x.id === next) : { done: true };
+  };
 
   /** Save anything typed and wait for it, before a call that reads the card. */
   const settle = async () => {
@@ -671,7 +811,11 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
     setUndo(null);
     setSendDoubt(false);
     refreshStatus();
-    announce(`Sent to ${res?.contact?.email || where} with Gmail.`);
+    // Reached only once the server confirmed the send (a refusal threw above
+    // and stays on the sheet), so only now may the queue move on.
+    const after = advanceAfterSend(contact.id);
+    const then = !after ? "" : after.done ? " That's every email in this batch." : ` Next up: ${after.name || "your next draft"}.`;
+    announce(`Sent to ${res?.contact?.email || where} with Gmail.${then}`);
     focusTop();
   };
 
@@ -697,6 +841,8 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
 
   const connectGmail = async () => {
     await settle();
+    // Google's return path can't carry ?find, so the batch waits here.
+    if (queue) writeQueueReturn(contact.id, queue.findId);
     const res = await api.googleConnect(`${BOARD}/${contact.id}`);
     if (!res?.url) throw new Error("Google did not answer. Try again.");
     window.location.href = res.url;
@@ -805,11 +951,18 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
     </button>
   );
 
+  const queueItems = queue?.items || [];
+  const allSent = queueItems.length > 0 && queueItems.every((x) => x.sent);
+  const queueBar = (style) => (queue ? (
+    <QueueBar items={queueItems} currentId={contactId} done={queueDone || (allSent && !advancing && !finishing)}
+      busy={!!rewriting || marking || drafting} onGo={goTo} onBoard={() => navigate?.(BOARD)} style={style} />
+  ) : null);
+
   if (phase !== "ready" || !contact) {
     return (
       <div data-sidebar-offset style={pagePad}>
         <div style={{ maxWidth: 560, margin: "0 auto" }}>
-          {backLink}
+          {queueBar({ marginBottom: 8 }) || backLink}
           <div style={{ minHeight: "50vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
             {phase === "loading" ? (
               <div role="status" style={{ display: "flex", alignItems: "center", gap: 10, color: TEXT_MUTED, fontWeight: 600 }}>
@@ -845,14 +998,17 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
   const lookUrl = contact.research?.person?.profile_url || sources[0]?.url || "";
   const open = status?.open_try;
   const waiting = open && open.contact_id === contact.id && open.pending_question && !body.trim() ? open : null;
-  const sendsLeft = status?.sends_today && Number.isFinite(status.sends_today.left) ? status.sends_today : null;
+  const sends = beakerBudget(status);
   // An agent card Beaker hasn't written yet (it asked a question first, or
   // never got that far): no draft to praise, rewrite or check.
   const noDraft = byAgent && !body.trim() && !String(contact.body || "").trim();
   const statusKnown = !!status;
+  // "Team inbox" only for the inbox address Beaker found, while it is still the one being sent to.
+  const isInbox = (address) => contact.address_kind === "inbox" && !!verifiedEmail
+    && String(address || "").trim().toLowerCase() === verifiedEmail.trim().toLowerCase();
 
   let mascot;
-  if (justSent) mascot = { state: "celebrating", line: BEAKER_LINES.sent };
+  if (justSent) mascot = { state: "celebrating", line: queueDone ? BEAKER_LINES.allSent : advancing ? BEAKER_LINES.sentNext : BEAKER_LINES.sent };
   else if (sent && contact.stage === "heard_back") mascot = { state: "celebrating", line: "They wrote back! Keep the conversation going from your email, and move this card along your board as it goes." };
   else if (sent && contact.stage === "meeting") mascot = { state: "celebrating", line: "A meeting, or just what you needed. That's a delivery well made." };
   else if (sent && contact.stage === "closed") mascot = { state: "idle", line: "This one's closed. Every letter is practice for the next one." };
@@ -875,7 +1031,7 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
   const editorCard = (
     <Card as="section" aria-label="Your email" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <RecipientField value={to} onChange={setTo} verifiedEmail={verifiedEmail} emailSourceUrl={contact.email_source_url}
-        lookUrl={lookUrl} />
+        lookUrl={lookUrl} inbox={contact.address_kind === "inbox"} />
       <div>
         <FieldLabel htmlFor="oa-subject">Subject</FieldLabel>
         <input id="oa-subject" className={INPUT_CLASS} value={subject} maxLength={SEND_SUBJECT_CHARS}
@@ -963,7 +1119,7 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
         {!statusKnown
           ? "Beaker couldn't check your Gmail connection just now. You can still press Send, and it will tell you if Gmail needs connecting. Or copy it, or open it in your mail app, then press Mark as sent."
           : gmail.connected
-            ? `From ${gmail.email || "your Gmail"}.${sendsLeft ? ` ${sendsLeft.left} of ${sendsLeft.limit} sends left today.` : ""} Sent yourself? Press Mark as sent so your board keeps track.`
+            ? `From ${gmail.email || "your Gmail"}.${sends.sends !== null ? ` ${BEAKER_LINES.sendsLeft(sends.sends, sends.todayOnly)}` : ""} Sent yourself? Press Mark as sent so your board keeps track.`
             : gmail.configured
               ? "Or copy it, or open it in your mail app, then press Mark as sent so your board keeps track."
               : "Sending from Mentorable isn't set up yet. Copy it or open it in your mail app, then press Mark as sent."}
@@ -1012,7 +1168,7 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
       <div style={{ maxWidth: hasRail && !narrow ? 1120 : 780, margin: "0 auto", width: "100%" }}>
         {/* Came from a Quest task's "Do it with Beaker": the way back to check in. */}
         <QuestTaskBanner agent="beaker" navigate={navigate} style={{ marginBottom: 12 }} />
-        {backLink}
+        {queueBar({ marginBottom: 8 }) || backLink}
         <header style={{ margin: "6px 0 16px" }}>
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 12px" }}>
             <h1 ref={heading} tabIndex={-1} className={FOCUS_CLASS}
@@ -1071,12 +1227,12 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
       <AnimatePresence>
         {sheet === "send" && (
           <SendSheet key="send" kind="first" from={gmail.email} to={to.trim()} subject={subject.trim()} uncheckedCount={unchecked}
-            onConfirm={confirmSend} onClose={() => setSheet(null)} onNeedGmail={needGmail} />
+            toInbox={isInbox(to)} onConfirm={confirmSend} onClose={() => setSheet(null)} onNeedGmail={needGmail} />
         )}
         {sheet === "followup" && (
           <SendSheet key="followup" kind="followup" from={gmail.email} to={contact.email || to.trim()}
-            subject={`Re: ${contact.subject || subject}`} onConfirm={confirmFollowup} onClose={() => setSheet(null)}
-            onNeedGmail={needGmail} />
+            subject={`Re: ${contact.subject || subject}`} toInbox={isInbox(contact.email || to)} onConfirm={confirmFollowup}
+            onClose={() => setSheet(null)} onNeedGmail={needGmail} />
         )}
         {sheet === "gmail" && (
           <GmailConnectSheet key="gmail" reason={gmailReason} gmail={{ ...gmail, connected: false }} showSafety={false}

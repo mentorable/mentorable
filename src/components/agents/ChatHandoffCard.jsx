@@ -16,7 +16,8 @@ import { OfferError, foldAgentEvent, offerExpired, startOffer } from "../../lib/
 // agent's as `agent_started` with its id in `agent`; ChatPage folds both into
 // `run.outcome`. The name and mascot come from the Agents registry.
 //
-// Beaker: a draft, a shortlist or a question, on its board. Chat never sends.
+// Beaker: a draft, a list of people to pick from (a find, which opens the
+// pick at /agents/outreach/new?find=<id>), or a question. Chat never sends.
 // Talon: what it found, on its board. Quill: the areas it found, on its ideas
 // board. Poise: a link that opens its setup sheet filled in; nothing is spent
 // until the student starts the mock there.
@@ -29,6 +30,16 @@ import { OfferError, foldAgentEvent, offerExpired, startOffer } from "../../lib/
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const list = (names) => (Array.isArray(names) ? names.filter((n) => typeof n === "string" && n) : []);
 
+/** A find from chat: the people Beaker found, and the way to the pick. */
+function findCopy(o) {
+  const people = list(o.people);
+  return {
+    title: `Beaker found ${people.length ? count(people.length, "person", "people") : "people"} for you`,
+    detail: people.length ? people.join(", ") : "Tick the ones you'd like to write to, and Beaker drafts them all.",
+    action: "Pick who to write to",
+  };
+}
+
 const COPY = {
   outreach: {
     draft: (o) => ({
@@ -36,11 +47,8 @@ const COPY = {
       detail: o.subject ? `Subject: ${o.subject}` : "Read it, make it yours, and send it when it's ready.",
       action: "Open the draft",
     }),
-    shortlist: (o) => ({
-      title: `Beaker found ${o.people?.length || "a few"} ${o.people?.length === 1 ? "person" : "people"} for you`,
-      detail: o.people?.length ? o.people.join(", ") : "Pick the one you'd most like to hear from.",
-      action: "Pick someone",
-    }),
+    shortlist: (o) => findCopy(o),
+    find: (o) => findCopy(o),
     ambiguous: (o) => ({
       title: "A few people share that name",
       detail: o.people?.length ? `Which one did you mean: ${o.people.join(", ")}?` : "Pick the one you meant.",
@@ -106,7 +114,7 @@ function offerRows(agentId, a = {}) {
   const rows = [];
   const add = (label, text) => { if (text) rows.push([label, text]); };
   if (agentId === "outreach") {
-    if (a.mode === "shortlist") {
+    if (a.mode === "shortlist" || a.mode === "find") {
       add("", "Find people you could write to");
       add("Your goal", str(a.goal));
     } else {

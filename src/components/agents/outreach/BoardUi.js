@@ -54,8 +54,3 @@ if (typeof document !== "undefined" && !document.querySelector("style[data-outre
 export function boardRing(accent) {
   return readableOn(accent, COLUMN_BG, 3);
 }
-
-/** "2 tries left", "1 try left", "No tries left". */
-export function triesText(left) {
-  return left > 0 ? `${left} ${left === 1 ? "try" : "tries"} left` : "No tries left";
-}

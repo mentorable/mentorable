@@ -48,8 +48,11 @@ function Row({ label, children }) {
  * throws, and resolves instead if the email turned out to be sent.
  * onNeedGmail(err): the refusal means Gmail must be connected again (the
  * page swaps this sheet for the Gmail one).
+ * toInbox: the address is the organization's team inbox, not one person's,
+ * and the To line says so.
  */
-export default function SendSheet({ kind = "first", from, to, subject, uncheckedCount = 0, onConfirm, onClose, onNeedGmail }) {
+export default function SendSheet({ kind = "first", from, to, subject, uncheckedCount = 0, toInbox = false, onConfirm, onClose,
+  onNeedGmail }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);   // { code, message }
   const actions = useRef(null);
@@ -84,12 +87,13 @@ export default function SendSheet({ kind = "first", from, to, subject, unchecked
       <dl style={{ margin: "16px 0 0", padding: "4px 14px", background: SURFACE, border: `1px solid ${BORDER}`,
         borderRadius: RADIUS.control, fontFamily: SANS }}>
         <Row label="From">{from || "Your Gmail"}</Row>
-        <Row label="To">{to}</Row>
+        <Row label="To">{toInbox ? `${to} (team inbox)` : to}</Row>
         <Row label="Subject">{subject}</Row>
       </dl>
-      {kind === "followup" && (
+      {(kind === "followup" || toInbox) && (
         <p style={{ margin: "10px 0 0", fontFamily: SANS, fontSize: "0.95rem", color: TEXT_MUTED, lineHeight: 1.5 }}>
-          It goes as a reply in the same thread as your first email.
+          {toInbox && "This goes to their team inbox, so whoever reads it may pass it along. "}
+          {kind === "followup" && "It goes as a reply in the same thread as your first email."}
         </p>
       )}
 

@@ -194,6 +194,11 @@ def test_beaker_lines():
     assert line("beaker", contacts=[{"name": "Sam Ko", "stage": "drafted"},
                                     {"name": "Lee", "stage": "to_contact"}]) == \
         ("Drafted an email to Sam Ko with Beaker", True)
+    # A batch from one find: several drafts at once.
+    assert line("beaker", contacts=[{"name": "Sam Ko", "stage": "drafted"}, {"name": "Dr. Ana Ruiz", "stage": "drafted"},
+                                    {"name": "", "organization": "Reef Trust", "stage": "drafted"}]) == \
+        ("Drafted emails to Sam Ko, Dr. Ana Ruiz and Reef Trust with Beaker", True)
+    assert line("beaker", contacts=[{"name": "<>", "stage": "drafted"}] * 2) == ("Drafted 2 emails with Beaker", True)
     assert line("beaker", contacts=[{"name": "A", "stage": "to_contact"}] * 3) == \
         ("Found 3 people to contact with Beaker", True)
     assert line("beaker", contacts=[{"name": "A", "stage": "to_contact"}]) == \
@@ -396,7 +401,9 @@ def test_no_units_or_a_failing_read_means_a_plain_task(w, monkeypatch):
     model = Model()
     monkeypatch.setattr(svc, "generate_task", model)
     w.now += timedelta(days=3)
+    # Beaker's unit is a find (its link opens the goal box); the old try rows count for nothing.
     w.db.t["agent_usage"].append({"user_id": U, "agent": "outreach", "kind": "try", "bucket": "all", "used": 2})
+    w.db.t["agent_usage"].append({"user_id": U, "agent": "outreach", "kind": "find", "bucket": "all", "used": 2})
     w.db.t["agent_usage"].append({"user_id": V, "agent": "finder", "kind": "find", "bucket": "all", "used": 4})
     assert svc.agent_units_left(U) == {"beaker": 0, "talon": 4, "quill": 8, "poise": 3}
     run(svc.open_task(U, TZ, 2))
@@ -766,7 +773,7 @@ def beaker_run(monkeypatch):
         return {"type": "draft", "contact": {"id": "c1", "name": "Dr. Maria Lee", "organization": "USF",
                                              "subject": "Hi", "body": "x", "email": "m@usf.edu"}}
     monkeypatch.setattr(beaker, "draft", fake)
-    monkeypatch.setattr(beaker, "shortlist", fake)
+    monkeypatch.setattr(beaker, "find", fake)
     monkeypatch.setattr(handoff.posthog_client, "capture", lambda *a, **k: None)
     return runs
 

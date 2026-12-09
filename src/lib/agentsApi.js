@@ -2,10 +2,10 @@ import { supabase } from "./supabase.js";
 
 // The Agents API: Beaker's calls, Talon's calls, Quill's calls, Poise's calls
 // and the Gmail connection. JSON calls work like Quest's (src/lib/quest.js).
-// The long ones (Beaker's shortlist and draft, Talon's find) stream
+// The long ones (Beaker's find, batch and draft, Talon's find) stream
 // Server-Sent Events: progress lines for the checklist, then one final event,
-// then [DONE]. The server keeps working if the page goes away, so a try or a
-// find that was paid for always ends on the board or refunded. Quill's review
+// then [DONE]. The server keeps working if the page goes away, so a search or
+// a draft that was paid for always ends on the board or refunded. Quill's review
 // streams too (its checklist, the draft and the notes that held up, while it
 // reads for up to a minute and a half); Quill's other calls are plain JSON. Poise's
 // finish and feedback retry stream the same way (fetching the call, reading
@@ -101,14 +101,17 @@ function blockData(block) {
   return data.length ? data.join("\n") : null;
 }
 
+const notFinal = (event) => event.type === "progress" || event.type === "screen";
+
 /**
  * POST a JSON body and read the event stream. `onEvent` gets every event,
  * progress lines included, in order. Resolves with the final event (the
- * last one that is neither a progress line nor a screen event). A refusal before the stream starts
- * (no tries left, a bad body, busy) throws AgentApiError with its code; a
- * stream that ends without a final event throws "stream_lost".
+ * last one that is neither a progress line nor a screen event, or whatever
+ * `isFinal` accepts). A refusal before the stream starts (nothing left to
+ * spend, a bad body, busy) throws AgentApiError with its code; a stream that
+ * ends without a final event throws "stream_lost".
  */
-async function stream(path, body, onEvent, { signal } = {}) {
+async function stream(path, body, onEvent, { signal, isFinal = (e) => !notFinal(e) } = {}) {
   const h = await headers();
   let res;
   try {
@@ -142,7 +145,7 @@ async function stream(path, body, onEvent, { signal } = {}) {
     }
     if (!event || typeof event !== "object") return;
     try { onEvent?.(event); } catch (e) { console.warn("[agents] onEvent threw:", e); }
-    if (event.type !== "progress" && event.type !== "screen") final = event;
+    if (isFinal(event)) final = event;
   };
 
   try {
@@ -212,7 +215,7 @@ async function interviewStream(path, onEvent, opts) {
   throw new AgentApiError(0, "stream_lost", POISE_LOST);
 }
 
-// The five create calls (Beaker's shortlist and draft, Talon's find, Quill's
+// The five create calls (Beaker's find and draft, Talon's find, Quill's
 // new essay, Poise's new mock) say which Quest task they were started from,
 // as `quest_task_id` (null when none; src/lib/questLink.js holds it). The
 // backend keeps it only when it names the student's own open task with that
@@ -230,8 +233,63 @@ function streamCreate(path, body, onEvent, opts) {
   return stream(path, withQuestTask(body, questTaskId), onEvent, rest);
 }
 
+// ── Beaker's batch: one find, then the picks drafted together ────────────────
+// A find streams progress lines and ends with {find}; a batch streams progress
+// lines (ids "<index>:research", "<index>:draft"), one card event per pick as
+// it lands ({event: "card", index, status: "drafted" | "failed", ...}), and
+// ends with {find, drafted, failed, refunded}. A card event is never the
+// final one, so a batch cut off after its cards is still a lost stream: the
+// page then reads the find (getFind), where every saved card is.
+
+const isCard = (event) => event.event === "card" || event.type === "card";
+const isBatchFinal = (event) => !notFinal(event) && !isCard(event);
+
+/** The AgentApiError a final event that is not a find stands for: the
+ *  service's {type: "error", error, message, refunded}, or {error: {error,
+ *  message}, refunded}. Status 0, since the stream had started; `refunded`
+ *  says whether the unit came back. */
+function finalError(final) {
+  const e = final?.error;
+  const code = (typeof e === "string" && e) || (e && typeof e === "object" && (e.error || e.code)) || "server_error";
+  const said = (typeof final?.message === "string" && final.message.trim())
+    || (e && typeof e === "object" && typeof e.message === "string" && e.message.trim()) || "";
+  const err = new AgentApiError(0, String(code), said || COPY[code] || STREAM_LOST);
+  err.refunded = !!(final?.refunded ?? (e && typeof e === "object" ? e.refunded : false));
+  return err;
+}
+
+/** The find a reply carries, whether wrapped ({find}) or not. */
+const findOf = (r) => (r?.find && typeof r.find === "object" ? r.find : r && typeof r === "object" && r.id ? r : null);
+
+async function findPeople(goal, { questTaskId, onEvent, signal } = {}) {
+  const final = await stream("/agents/outreach/find", withQuestTask({ goal }, questTaskId), onEvent,
+    { signal, isFinal: isBatchFinal });
+  const find = final?.find && typeof final.find === "object" ? final.find : null;
+  if (find) return { ...final, find };
+  throw finalError(final);
+}
+
+async function getFind(findId) {
+  const find = findOf(await call(`/agents/outreach/finds/${encodeURIComponent(findId)}`));
+  if (!find) throw new AgentApiError(0, "server_error", COPY.server_error);
+  return find;
+}
+
+async function draftBatch(findId, { picks, purpose, voice, length, note } = {}, { onEvent, signal } = {}) {
+  const body = {
+    picks: (Array.isArray(picks) ? picks : []).map((p) => ({ index: p.index, choice: p.choice === "inbox" ? "inbox" : "person" })),
+    purpose, voice, length, note: typeof note === "string" ? note : "",
+  };
+  const final = await stream(`/agents/outreach/finds/${encodeURIComponent(findId)}/draft`, body, onEvent,
+    { signal, isFinal: isBatchFinal });
+  const find = final?.find && typeof final.find === "object" ? final.find : null;
+  if (find) return { ...final, find };
+  throw finalError(final);
+}
+
 export const agentsApi = {
-  /** Tries, today's sends, the per-card limits, Gmail, and any open try. */
+  /** What is left to spend (finds, drafts, sends today and in all, writes),
+   *  the per-card limits, Gmail, the open find and any open try. */
   status:           ()                 => call("/agents/outreach/status"),
   googleStatus:     ()                 => call("/agents/google/status"),
   /** -> { url }. The caller sends the browser there (window.location.href). */
@@ -239,9 +297,20 @@ export const agentsApi = {
   googleDisconnect: ()                 => post("/agents/google/disconnect"),
   /** Saves the connection Google just granted, as the signed-in student. */
   googleFinish:     (code)             => post("/agents/google/finish", { code }),
-  /** SSE. Resolves to {type: "shortlist"} or {type: "error"}. `opts`:
-   *  { signal, questTaskId }. */
-  shortlist:        (body, onEvent, opts) => streamCreate("/agents/outreach/shortlist", body, onEvent, opts),
+  /** SSE: search for 10 to 15 people who fit a goal. Resolves to {find}
+   *  (the find as getFind gives it); a find that failed or found too few
+   *  throws AgentApiError with the server's code, message and `refunded`, as
+   *  a refusal before the stream does (with its HTTP status). `opts`:
+   *  { questTaskId, onEvent, signal }. */
+  findPeople,
+  /** One of the student's finds: {id, status, goal, purpose_hint,
+   *  candidates, cards: {"<index>": {contact_id, status, address_kind, message}}}. */
+  getFind,
+  /** SSE: draft the picks ([{index, choice: "person" | "inbox"}]) with one
+   *  purpose, voice, length and note. Card events go to `onEvent` as each
+   *  lands. Resolves to {find, drafted, failed, refunded}; throws as findPeople
+   *  does. `opts`: { onEvent, signal }. */
+  draftBatch,
   /** SSE. Resolves to {type: "draft" | "question" | "ambiguous" | "error"}.
    *  `opts`: { signal, questTaskId }. */
   draft:            (body, onEvent, opts) => streamCreate("/agents/outreach/draft", body, onEvent, opts),
@@ -318,6 +387,10 @@ const COPY = {
   too_short: "That email is already short. Try another rewrite, or edit it yourself.",
 
   // Starting an outreach
+  NO_FINDS: "You have used both of your searches. Your board still works: add people by hand, or write to someone you have in mind.",
+  NO_DRAFTS: "You have used all the drafts this demo allows.",
+  bad_picks: "Pick between 1 and 10 people from the list who don't have a draft yet.",
+  find_not_ready: "That list isn't ready for drafts right now. Open it again from your board in a moment.",
   no_tries: "You have used both of your tries. Your board still works: add people by hand, edit drafts and send what's ready.",
   no_searches: "Beaker has run all the searches this demo allows. Your board still works: add people by hand, edit your drafts and send what's ready.",
   bad_goal: "Describe your goal in 8 to 300 characters.",
@@ -359,7 +432,7 @@ const COPY = {
   bad_address: "That email address does not look right. Check it and try again.",
   personal_address: "That looks like a personal address. Beaker only sends to a school or work address, or to one published on the person's own page.",
   already_emailed: "You've already emailed this person. Beaker sends one first email to each address.",
-  SEND_LIMIT: "You've sent 5 emails today, the most Beaker sends in a day. You can send more later today.",
+  SEND_LIMIT: "That's 10 today. Send the rest tomorrow.",
   send_failed: "Gmail didn't send the email. Nothing went out, so try again in a minute.",
   send_unconfirmed: "Gmail didn't confirm the send, so it may have gone out. Beaker won't send this one again. Check your Gmail Sent folder, and if it isn't there, copy the email or open it in your mail app, then press Mark as sent.",
 
@@ -402,10 +475,11 @@ const SERVER_WORDS = new Set([
   "bad_goal", "bad_content", "bad_address", "personal_address", "already_emailed", "too_soon", "SEND_LIMIT",
   "not_sent", "card_deleted", "followups_spent", "search_failed", "no_candidates", "not_found", "draft_failed",
   "timed_out", "no_searches", "changed", "too_short", "already_sent", "budget_unavailable",
+  "NO_FINDS", "NO_DRAFTS", "bad_picks", "find_not_ready", "busy", "bad_purpose",
 ]);
 
 /** The copy to show for an AgentApiError, a final {type: "error"} event, or
- *  anything else thrown. */
+ *  anything else thrown. Also exported as outreachErrorMessage. */
 export function agentErrorMessage(err) {
   if (!err) return COPY.error;
   const code = err.code || err.error || "";
@@ -414,6 +488,7 @@ export function agentErrorMessage(err) {
   if (COPY[code]) return COPY[code];
   return server || COPY.error;
 }
+export { agentErrorMessage as outreachErrorMessage };
 
 // ── Talon's refusals ──────────────────────────────────────────────────────────
 // Every Talon message comes from the server, already in Talon's name, so the

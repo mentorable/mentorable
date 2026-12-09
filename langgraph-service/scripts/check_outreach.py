@@ -25,6 +25,18 @@ environment (or langgraph-service/.env) and never printed.
     ANTHROPIC_API_KEY=sk-ant-... python3 scripts/check_outreach.py
     python3 scripts/check_outreach.py --goal "a robotics engineer in Seattle who mentors students"
     python3 scripts/check_outreach.py --name "Jane Doe" --org "University of Washington" --url https://...
+
+--batch runs Beaker v2's batch instead, the way a student's find and batch
+would (discover.py, facts.py, draft.write_batch_draft), and reports the time
+and cost of each stage and of the whole batch:
+
+    python3 scripts/check_outreach.py --batch "marine biology labs near Tampa that take volunteers"
+    python3 scripts/check_outreach.py --batch "..." --picks 3 --choice inbox
+
+The stages run one after another here (the service overlaps research and
+drafting), so each stage's numbers are its own; the first draft is written
+alone and the rest DRAFT_PARALLEL at a time, as the service does, so the
+cache reads show whether the shared prefix was cached.
 """
 import argparse
 import asyncio
@@ -32,6 +44,7 @@ import json
 import os
 import sys
 import types
+from typing import Optional
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -48,8 +61,7 @@ sys.modules["app.db.supabase"] = _stub
 # Per-million-token list rates (input, output). Web search adds $0.01 a search,
 # whether Anthropic's tool or a Tavily search (Tavily's pay-as-you-go rate is
 # about $0.008; rounded up here).
-from app.costs import PRICES  # noqa: E402
-RATES = {m: p[:2] for m, p in PRICES.items()}  # one price table: app/costs.py
+from app.costs import price  # noqa: E402  (one price table: app/costs.py)
 
 RECORD = """Name: Ada Chen
 Year: currently grade 11, graduating 2028
@@ -85,6 +97,7 @@ class Meter:
         self.llm = llm
         self.real = llm._anthropic.messages.create
         self.rows = []
+        self.cache = []             # (cache read, cache write) per call, for --batch
         self.tavily = 0
         self.pages = 0
 
@@ -93,6 +106,8 @@ class Meter:
         u = msg.usage
         searches = getattr(getattr(u, "server_tool_use", None), "web_search_requests", 0) or 0
         self.rows.append((kw.get("model"), u.input_tokens, u.output_tokens, searches))
+        self.cache.append((getattr(u, "cache_read_input_tokens", 0) or 0,
+                           getattr(u, "cache_creation_input_tokens", 0) or 0))
         return msg
 
     def install(self):
@@ -114,15 +129,19 @@ class Meter:
 
     def take(self) -> tuple[str, float]:
         rows, self.rows = self.rows, []
+        cache, self.cache = self.cache, []
         tavily, self.tavily = self.tavily, 0
         fetched, self.pages = self.pages, 0
-        cost = sum((i * RATES.get(m, (0, 0))[0] + o * RATES.get(m, (0, 0))[1]) / 1_000_000 + s * 0.01
-                   for m, i, o, s in rows) + tavily * 0.01
+        # Cached tokens at their own rates (app/costs.py); input_tokens is the uncached rest.
+        cost = sum((price(m, input_tokens=i, output_tokens=o, cache_read=r, cache_write=c) or 0.0) + s * 0.01
+                   for (m, i, o, s), (r, c) in zip(rows, cache)) + tavily * 0.01
         tin = sum(r[1] for r in rows)
         tout = sum(r[2] for r in rows)
         srch = sum(r[3] for r in rows)
-        return (f"{len(rows)} model call(s), {tin} in, {tout} out, {srch} Anthropic + {tavily} Tavily search(es), "
-                f"{fetched} page fetch(es)"), cost
+        read = sum(r for r, _ in cache)
+        cached = f", {read} cache read" if read else ""
+        return (f"{len(rows)} model call(s), {tin} in{cached}, {tout} out, {srch} Anthropic + {tavily} Tavily "
+                f"search(es), {fetched} page fetch(es)"), cost
 
 
 def header(title: str) -> None:
@@ -151,7 +170,13 @@ async def main() -> int:
     parser.add_argument("--voice", default="warm", choices=["formal", "warm", "direct", "humble"])
     parser.add_argument("--purpose", default="research",
                         choices=["research", "informational", "internship", "mentorship"])
+    parser.add_argument("--batch", metavar="GOAL", help="run Beaker v2's batch for this goal instead")
+    parser.add_argument("--picks", type=int, default=10, help="how many candidates the batch drafts (default 10)")
+    parser.add_argument("--choice", default="suggested", choices=["suggested", "person", "inbox"],
+                        help="person or inbox for organizations (default: Beaker's suggestion)")
     args = parser.parse_args()
+    if args.batch:
+        return await batch(args)
 
     import app.llm as llm
     from app.nodes.agents.outreach import draft, graph, research, voices
@@ -242,12 +267,125 @@ async def main() -> int:
     return report(problems, costs)
 
 
-def report(problems: list[str], costs: dict) -> int:
+async def batch(args) -> int:
+    """One goal through Beaker v2's batch: discovery, each pick's pages, and
+    the drafts, with the time and cost of each stage."""
+    import time
+
+    import app.llm as llm
+    from app.nodes.agents.outreach import discover, draft, facts, voices
+
+    meter = Meter(llm)
+    meter.install()
+    problems, costs, times = [], {}, {}
+    parallel = 4                                # service.DRAFT_PARALLEL
+
+    header(f"1. Discovery\n   {args.batch}")
+    started = time.monotonic()
+    found = await discover.discover(args.batch, record_text=RECORD, exclude={"names": set(), "emails": set()},
+                                    emit=progress)
+    times["discovery"] = time.monotonic() - started
+    line, costs["discovery"] = meter.take()
+    print(f"  cost          : {line}  (${costs['discovery']:.4f}, {times['discovery']:.1f} s)")
+    if found is None:
+        problems.append("discovery: the search failed (the find would be given back)")
+        return report(problems, costs, times)
+    if len(found) < discover.FIND_KEEP_MIN:
+        problems.append(f"discovery: only {len(found)} candidate(s) (the find would be given back)")
+    elif len(found) < discover.FIND_MIN:
+        problems.append(f"discovery: {len(found)} candidates, fewer than {discover.FIND_MIN}")
+    for c in found:
+        who = c["name"] or c["organization"]
+        extra = f"  [org, suggests {c['suggest']}: {c['suggest_reason']}]" if c["kind"] == "org" else ""
+        print(f"  {c['index']:>2}. {who}, {c['title'] or '(no title)'}, {c['organization']} ({c['org_domain']}){extra}")
+        print(f"      {c['why']}")
+    picks = found[:max(1, min(args.picks, 10))]
+
+    header(f"2. Reading {len(picks)} pick(s)' pages ({parallel} at a time)")
+    gate = asyncio.Semaphore(parallel)
+
+    async def research_one(c):
+        choice = c["suggest"] if args.choice == "suggested" else args.choice
+        async with gate:
+            async def line_of(label, status, n=c["index"]):
+                print(f"  [{n}:{status}] {label}")
+            return await facts.research_candidate(c, choice=choice, emit_line=line_of)
+
+    started = time.monotonic()
+    researched = await asyncio.gather(*[research_one(c) for c in picks])
+    times["research"] = time.monotonic() - started
+    line, costs["research"] = meter.take()
+    print(f"  cost          : {line}  (${costs['research']:.4f}, {times['research']:.1f} s)")
+    ready = [(c, r) for c, r in zip(picks, researched) if r.get("status") == "found"]
+    addresses = [r for _, r in ready if r.get("verified_email")]
+    print(f"  {len(ready)} of {len(picks)} found; {len(addresses)} with an address "
+          f"({sum(1 for r in addresses if r.get('address_kind') == 'inbox')} team inbox)")
+    for c, r in zip(picks, researched):
+        if r.get("status") != "found":
+            print(f"  {c['index']:>2}. not found: {r.get('message')}")
+    if not ready:
+        problems.append("research: no pick checked out")
+        return report(problems, costs, times)
+
+    header(f"3. Drafting {len(ready)} email(s): the first alone, then {parallel} at a time")
+
+    async def draft_one(r):
+        try:
+            return await draft.write_batch_draft(research=r, record_text=RECORD, student_name="Ada Chen", grade="11",
+                                                 purpose=args.purpose, voice=args.voice, length="brief",
+                                                 student_note=NOTE)
+        except draft.DraftFailed as exc:
+            return exc
+
+    started = time.monotonic()
+    first = await draft_one(ready[0][1])
+    times["first draft"] = time.monotonic() - started
+    drafts = [first]
+    rest = ready[1:]
+    for i in range(0, len(rest), parallel):
+        drafts += await asyncio.gather(*[draft_one(r) for _, r in rest[i:i + parallel]])
+    times["drafts"] = time.monotonic() - started
+    cache = list(meter.cache)
+    line, costs["drafts"] = meter.take()
+    print(f"  cost          : {line}  (${costs['drafts']:.4f}, {times['drafts']:.1f} s, first in "
+          f"{times['first draft']:.1f} s)")
+    if len(cache) > 1 and not any(read for read, _ in cache[1:]):
+        problems.append("drafts: no draft after the first read the shared prefix from the cache")
+    for (c, r), written in zip(ready, drafts):
+        who = r["person"]["name"]
+        if isinstance(written, Exception):
+            problems.append(f"draft for {who}: failed ({written.message})")
+            continue
+        print(f"\n  To {who} <{r.get('verified_email') or 'no address found'}>"
+              f"{' (team inbox)' if r.get('address_kind') == 'inbox' else ''}")
+        print(f"  Subject: {written['subject']}")
+        for para in written["body"].split("\n"):
+            print("    " + para)
+        for issue in draft.email_problems(written["subject"], written["body"], max_words=voices.MAX_WORDS):
+            problems.append(f"draft for {who}: {issue}")
+        if "\u2014" in written["subject"] + written["body"]:
+            problems.append(f"draft for {who}: an em dash reached the email")
+        if not written["claims"]:
+            problems.append(f"draft for {who}: no claim about the recipient is tied to a source")
+    n = sum(1 for d in drafts if not isinstance(d, Exception))
+    total = sum(costs.values())
+    print(f"\n  {n} draft(s) for ${total:.4f} in {sum(times[k] for k in ('discovery', 'research', 'drafts')):.1f} s "
+          f"(stages run one after another here)")
+    if n:
+        print(f"  per email: ${total / n:.4f}")
+    return report(problems, costs, times)
+
+
+def report(problems: list[str], costs: dict, times: Optional[dict] = None) -> int:
     header("COST")
     for k, v in costs.items():
         print(f"  {k:<10}: ${v:.4f}")
-    one_try = sum(v for k, v in costs.items() if k in ("shortlist", "research", "draft"))
-    print(f"  one try (shortlist + research + draft): ${one_try:.4f}")
+    if times:
+        for k, v in times.items():
+            print(f"  {k:<12}: {v:.1f} s")
+    else:
+        one_try = sum(v for k, v in costs.items() if k in ("shortlist", "research", "draft"))
+        print(f"  one try (shortlist + research + draft): ${one_try:.4f}")
     header("VERDICT")
     if problems:
         for p in problems:
