@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import { ArrowGlyph, Glyph } from "../Icons.jsx";
 import {
-  AMBER_BG, AMBER_LINE, AMBER_TEXT, BORDER, DANGER, RADIUS, SANS, TEXT, TEXT_MUTED, WHITE, useAgentInk,
+  AMBER_BG, AMBER_LINE, AMBER_TEXT, BORDER, DANGER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_MUTED, WHITE, useAgentInk,
 } from "../agentUi.js";
 import {
-  Button, CHOICE_CLASS, Counter, FieldLabel, INPUT_CLASS, Notice, SR_ONLY, inputStyle,
+  Button, CHOICE_CLASS, Counter, FieldLabel, INPUT_CLASS, LINK_CLASS, Notice, SR_ONLY, inputStyle, textOnPage,
 } from "./flowUi.jsx";
+import GoalQuiz, { EMPTY_ANSWERS } from "./GoalQuiz.jsx";
 import {
   BLOCK_COPY, GOAL_MAX, GOAL_MIN, NAME_MAX, ORG_MAX, URL_MAX, blockFor,
 } from "./options.js";
@@ -14,6 +16,10 @@ import {
 // school or company, an optional link), or a goal Beaker turns into a list
 // of 10 to 15 real people to pick from. Says what it costs before anything
 // is spent, and stops here when nothing is left to start with.
+//
+// Under the goal box, "Help me figure it out" opens the question card
+// (GoalQuiz): a few taps become a goal sentence for the box. The box stays
+// the main way in, and nothing is searched until the student presses Find.
 
 const MODES = [
   { key: "person", label: "Someone I have in mind", hint: "A professor, scientist or professional you already know of." },
@@ -90,11 +96,31 @@ function Cost({ mode, finds, drafts, block, onBoard }) {
   );
 }
 
-/** finds, drafts: { left, limit } from unitsOf, or null when unknown. */
+/** The text link that opens the question card. */
+function QuizLink({ linkRef, onOpen }) {
+  const ink = useAgentInk();
+  return (
+    <button ref={linkRef} type="button" className={`${FOCUS_CLASS} ${LINK_CLASS}`} aria-haspopup="dialog" onClick={onOpen}
+      style={{ display: "inline-flex", alignItems: "center", gap: 7, minHeight: 44, padding: "0 6px", marginLeft: -6,
+        border: "none", background: "none", cursor: "pointer", fontFamily: SANS, fontSize: "0.98rem", fontWeight: 700,
+        color: textOnPage(ink), borderRadius: 8, textAlign: "left" }}>
+      <span aria-hidden="true" style={{ display: "flex", flexShrink: 0 }}><Glyph kind="question" size={16} /></span>
+      Help me figure it out
+    </button>
+  );
+}
+
+/** finds, drafts: { left, limit } from unitsOf, or null when unknown.
+ *  onQuiz({ purpose, reach }): the question card's answers that preselect
+ *  the Details and Pick steps, sent when the student uses its goal. */
 export default function WhoStep({
-  mode, onMode, person, onPerson, goal, onGoal, finds, drafts, busy, error, onContinue, onBoard,
+  mode, onMode, person, onPerson, goal, onGoal, finds, drafts, busy, error, onContinue, onBoard, onQuiz,
 }) {
   const [tried, setTried] = useState(false);   // show field errors only after a first attempt
+  const [quiz, setQuiz] = useState(false);
+  const [answers, setAnswers] = useState(EMPTY_ANSWERS);
+  const goalRef = useRef(null);
+  const linkRef = useRef(null);
   const block = blockFor({ finds, drafts }, { goal: mode === "goal" });
   const blocked = !!block;
 
@@ -113,67 +139,88 @@ export default function WhoStep({
   };
 
   return (
-    <form onSubmit={submit} noValidate style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-      <ModeChoice mode={mode} onMode={onMode} />
+    <>
+      <form onSubmit={submit} noValidate style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+        <ModeChoice mode={mode} onMode={onMode} />
 
-      {mode === "person" ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div>
-            <FieldLabel htmlFor="oa-name">Their name</FieldLabel>
-            <input id="oa-name" className={INPUT_CLASS} value={person.name} maxLength={NAME_MAX} autoComplete="off"
-              aria-invalid={tried && !!problem} aria-describedby={tried && problem ? "oa-who-error" : undefined}
-              onChange={(e) => onPerson({ name: e.target.value })} placeholder="Dr. Maria Lee" style={inputStyle} />
+        {mode === "person" ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div>
+              <FieldLabel htmlFor="oa-name">Their name</FieldLabel>
+              <input id="oa-name" className={INPUT_CLASS} value={person.name} maxLength={NAME_MAX} autoComplete="off"
+                aria-invalid={tried && !!problem} aria-describedby={tried && problem ? "oa-who-error" : undefined}
+                onChange={(e) => onPerson({ name: e.target.value })} placeholder="Dr. Maria Lee" style={inputStyle} />
+            </div>
+            <div>
+              <FieldLabel htmlFor="oa-org" optional>School or company</FieldLabel>
+              <input id="oa-org" className={INPUT_CLASS} value={person.organization} maxLength={ORG_MAX} autoComplete="off"
+                onChange={(e) => onPerson({ organization: e.target.value })} placeholder="University of South Florida"
+                style={inputStyle} />
+            </div>
+            <div>
+              <FieldLabel htmlFor="oa-url" optional hint="Their faculty or company page helps Beaker find the right person.">
+                A page about them
+              </FieldLabel>
+              <input id="oa-url" className={INPUT_CLASS} type="url" inputMode="url" value={person.url} maxLength={URL_MAX}
+                autoComplete="off" onChange={(e) => onPerson({ url: e.target.value })} placeholder="https://"
+                style={inputStyle} />
+            </div>
           </div>
+        ) : (
           <div>
-            <FieldLabel htmlFor="oa-org" optional>School or company</FieldLabel>
-            <input id="oa-org" className={INPUT_CLASS} value={person.organization} maxLength={ORG_MAX} autoComplete="off"
-              onChange={(e) => onPerson({ organization: e.target.value })} placeholder="University of South Florida"
-              style={inputStyle} />
-          </div>
-          <div>
-            <FieldLabel htmlFor="oa-url" optional hint="Their faculty or company page helps Beaker find the right person.">
-              A page about them
+            <FieldLabel htmlFor="oa-goal" hint="Who would you like to hear from, and about what? Mention where, if it matters.">
+              Your goal
             </FieldLabel>
-            <input id="oa-url" className={INPUT_CLASS} type="url" inputMode="url" value={person.url} maxLength={URL_MAX}
-              autoComplete="off" onChange={(e) => onPerson({ url: e.target.value })} placeholder="https://"
-              style={inputStyle} />
+            <textarea ref={goalRef} id="oa-goal" className={INPUT_CLASS} value={goal} maxLength={GOAL_MAX} rows={3}
+              aria-invalid={tried && !!problem} aria-describedby={`oa-goal-count${tried && problem ? " oa-who-error" : ""}`}
+              onChange={(e) => onGoal(e.target.value)}
+              style={{ ...inputStyle, resize: "vertical", minHeight: 96 }} />
+            <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, marginTop: 2 }}>
+              {!blocked && !busy ? <QuizLink linkRef={linkRef} onOpen={() => setQuiz(true)} /> : <span />}
+              <span style={{ display: "flex", minHeight: 44, alignItems: "center" }}>
+                <Counter id="oa-goal-count" n={goal.length} max={GOAL_MAX} />
+              </span>
+            </div>
           </div>
-        </div>
-      ) : (
-        <div>
-          <FieldLabel htmlFor="oa-goal" hint="Who would you like to hear from, and about what? Mention where, if it matters.">
-            Your goal
-          </FieldLabel>
-          <textarea id="oa-goal" className={INPUT_CLASS} value={goal} maxLength={GOAL_MAX} rows={3}
-            aria-invalid={tried && !!problem} aria-describedby={`oa-goal-count${tried && problem ? " oa-who-error" : ""}`}
-            onChange={(e) => onGoal(e.target.value)}
-            style={{ ...inputStyle, resize: "vertical", minHeight: 96 }} />
-          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 4 }}>
-            <Counter id="oa-goal-count" n={goal.length} max={GOAL_MAX} />
+        )}
+
+
+        <Cost mode={mode} finds={finds} drafts={drafts} block={block}
+          onBoard={block === "finds" ? null : onBoard} />
+
+        {tried && problem && <p id="oa-who-error" role="alert" style={{ margin: 0, fontFamily: SANS, fontWeight: 700,
+          fontSize: "0.98rem", color: DANGER }}>{problem}</p>}
+        {error && <Notice tone="error">{error}</Notice>}
+
+        {!blocked && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+            <Button kind="primary" type="submit" busy={busy} style={{ minWidth: 180 }}>
+              {mode === "goal" ? "Find people" : "Continue"}
+              {!busy && <ArrowGlyph size={16} />}
+            </Button>
+            {mode === "goal" && (
+              <span style={{ fontFamily: SANS, fontSize: "0.95rem", color: TEXT_MUTED, fontWeight: 600 }}>
+                Nothing is written until you pick.
+              </span>
+            )}
           </div>
-        </div>
-      )}
+        )}
+      </form>
 
-      <Cost mode={mode} finds={finds} drafts={drafts} block={block}
-        onBoard={block === "finds" ? null : onBoard} />
-
-      {tried && problem && <p id="oa-who-error" role="alert" style={{ margin: 0, fontFamily: SANS, fontWeight: 700,
-        fontSize: "0.98rem", color: DANGER }}>{problem}</p>}
-      {error && <Notice tone="error">{error}</Notice>}
-
-      {!blocked && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-          <Button kind="primary" type="submit" busy={busy} style={{ minWidth: 180 }}>
-            {mode === "goal" ? "Find people" : "Continue"}
-            {!busy && <ArrowGlyph size={16} />}
-          </Button>
-          {mode === "goal" && (
-            <span style={{ fontFamily: SANS, fontSize: "0.95rem", color: TEXT_MUTED, fontWeight: 600 }}>
-              Nothing is written until you pick.
-            </span>
-          )}
-        </div>
-      )}
-    </form>
+      {/* Outside the form: the card has its own, and a form inside a form
+          would also submit this one (React events bubble through the tree). */}
+      <AnimatePresence>
+        {quiz && (
+          <GoalQuiz key="quiz" answers={answers} goalField={goalRef}
+            onAnswers={(patch) => setAnswers((a) => ({ ...a, ...patch }))}
+            onClose={() => setQuiz(false)}
+            onUse={({ goal: text, purpose, reach }) => {
+              onGoal(text);
+              onQuiz?.({ purpose, reach });
+              setQuiz(false);
+            }} />
+        )}
+      </AnimatePresence>
+    </>
   );
 }

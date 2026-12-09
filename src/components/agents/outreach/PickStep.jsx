@@ -163,9 +163,11 @@ function Candidate({ c, index, ticked, drafted, choice, onTick, onChoice, locked
  * draftsLeft: drafts the student has left (a number), or null when unknown.
  * onContinue(picks): picks are [{ index, choice: "person" | "inbox" }], in
  * list order. initialPicks: the picks to start from (coming back from the
- * details). onBack: "Change my goal".
+ * details). onBack: "Change my goal". prefer: "person" or "inbox" from the
+ * question card, the default for every card with the toggle; null keeps
+ * Beaker's suggestion for each ("Beaker suggests" always marks Beaker's own).
  */
-export default function PickStep({ find, draftsLeft = null, onContinue, onBack, initialPicks, busy = false }) {
+export default function PickStep({ find, draftsLeft = null, onContinue, onBack, initialPicks, busy = false, prefer = null }) {
   const isMobile = useIsMobile();
   const candidates = useMemo(() => (Array.isArray(find?.candidates) ? find.candidates : [])
     .filter((c) => c && typeof c === "object"), [find]);
@@ -189,7 +191,7 @@ export default function PickStep({ find, draftsLeft = null, onContinue, onBack, 
   const none = left === 0;
   const limit = Math.min(PICK_MAX, left === null ? PICK_MAX : left);
   const n = none ? 0 : ticked.size;
-  const choiceOf = (c, i) => choices[i] || suggested(c);
+  const choiceOf = (c, i) => choices[i] || (prefer === "person" || prefer === "inbox" ? prefer : suggested(c));
 
   const reason = none ? BLOCK_COPY.drafts.short
     : n === 0 ? "Tick at least one to write to."

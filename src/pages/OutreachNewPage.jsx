@@ -50,6 +50,11 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 // ?quest_task=<id> is a Quest task's "Do it with Beaker" (kept in
 // src/lib/questLink.js, sent with the find and the draft, and shown as the
 // banner back to Quest).
+//
+// The Who step's "Help me figure it out" (GoalQuiz) writes a goal into the
+// box and, from the same answers, preselects the purpose on Details and, for
+// organisations, the person or inbox default on Pick (`reach`). Both are kept
+// in the saved flow so a trip to Google keeps them.
 
 // The real calls. The page takes them as one object so it can be driven with
 // made-up data when checking it by hand (see CollegeListPage).
@@ -160,6 +165,9 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
     length: DEFAULT_LENGTH,
     note: params.note,
   }));
+  // The question card's pick for organisations: "person", "inbox", or null
+  // (Beaker's own suggestion for each).
+  const [reach, setReach] = useState(null);
 
   // The goal path.
   const [find, setFind] = useState(null);          // the find, as getFind gives it
@@ -337,6 +345,8 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
             });
           }
           if (!findId && typeof flow.find === "string") findId = flow.find.slice(0, 64);
+          if (flow.reach === "person" || flow.reach === "inbox") setReach(flow.reach);
+          if (isKey(PURPOSES, flow.purpose)) setChoices((c) => ({ ...c, purpose: flow.purpose }));
         }
         navigate?.(findId ? `${RETURN_TO}?find=${encodeURIComponent(findId)}` : RETURN_TO, { replace: true });
       }
@@ -445,7 +455,7 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
   const connectGmail = async () => {
     if (userId) {
       writeLocal(INTRO_KEY(userId), "1");
-      saveFlow(userId, { mode, goal, person, find: find?.id || null });
+      saveFlow(userId, { mode, goal, person, find: find?.id || null, purpose: choices.purpose, reach });
     }
     const res = await api.googleConnect(RETURN_TO);
     if (!res?.url) throw new Error("Google did not answer. Try again.");
@@ -700,6 +710,12 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
     setStep("who");
   };
 
+  /** The question card's goal was used: preselect what its answers say. */
+  const onQuiz = ({ purpose, reach: next }) => {
+    if (isKey(PURPOSES, purpose)) setChoices((c) => ({ ...c, purpose }));
+    setReach(next === "person" || next === "inbox" ? next : null);
+  };
+
   const continueWho = () => {
     setStepError(null);
     if (mode === "goal") { runFind(); return; }
@@ -840,7 +856,7 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
               <WhoStep mode={mode} onMode={(m) => { setMode(m); setStepError(null); }}
                 person={person} onPerson={(patch) => setPerson((p) => ({ ...p, ...patch }))}
                 goal={goal} onGoal={setGoal} finds={finds} drafts={drafts} busy={!!running} error={stepError}
-                onContinue={continueWho} onBoard={() => navigate?.(BOARD)} />
+                onContinue={continueWho} onBoard={() => navigate?.(BOARD)} onQuiz={onQuiz} />
             </div>
           )}
 
@@ -885,7 +901,7 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
           {step === "pick" && find && (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {stepError && <Notice tone="error">{stepError}</Notice>}
-              <PickStep key={find.id} find={find} draftsLeft={drafts ? drafts.left : null} initialPicks={picks}
+              <PickStep key={find.id} find={find} draftsLeft={drafts ? drafts.left : null} initialPicks={picks} prefer={reach}
                 onContinue={onPicked} onBack={startOver} busy={!!running} />
               <p style={{ margin: 0, fontSize: "0.93rem", color: TEXT_MUTED, lineHeight: 1.5 }}>
                 Changing your goal starts a new search, which uses one of your searches. Picking from this list uses only

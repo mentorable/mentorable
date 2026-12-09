@@ -12,16 +12,13 @@ import { ArrowGlyph, Glyph } from "../components/agents/Icons.jsx";
 import {
   AMBER_TEXT, BG, BORDER, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk,
 } from "../components/agents/agentUi.js";
-import BoardColumn from "../components/agents/outreach/BoardColumn.jsx";
-import BoardTabs, { PANEL_ID, tabId } from "../components/agents/outreach/BoardTabs.jsx";
-import BoardNudges from "../components/agents/outreach/BoardNudges.jsx";
+import PinBoard, { PinBoardSkeleton, zonesFor } from "../components/agents/outreach/PinBoard.jsx";
 import BoardEmpty from "../components/agents/outreach/BoardEmpty.jsx";
 import BeachScene from "../components/agents/outreach/BeachScene.jsx";
-import BoardSkeleton from "../components/agents/outreach/BoardSkeleton.jsx";
 import BoardToast from "../components/agents/outreach/BoardToast.jsx";
 import ContactDrawer from "../components/agents/outreach/ContactDrawer.jsx";
 import { pageLinkIn } from "../components/agents/outreach/ContactForm.jsx";
-import { COLUMN_GAP, COLUMN_MIN, SCROLL_CLASS, SR_ONLY, boardRing } from "../components/agents/outreach/BoardUi.js";
+import { SR_ONLY, boardRing } from "../components/agents/outreach/BoardUi.js";
 import { BLOCK_COPY, researchBlock } from "../components/agents/outreach/options.js";
 import { SIDEBAR_WIDTH } from "../components/common/Sidebar.jsx";
 import { useIsMobile } from "../hooks/useIsMobile.js";
@@ -29,11 +26,12 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 // Beaker's board (/agents/outreach): everyone the student is reaching out to,
 // from a first idea to a finished conversation, in six stages. Cards come
 // from Beaker's searches and drafts and from the student's own hand (free).
-// Calm shell, playful pelican.
+// Calm shell, playful pelican: the cards are envelopes pinned to a cork board
+// (PinBoard), in zones by where they stand, under Beaker's beach desk.
 //
 // Moves are optimistic: the card jumps at once and jumps back, with a
-// message, if the save fails. Desktop drags between columns; every card also
-// has a "Move to" menu, the only way on a phone (one stage per tab there).
+// message, if the save fails. Desktop drags between zones; every card also
+// has a "Move to" menu, the only way on a phone.
 
 // The real calls. The page takes them as one object so it can be driven with
 // made-up data when checking it by hand (see CollegeListPage).
@@ -41,17 +39,6 @@ const REAL_API = {
   requireUser, loadBoard, addContact, updateContact, moveContact, deleteContact,
   status: () => agentsApi.status(),
 };
-
-const TAB_KEY = "mentorable.outreachTab";
-function readTab() {
-  try {
-    const v = sessionStorage.getItem(TAB_KEY);
-    return STAGES.some((s) => s.key === v) ? v : null;
-  } catch { return null; }
-}
-function writeTab(key) {
-  try { sessionStorage.setItem(TAB_KEY, key); } catch { /* storage blocked: the tab just resets */ }
-}
 
 // What the Google connect sends back to (see the backend's safe_return_to).
 const GMAIL_NOTES = {
@@ -75,8 +62,6 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
   const [status, setStatus] = useState(null);       // agentsApi.status(), once it answers
   const [drawer, setDrawer] = useState(null);       // { mode: "add" } | { mode: "edit", id }
   const [pending, setPending] = useState(() => new Set());
-  const [drag, setDrag] = useState(null);           // { id, stage, index } while a card is dragged
-  const [tab, setTab] = useState(readTab);
   const [toast, setToast] = useState(null);
   const [announce, setAnnounce] = useState("");
   const alive = useRef(true);
@@ -84,7 +69,6 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
   const focusAfterMove = useRef(null);
   const boardHeadingRef = useRef(null);
   const addButtonRef = useRef(null);
-  const panelRef = useRef(null);
 
   const notify = useCallback((message, tone = "info") => {
     clearTimeout(toastTimer.current);
@@ -147,17 +131,16 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
   const openTry = !openFind && status?.open_try?.id ? status.open_try : null;
   const due = cards.filter((c) => followUpDue(c, today))
     .sort((a, b) => (daysSinceSent(b, today) ?? 0) - (daysSinceSent(a, today) ?? 0));
-  const activeTab = tab || STAGES.find((s) => grouped[s.key].length)?.key || STAGES[0].key;
 
-  // After a move from the menu, focus follows the card (or, on a phone where
-  // it left this tab, lands on the tab's panel).
+  // After a move from the menu, focus follows the card to its new place (or,
+  // if it is gone, lands on the board's heading).
   useEffect(() => {
     const id = focusAfterMove.current;
     if (!id) return;
     focusAfterMove.current = null;
     const btn = [...document.querySelectorAll("[data-move-for]")].find((el) => el.dataset.moveFor === id);
     if (btn) btn.focus();
-    else panelRef.current?.focus();
+    else boardHeadingRef.current?.focus();
   }, [cards]);
 
   const markPending = (ids, on) => setPending((prev) => {
@@ -225,24 +208,13 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
   };
 
   const moveToStage = (card, stage) => move(card, stage, 0, { fromMenu: true });
-  const reorder = (card, dir) => {
-    const column = grouped[card.stage] || [];
-    const i = column.findIndex((c) => c.id === card.id);
-    if (i < 0) return;
-    move(card, card.stage, dir === "up" ? i - 1 : i + 1, { fromMenu: true });
-  };
-
-  const dragProps = {
-    dragId: drag?.id ?? null,
-    onDragStart: (card) => setDrag({ id: card.id, stage: null, index: null }),
-    onDragEnd: () => setDrag(null),
-    onDragOverAt: (stage, index) => setDrag((d) => (d && (d.stage !== stage || d.index !== index) ? { ...d, stage, index } : d)),
-    onDragLeaveColumn: (stage) => setDrag((d) => (d && d.stage === stage ? { ...d, stage: null, index: null } : d)),
-    onDropAt: (stage, index) => {
-      const card = drag && cards.find((c) => c.id === drag.id);
-      setDrag(null);
-      if (card) move(card, stage, index);
-    },
+  // Move up or down past `next`, the neighbour shown beside it in its zone
+  // (the stage's own order may hold cards shown elsewhere, like a due one).
+  const reorder = (card, next, dir) => {
+    const list = (grouped[card.stage] || []).filter((c) => c.id !== card.id);
+    const j = list.findIndex((c) => c.id === next.id);
+    if (j < 0) return;
+    move(card, card.stage, dir === "up" ? j : j + 1, { fromMenu: true });
   };
 
   // ─── Opening, adding, editing ─────────────────────────────────────────────
@@ -302,7 +274,6 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
       if (!alive.current) return;
       setCards((prev) => [saved, ...prev.filter((c) => c.id !== saved.id)]);
       setDrawer(null);
-      if (isMobile) { setTab(stage); writeTab(stage); }
       notify(`Added ${saved.name} to ${stageLabel(stage)}.`);
       return;
     }
@@ -350,7 +321,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
 
   const pagePad = {
     minHeight: "100vh", background: BG, fontFamily: SANS, boxSizing: "border-box",
-    // A little narrower at the sides than other pages: six columns want the room.
+    // A little narrower at the sides than other pages: the board wants the room.
     padding: isMobile ? "1.25rem 1rem 6rem" : "2.25rem 1.5rem 4rem",
     paddingLeft: isMobile ? "1rem" : `calc(${SIDEBAR_WIDTH} + 1.5rem)`,
     "--ag-ring": boardRing(ink.accent),
@@ -371,7 +342,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
           {phase === "loading" ? (
             <div aria-busy="true">
               <p role="status" style={SR_ONLY}>Loading your board</p>
-              <BoardSkeleton mobile={isMobile} />
+              <PinBoardSkeleton mobile={isMobile} />
             </div>
           ) : (
             <div style={{ maxWidth: 640 }}>
@@ -397,11 +368,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
     : due.length ? BEAKER_LINES.nudge(due[0].name, daysSinceSent(due[0], today))
     : noFinds ? BLOCK_COPY.finds.line
     : BEAKER_LINES.boardHello;
-  const stageCounts = Object.fromEntries(STAGES.map((s) => [s.key, grouped[s.key].length]));
-  const columnProps = {
-    today, stages: STAGES, busyIds: pending,
-    onOpen: openCard, onDetails: openDetails, onMove: moveToStage, onReorder: reorder,
-  };
+  const zones = zonesFor(grouped, due, today);
 
   return (
     <div data-sidebar-offset style={pagePad}>
@@ -460,36 +427,14 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
         )}
 
         {empty ? (
-          <BoardEmpty stopped={!!stop} canFind={!noFinds} onNew={() => navigate?.(newPath({}))} />
+          <BoardEmpty stopped={!!stop} canFind={!noFinds} onNew={() => navigate?.(newPath({}))}
+            onAdd={() => setDrawer({ mode: "add" })} />
         ) : (
           <>
-            <BoardNudges cards={due} today={today} onOpen={openCard} />
-
             <h2 ref={boardHeadingRef} tabIndex={-1} style={SR_ONLY}>Your board</h2>
-            {isMobile ? (
-              <>
-                <BoardTabs stages={STAGES} counts={stageCounts} value={activeTab}
-                  onChange={(key) => { setTab(key); writeTab(key); }} />
-                <div ref={panelRef} id={PANEL_ID} role="tabpanel" aria-labelledby={tabId(activeTab)} tabIndex={-1}
-                  style={{ outline: "none", marginTop: 6 }}>
-                  <BoardColumn key={activeTab} mobile stage={STAGES.find((s) => s.key === activeTab)}
-                    cards={grouped[activeTab]} {...columnProps} />
-                </div>
-              </>
-            ) : (
-              // position: relative keeps the screen-reader-only text in the
-              // columns inside this scroller, so it never widens the page.
-              <div role="region" aria-label="Stages" tabIndex={0} className={`${FOCUS_CLASS} ${SCROLL_CLASS}`}
-                style={{ position: "relative", overflowX: "auto", paddingBottom: 10, borderRadius: RADIUS.card }}>
-                <div style={{ display: "grid", gridTemplateColumns: `repeat(${STAGES.length}, minmax(${COLUMN_MIN}px, 1fr))`,
-                  gap: COLUMN_GAP, alignItems: "stretch" }}>
-                  {STAGES.map((s) => (
-                    <BoardColumn key={s.key} stage={s} cards={grouped[s.key]} headingId={`ob-col-${s.key}`}
-                      {...columnProps} {...dragProps} dropIndex={drag?.stage === s.key ? drag.index : null} />
-                  ))}
-                </div>
-              </div>
-            )}
+            <PinBoard zones={zones} grouped={grouped} today={today} stages={STAGES} mobile={isMobile} busyIds={pending}
+              onOpen={openCard} onDetails={openDetails} onMove={moveToStage} onReorder={reorder}
+              onMoveTo={(card, stage, index) => move(card, stage, index)} />
           </>
         )}
       </div>
