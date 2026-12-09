@@ -112,7 +112,52 @@ function firstLine(text, max = 110) {
   return line.length > max ? `${line.slice(0, max).replace(/\s+\S*$/, "")}...` : line;
 }
 
-function TodayCallout({ state, task, onStart, onCatchUp, onReview, onOpenAgent, amp, slot }) {
+// ─── Today's suggestion ───────────────────────────────────────────────────────
+// The advisor's one suggestion for today (behind, missed or a thin check-in),
+// under today's task in the callout. It only suggests: an action is a message
+// the student sends to the advisor through the panel (its allowance and its
+// "show it and get a yes" tools apply), so nothing here changes the quest.
+// Behind and missed are amber, never red.
+
+const NUDGE_AMBER = new Set(["behind", "missed"]);
+
+function CalloutNudge({ nudge, onAction, onDismiss }) {
+  const c = useQuestColors();
+  const amber = NUDGE_AMBER.has(nudge.kind);
+  const actions = Array.isArray(nudge.actions)
+    ? nudge.actions.filter((a) => a && typeof a.label === "string" && typeof a.message === "string" && a.message.trim())
+    : [];
+  const titleId = `qmap-nudge-${nudge.id}`;
+  return (
+    <section aria-labelledby={titleId} style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${LINE}` }}>
+      <p id={titleId} style={{ margin: 0, display: "flex", alignItems: "center", gap: 6, fontFamily: SANS, fontSize: "0.95rem",
+        fontWeight: 800, color: amber ? AMBER : c.text, lineHeight: 1.35 }}>
+        <Glyph kind={nudge.kind === "thin" ? "question" : "clock"} size={16} />
+        {nudge.title}
+      </p>
+      {nudge.line && (
+        <p style={{ margin: "4px 0 0", fontFamily: SANS, fontSize: "0.95rem", fontWeight: 500, color: MID, lineHeight: 1.5,
+          overflowWrap: "anywhere" }}>
+          {nudge.line}
+        </p>
+      )}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+        {actions.map((a) => (
+          <Button key={a.label} kind="secondary" onClick={() => onAction?.(a.message)}
+            style={{ fontSize: "0.9rem", padding: "6px 12px", minHeight: 36, maxWidth: "100%" }}>
+            {a.label}
+          </Button>
+        ))}
+        <Button kind="quiet" tone="muted" onClick={() => onDismiss?.()}
+          style={{ fontSize: "0.9rem", padding: "6px 10px", minHeight: 36 }}>
+          Not now
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function TodayCallout({ state, task, onStart, onCatchUp, onReview, onOpenAgent, amp, slot, nudge, onNudgeAction, onNudgeDismiss }) {
   const c = useQuestColors();
   const todayState = state.today_state;
   const unlocks = state.backlog?.unlocks_milestone;
@@ -209,7 +254,8 @@ function TodayCallout({ state, task, onStart, onCatchUp, onReview, onOpenAgent, 
   }
 
   const shift = Math.max(-amp, Math.min(amp, offsetFor(slot, amp)));
-  const line = todayState === "blocked" ? AMBER_EDGE : c.soft;
+  // No outline: the white box and a soft shadow are enough on the sky.
+  const lift = "0 1px 2px rgba(20,20,19,0.06), 0 10px 28px rgba(20,20,19,0.12)";
   return (
     <motion.div
       data-today-callout
@@ -219,14 +265,14 @@ function TodayCallout({ state, task, onStart, onCatchUp, onReview, onOpenAgent, 
       <div style={{
         position: "relative", width: "min(320px, 100%)", transform: `translateX(${shift * 0.35}px)`,
         background: WHITE, borderRadius: RADIUS.card, padding: "14px 16px 16px", boxSizing: "border-box",
-        border: `1px solid ${line}`,
+        boxShadow: lift,
       }}>
         {body}
+        {nudge && <CalloutNudge nudge={nudge} onAction={onNudgeAction} onDismiss={onNudgeDismiss} />}
         <span aria-hidden="true" style={{
           position: "absolute", left: `calc(50% + ${shift * 0.65}px - 9px)`, bottom: -9,
           width: 16, height: 16, background: WHITE, transform: "rotate(45deg)",
-          borderRight: `1px solid ${line}`,
-          borderBottom: `1px solid ${line}`,
+          boxShadow: "4px 4px 8px rgba(20,20,19,0.06)",
         }} />
       </div>
     </motion.div>
@@ -302,7 +348,8 @@ function stoneLabel(stone, today) {
 /** `trail`: an optional block drawn just under today's stone (the
  *  backlog, beside the missed stones it is about), so today's Start comes
  *  first and the page lands on both. */
-export default function QuestMap({ state, todayRef, focusSlot, onOpen, onStartToday, onCatchUp, onOpenAgent, justDone, glowMilestone, isMobile, trail }) {
+export default function QuestMap({ state, todayRef, focusSlot, onOpen, onStartToday, onCatchUp, onOpenAgent, justDone, glowMilestone, isMobile, trail,
+  nudge = null, onNudgeAction, onNudgeDismiss }) {
   const amp = isMobile ? 58 : 92;
   const stones = state.stones || [];
   const milestones = state.milestones || [];
@@ -317,7 +364,8 @@ export default function QuestMap({ state, todayRef, focusSlot, onOpen, onStartTo
           <Fragment key={s.slot}>
             {s.slot === todaySlot && (
               <TodayCallout state={state} task={state.today_task} onStart={onStartToday} onCatchUp={onCatchUp}
-                onReview={() => onOpen({ ...s, isTodaySlot: true })} onOpenAgent={onOpenAgent} amp={amp} slot={s.slot} />
+                onReview={() => onOpen({ ...s, isTodaySlot: true })} onOpenAgent={onOpenAgent} amp={amp} slot={s.slot}
+                nudge={nudge} onNudgeAction={onNudgeAction} onNudgeDismiss={onNudgeDismiss} />
             )}
             <Stone
               ref={s.slot === focusSlot ? todayRef : undefined}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { requireUser } from "../lib/auth.js";
-import { fetchMilestoneWrapup, fetchNudge, fetchTaskOutcome, formatDay, questApi, summaryFromState } from "../lib/quest.js";
+import { dismissNudge, fetchMilestoneWrapup, fetchNudge, fetchTaskOutcome, formatDay, questApi, summaryFromState } from "../lib/quest.js";
 import { questTaskFor } from "../lib/questLink.js";
 import { useQuest } from "../lib/QuestContext.jsx";
 import { useIsMobile } from "../hooks/useIsMobile.js";
@@ -60,7 +60,7 @@ export default function QuestPage({ navigate }) {
   const [portfolio, setPortfolio] = useState(null);      // { draft, loading, error }
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
-  const [nudge, setNudge] = useState(null);              // the advisor's suggestion for today, shown in the panel
+  const [nudge, setNudge] = useState(null);              // the advisor's suggestion for today, shown over today's stone
   const nudgeFor = useRef(null);                         // the quest the first fetch was made for
   const nudgeSeq = useRef(0);
   const wrapupReq = useRef(null);                        // { id, promise }: the wrap-up asked for as the check-in landed
@@ -399,6 +399,21 @@ export default function QuestPage({ navigate }) {
   };
   const answerFollowup = (id, answer) => questApi.followup(id, answer);
 
+  // Today's suggestion sits in the callout over today's stone. Acting on it
+  // or putting it away hides it for the day (the server is told once; a
+  // failed call only means it may come back after a reload). An action is a
+  // message the panel sends for the student, like typing it.
+  const putNudgeAway = () => {
+    const id = nudge?.id;
+    setNudge(null);
+    if (id) dismissNudge(id).catch((e) => console.warn("[quest] could not dismiss the suggestion:", e?.message));
+  };
+  const onNudgeAction = (message) => {
+    putNudgeAway();
+    requestSeq.current += 1;
+    setPanelRequest({ id: requestSeq.current, message });
+  };
+
   // The map only updates once the sheet closes, so the student sees the stone
   // fill and the milestone light up instead of it happening behind the sheet.
   const closeSheet = (outcome) => {
@@ -616,6 +631,9 @@ export default function QuestPage({ navigate }) {
               glowMilestone={glow}
               isMobile={isMobile}
               trail={trail}
+              nudge={view === "active" && nudge && nudge.kind !== "wrapup" ? nudge : null}
+              onNudgeAction={onNudgeAction}
+              onNudgeDismiss={putNudgeAway}
             />
           </>
         )}
@@ -627,7 +645,6 @@ export default function QuestPage({ navigate }) {
           isMobile={isMobile} docked={docked} panelLeft={state.panel_left}
           onMinimize={roomToDock ? () => setPanelMinimized(true) : null}
           onRestore={roomToDock && panelMin ? () => setPanelMinimized(false) : null}
-          nudge={view === "active" && nudge && nudge.kind !== "wrapup" ? nudge : null}
           request={panelRequest} />
       )}
       </div>

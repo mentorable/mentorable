@@ -5,14 +5,12 @@ import { supabase } from "../../lib/supabase.js";
 import { getValidUser } from "../../lib/auth.js";
 import { streamChatResponse } from "../../lib/mentora.js";
 import { markChatGenerating, clearChatGenerating } from "../../lib/liveState.js";
-import { dismissNudge } from "../../lib/quest.js";
 import Spinner from "../common/Spinner.jsx";
 import { ChatMinTextSize, Message, STREAMING_CSS } from "../chat/ChatMessage.jsx";
 import { foldAgentEvent, deleteOfferFrom, saveMessagePatch } from "../../lib/chatOffers.js";
 import { FOCUS_CLASS, PRESS_CLASS, RADIUS, ringVar } from "../ui/tokens.js";
 import { AdvisorMark, Button, INPUT_CLASS, LINK_CLASS, SR_ONLY, inputStyle } from "../ui/kit.jsx";
 import { SANS, BG, WHITE, INK, MID, MUTED, LINE, AMBER, AMBER_EDGE, DANGER, useQuestColors } from "./questUi.jsx";
-import NudgeCard from "./NudgeCard.jsx";
 import QuestLog from "./QuestLog.jsx";
 
 // The advisor beside the Quest map. The same chat as the Chat page (the same
@@ -27,11 +25,9 @@ import QuestLog from "./QuestLog.jsx";
 // here, not in the sheet, so closing the sheet keeps it.
 //
 // Two tabs: Advisor (the conversation) and Log (the quest's project log).
-// The page hands in today's `nudge`, the advisor's one suggestion, shown at
-// the top of the Advisor tab. Its actions are messages sent through this
-// panel's own send, so they spend the panel's allowance and reach the same
-// tools with the same "show it and get a yes" rules; nothing on the card
-// changes the quest by itself. An action or "Not now" dismisses it once.
+// Today's suggestion (the advisor's nudge) is not shown here: it sits in the
+// callout over today's stone on the map, and its actions reach this panel as
+// a `request`.
 //
 // The page can also hand in a `request` ({ id, message }), from the milestone
 // moment's actions: the panel shows the Advisor tab (opening the sheet when it
@@ -56,7 +52,6 @@ const TABS = [
   { key: "log", label: "Log" },
 ];
 
-const AMBER_KIND = new Set(["behind", "missed"]);   // the nudges drawn in amber, never red
 
 const STARTERS = [
   "I'm stuck on today's task",
@@ -112,7 +107,7 @@ function writeNote(where, evt) {
   return `${verb} ${title} in your Portfolio`;
 }
 
-export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMobile, docked = false, panelLeft, nudge = null,
+export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMobile, docked = false, panelLeft,
   request = null, onMinimize = null, onRestore = null }) {
   const c = useQuestColors();
   const reduce = useReducedMotion();
@@ -131,7 +126,6 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   const [tab, setTab] = useState("advisor");               // kept while the panel lives, open or closed
   const [logSeen, setLogSeen] = useState(false);           // the log is mounted on first view, then kept
   const [logKey, setLogKey] = useState(0);                 // bumped to fetch the log again
-  const [goneNudges, setGoneNudges] = useState(() => new Set());   // dismissed or acted on here
   const [pending, setPending] = useState(null);            // a message the page asked to send, waiting for the panel to be ready
   const [focusTab, setFocusTab] = useState(false);         // the sheet was opened by a request: focus the Advisor tab, not the box
   const lastRequest = useRef(null);
@@ -146,7 +140,6 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   const askRef = useRef(null);
   const focusNext = useRef(null);                          // "box" | "tab": where focus goes once the Advisor tab is shown
   const noteTimer = useRef(null);
-  const dismissed = useRef(new Set());                     // dismissNudge is called once per nudge
   const tabRefs = useRef({});
   const picked = useRef(false);                            // a conversation has been chosen (by default or by hand)
   const sending = useRef(false);                           // a send is in flight (state lags a fast double tap)
@@ -157,7 +150,6 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   const cardPatches = useRef(new Map());                   // every card change saved this visit, by conversation and message
   const questId = quest?.id ?? null;
   const shown = docked || open;
-  const liveNudge = nudge?.id && !goneNudges.has(nudge.id) ? nudge : null;
 
   // The log is fetched again when the page's quest changes (a check-in, a
   // finished milestone, an advisor edit) while it is the tab on show; a hidden
@@ -400,48 +392,6 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   const others = sessions.filter((s) => !(questId && s.quest_id === questId));
   const vars = { ...ringVar(c), "--qcp-soft": c.softer, "--qcp-edge": c.text };
 
-  // ── The nudge ──────────────────────────────────────────────────────────────
-
-  const nudgeActionable = ready && !streaming && !spent && !!userId;
-
-  // Gone from the panel at once; the server is told once, and a failed call
-  // only means it may come back after a reload.
-  const dropNudge = (id) => {
-    setGoneNudges((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
-    if (dismissed.current.has(id)) return;
-    dismissed.current.add(id);
-    dismissNudge(id).catch((e) => console.warn("[quest panel] could not dismiss the suggestion:", e?.message));
-  };
-
-  // Focus has to land somewhere when the card goes. Docked on a desktop that
-  // is the message box; in the sheet (a phone or a touch screen) it is the
-  // Advisor tab, since focusing the box would open the on-screen keyboard.
-  const focusAfterNudge = () => {
-    if (docked) boxRef.current?.focus({ preventScroll: true });
-    else tabRefs.current.advisor?.focus({ preventScroll: true });
-  };
-
-  // An action is the student sending that message, through the same send as
-  // typing it (the panel's allowance, its limit line, its tools).
-  // Words already in the box go back in once the reply has landed. A failed
-  // send puts the action's message back in the box; when the student had
-  // typed words of their own, theirs win over the action's.
-  const onNudgeAction = async (message) => {
-    if (!liveNudge || !nudgeActionable) return;
-    const kept = draft;
-    const sent = cleanInput(message);
-    dropNudge(liveNudge.id);
-    focusAfterNudge();
-    await send(message);
-    if (kept.trim()) setDraft((d) => (d === sent ? kept : d || kept));
-  };
-
-  const onNudgeDismiss = () => {
-    if (!liveNudge) return;
-    dropNudge(liveNudge.id);
-    focusAfterNudge();
-  };
-
   // ── A message from the page ────────────────────────────────────────────────
   // Each request is taken once. The Advisor tab comes to the front (and the
   // sheet opens, with focus on the tab so a phone's keyboard stays down); the
@@ -564,7 +514,6 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
       style={{ flexShrink: 0, display: "flex", gap: 4, padding: "4px 10px 0", background: WHITE, borderBottom: `1px solid ${LINE}` }}>
       {TABS.map((t) => {
         const on = tab === t.key;
-        const dot = t.key === "advisor" && !on && !!liveNudge;
         return (
           <button key={t.key} ref={(el) => { tabRefs.current[t.key] = el; }} type="button" role="tab"
             id={`qcp-tab-${t.key}`} aria-selected={on} aria-controls={`qcp-panel-${t.key}`} tabIndex={on ? 0 : -1}
@@ -575,13 +524,6 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
               borderRadius: `${RADIUS.control}px ${RADIUS.control}px 0 0`, color: on ? c.text : MID,
               fontFamily: SANS, fontSize: "0.95rem", fontWeight: on ? 800 : 700, cursor: "pointer" }}>
             {t.label}
-            {dot && (
-              <>
-                <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: "50%", flexShrink: 0,
-                  background: AMBER_KIND.has(liveNudge.kind) ? AMBER_EDGE : c.text }} />
-                <span style={SR_ONLY}>, 1 suggestion</span>
-              </>
-            )}
           </button>
         );
       })}
@@ -747,13 +689,6 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
     <div role="tabpanel" id="qcp-panel-advisor" aria-labelledby="qcp-tab-advisor" hidden={tab !== "advisor"}
       style={{ flex: 1, minHeight: 0, flexDirection: "column", display: tab === "advisor" ? "flex" : "none" }}>
       {picker}
-      {liveNudge && (
-        <div style={{ flexShrink: 0, padding: "10px 12px", background: BG, borderBottom: `1px solid ${LINE}` }}>
-          {/* Capped so the conversation keeps room; the card scrolls its words and keeps its buttons in view. */}
-          <NudgeCard nudge={liveNudge} onAction={onNudgeAction} onDismiss={onNudgeDismiss} disabled={!nudgeActionable}
-            maxHeight="calc(40vh - 20px)" />
-        </div>
-      )}
       {list}
       {footer}
     </div>
@@ -778,17 +713,7 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
     </MotionConfig>
   );
 
-  // A suggestion arriving is said once, wherever the panel is.
-  const arrival = (
-    <p role="status" aria-live="polite" style={SR_ONLY}>
-      {liveNudge ? `A suggestion from your advisor: ${liveNudge.title}` : ""}
-    </p>
-  );
-
   const closeSheet = () => { setOpen(false); setFocusTab(false); };
-
-  // On a phone, a suggestion waiting behind the closed sheet puts a dot on Ask.
-  const waiting = !!liveNudge && !open;
 
   // The docked column and the Ask button trade places with a slide: the column
   // narrows to nothing (its card keeps its width, so nothing inside reflows)
@@ -801,7 +726,6 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
   return (
     <>
       <style>{PANEL_CSS}</style>
-      {arrival}
       <AnimatePresence initial={false}>
         {docked && (
           <motion.aside key="qcp-dock" data-quest-dock="" aria-labelledby="qcp-title"
@@ -842,7 +766,7 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
             transition={askIn}
             onClick={() => { if (onRestore) { focusNext.current = "box"; onRestore(); return; } setFocusTab(false); setOpen(true); }}
             aria-haspopup={onRestore ? undefined : "dialog"} aria-expanded={onRestore ? undefined : open}
-            aria-label={waiting ? "Ask, 1 suggestion" : "Ask your advisor"} className={`${FOCUS_CLASS} ${PRESS_CLASS}`}
+            aria-label="Ask your advisor" className={`${FOCUS_CLASS} ${PRESS_CLASS}`}
             style={{ position: "fixed", right: 16, zIndex: 250,
               bottom: isMobile ? "calc(60px + env(safe-area-inset-bottom, 0px) + 16px)" : 24,
               display: "flex", alignItems: "center", gap: 8, minHeight: 52, padding: "0 20px 0 8px", borderRadius: RADIUS.pill,
@@ -850,11 +774,6 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
               cursor: "pointer", boxShadow: "0 10px 28px rgba(20,20,19,0.22)", ...vars }}>
             <AdvisorMark size={36} />
             Ask
-            {waiting && (
-              <span aria-hidden="true" style={{ position: "absolute", top: -3, right: -3, width: 14, height: 14, borderRadius: "50%",
-                boxSizing: "border-box", background: AMBER_KIND.has(liveNudge.kind) ? AMBER_EDGE : WHITE,
-                border: `3px solid ${AMBER_KIND.has(liveNudge.kind) ? WHITE : c.button.bg}`, boxShadow: "0 1px 4px rgba(20,20,19,0.3)" }} />
-            )}
           </motion.button>
         )}
       </AnimatePresence>
