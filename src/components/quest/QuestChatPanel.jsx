@@ -279,7 +279,7 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
 
     const withUser = [...before, userMsg];
     setMessages([...withUser, aiMsgBase]);
-    markChatGenerating(userId, sessionId);   // so /chat shows the reply coming if the student goes there
+    markChatGenerating(userId, sessionId, withUser);   // so /chat shows the reply coming if the student goes there
 
     let heard = false;
     let finished = false;
@@ -298,7 +298,6 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
     const putBack = async (shownProblem) => {
       sending.current = false;
       hear();
-      clearChatGenerating(userId, sessionId);
       const kept = withCardPatches(sessionId, before);
       setMessages(kept);
       setStreaming(false);
@@ -312,6 +311,7 @@ export default function QuestChatPanel({ quest, todayTask, onQuestChanged, isMob
       } else {
         await supabase.from("chat_sessions").update({ messages: kept }).eq("id", sessionId);
       }
+      clearChatGenerating(userId, sessionId);  // after the save, so /chat waiting on it reads the saved row
     };
 
     try {

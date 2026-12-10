@@ -4,7 +4,7 @@ import { supabase } from "../lib/supabase.js";
 import { streamChatResponse } from "../lib/mentora.js";
 import { CHAT_MODELS, loadChatModel, saveChatModel } from "../lib/chatModels.js";
 import { getCache, setCache, getKnownUserId, setKnownUserId } from "../lib/cache.js";
-import { getActiveChat, setActiveChat, isChatGenerating, markChatGenerating, clearChatGenerating } from "../lib/liveState.js";
+import { getActiveChat, setActiveChat, isChatGenerating, markChatGenerating, clearChatGenerating, getChatSent } from "../lib/liveState.js";
 import { fetchUsage, LIMITS } from "../lib/usage.js";
 import LimitModal from "../components/common/LimitModal.jsx";
 import { SIDEBAR_WIDTH } from "../components/common/Sidebar.jsx";
@@ -825,44 +825,55 @@ export default function ChatPage({ navigate, seedNode }) {
 
   // Resume a reply that was still generating when the user navigated away. The
   // background stream keeps running and saves to chat_sessions on its own; here
-  // we just show the in-progress state and poll until the assistant reply lands.
+  // we just show the in-progress state and wait until the reply is saved.
   // Only a reply that was generating before this page opened counts: a reply
   // this visit started streams live, so it is skipped without using up the check.
   const resumeCheckedRef = useRef(false);
   const ownStreamsRef = useRef(new Set());  // chats this visit started a reply in
+  const [resumeChatId, setResumeChatId] = useState(null);
   useEffect(() => {
-    if (!user || resumeCheckedRef.current) return;
-    if (!sessions.length || !activeChatId) return;
+    if (!user || resumeCheckedRef.current || !activeChatId) return;
     if (ownStreamsRef.current.has(activeChatId)) return;
     resumeCheckedRef.current = true;
-    if (!isChatGenerating(user.id, activeChatId)) return;
+    if (isChatGenerating(user.id, activeChatId)) setResumeChatId(activeChatId);
+  }, [user, activeChatId]);
 
-    const session = sessions.find((s) => s.id === activeChatId);
-    const base = session?.messages || [];
-    const last = base[base.length - 1];
-    if (last && last.role !== "user") { clearChatGenerating(user.id, activeChatId); return; }
-
+  // While it runs, show the conversation as it was sent (the saved row lacks
+  // the new message until the reply is saved) and a placeholder. The sender
+  // clears the mark once the reply is saved; the saved row is shown then.
+  // Nothing here reads `sessions`, so the fresh list replacing the cached one
+  // does not stop the wait.
+  useEffect(() => {
+    if (!user || !resumeChatId) return;
+    const chatId = resumeChatId;
+    const sent = getChatSent(user.id, chatId) || [];
+    const started = Date.now();
     skipHydrationRef.current = true;
     setStreaming(true);
-    setMessages([...base, { id: "m_resume", role: "ai", content: "", streaming: true, time: "", created_at: new Date().toISOString() }]);
+    if (activeChatRef.current === chatId) {
+      setMessages([...sent, { id: "m_resume", role: "ai", content: "", streaming: true, time: "", created_at: new Date().toISOString() }]);
+    }
 
-    const started = Date.now();
-    const poll = setInterval(async () => {
+    const wait = setInterval(async () => {
+      if (isChatGenerating(user.id, chatId) && Date.now() - started < 90_000) return;
+      clearInterval(wait);
+      clearChatGenerating(user.id, chatId);
       const { data } = await supabase.from("chat_sessions")
-        .select("messages").eq("id", activeChatId).single();
-      const msgs = data?.messages || [];
-      const lastMsg = msgs[msgs.length - 1];
-      if ((lastMsg && lastMsg.role !== "user") || Date.now() - started > 90_000) {
-        clearInterval(poll);
-        clearChatGenerating(user.id, activeChatId);
+        .select("messages").eq("id", chatId).single();
+      const saved = data?.messages || [];
+      // A stream this visit started that is still running (a "chat about this
+      // node" link can start one beside a resume) resets these itself.
+      if (![...ownStreamsRef.current].some((id) => isChatGenerating(user.id, id))) {
         skipHydrationRef.current = false;
         setStreaming(false);
-        if (msgs.length) setMessages(msgs);  // drop the resume placeholder
-        refreshSessions(user.id);
       }
-    }, 1500);
-    return () => clearInterval(poll);
-  }, [user, sessions, activeChatId]);
+      setResumeChatId(null);
+      // Drops the placeholder; left alone if the student opened another chat.
+      if (saved.length && activeChatRef.current === chatId) setMessages(saved);
+      refreshSessions(user.id);
+    }, 500);
+    return () => clearInterval(wait);
+  }, [user, resumeChatId]);
 
   const refreshSessions = useCallback(async (userId) => {
     const { data } = await supabase.from("chat_sessions")
@@ -954,7 +965,7 @@ export default function ChatPage({ navigate, seedNode }) {
     setMessages([...withUser, aiMsgBase]);
     setStreaming(true);
     ownStreamsRef.current.add(sessionId);    // this visit's own stream, never a resume
-    markChatGenerating(user.id, sessionId);  // survives navigation away mid-reply
+    markChatGenerating(user.id, sessionId, withUser);  // survives navigation away mid-reply
 
     try {
       await streamChatResponse({
@@ -1016,7 +1027,6 @@ export default function ChatPage({ navigate, seedNode }) {
       });
     } catch (err) {
       skipHydrationRef.current = false;
-      clearChatGenerating(user.id, sessionId);
       setMessages((prev) => prev.filter((m) => m.id !== aiMsgId));
       setStreaming(false);
       if (err?.message?.includes('LIMIT_REACHED') || err?.message?.includes('429')) {
@@ -1028,6 +1038,7 @@ export default function ChatPage({ navigate, seedNode }) {
       await supabase.from("chat_sessions").update({
         messages: withCardPatches(sessionId, withUser), updated_at: new Date().toISOString(),
       }).eq("id", sessionId);
+      clearChatGenerating(user.id, sessionId);  // after the save, so a page waiting on it reads the saved row
     }
   }, [user, activeChatId, messages, sessions, streaming, refreshSessions, chatModel, withCardPatches, showRecordToast]);
 

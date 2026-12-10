@@ -8,7 +8,7 @@
 
 const S = {
   activeChat: {},       // uid -> chatId | null   (which chat session was open)
-  chatGenerating: {},   // uid -> Set<chatId>     (chats with a reply in flight)
+  chatGenerating: {},   // uid -> Map<chatId, messages as sent>  (chats with a reply in flight)
 };
 
 // ── Chat ─────────────────────────────────────────────────────────────────────
@@ -16,9 +16,13 @@ export const getActiveChat = (uid) => (uid ? S.activeChat[uid] ?? null : null);
 export const setActiveChat = (uid, id) => { if (uid) S.activeChat[uid] = id; };
 
 export const isChatGenerating = (uid, chatId) => !!(uid && S.chatGenerating[uid]?.has(chatId));
-export const markChatGenerating = (uid, chatId) => {
+// `sent` is the conversation as sent, the student's message last. The saved
+// row has no new message until the reply is saved, so a page that comes back
+// mid-reply shows this. The sender clears the mark only after saving the reply.
+export const markChatGenerating = (uid, chatId, sent = null) => {
   if (!uid || !chatId) return;
-  (S.chatGenerating[uid] ??= new Set()).add(chatId);
+  (S.chatGenerating[uid] ??= new Map()).set(chatId, sent);
 };
+export const getChatSent = (uid, chatId) => (uid && S.chatGenerating[uid]?.get(chatId)) || null;
 export const clearChatGenerating = (uid, chatId) => { S.chatGenerating[uid]?.delete(chatId); };
 
