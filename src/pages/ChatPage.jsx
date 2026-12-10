@@ -826,10 +826,14 @@ export default function ChatPage({ navigate, seedNode }) {
   // Resume a reply that was still generating when the user navigated away. The
   // background stream keeps running and saves to chat_sessions on its own; here
   // we just show the in-progress state and poll until the assistant reply lands.
+  // Only a reply that was generating before this page opened counts: a reply
+  // this visit started streams live, so it is skipped without using up the check.
   const resumeCheckedRef = useRef(false);
+  const ownStreamsRef = useRef(new Set());  // chats this visit started a reply in
   useEffect(() => {
     if (!user || resumeCheckedRef.current) return;
     if (!sessions.length || !activeChatId) return;
+    if (ownStreamsRef.current.has(activeChatId)) return;
     resumeCheckedRef.current = true;
     if (!isChatGenerating(user.id, activeChatId)) return;
 
@@ -949,6 +953,7 @@ export default function ChatPage({ navigate, seedNode }) {
       const withUser = [...historyBeforeSend.filter((m) => m.id !== aiMsgId)];
     setMessages([...withUser, aiMsgBase]);
     setStreaming(true);
+    ownStreamsRef.current.add(sessionId);    // this visit's own stream, never a resume
     markChatGenerating(user.id, sessionId);  // survives navigation away mid-reply
 
     try {
