@@ -24,6 +24,7 @@ from app.nodes.common import valid_zone
 from app.nodes.chat.advisor import MAX_TOOL_ROUNDS, _mark_cache
 from app.nodes.recall.store import spawn
 from app.nodes.agents.interview import elevenlabs
+from app.nodes.agents.outreach import queue as outreach_queue
 from app.nodes.onboarding import budget as onboarding_budget
 from app.nodes.onboarding.intake import (
     INTERVIEW_SYSTEM,
@@ -47,7 +48,20 @@ chat_graph = create_chat_graph()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Beaker's send queue: one loop per process, for as long as it serves. Only
+    # on Render, or where OUTREACH_SENDER is "on": a backend on a laptop shares
+    # the real queue and must not send students' email (outreach/queue.py).
+    stop = asyncio.Event()
+    sender = None
+    if outreach_queue.enabled():
+        sender = asyncio.create_task(outreach_queue.run_sender(stop))
+    else:
+        logger.info("[outreach] the sender is off in this process: queued emails wait for one that has it on")
     yield
+    if sender is not None:
+        # No new email is claimed; the ones on their way get a moment to finish.
+        stop.set()
+        await asyncio.wait({sender}, timeout=outreach_queue.STOP_GRACE + 5)
     posthog_client.flush()
 
 

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import Envelope from "./Envelope.jsx";
-import { AMBER_TEXT, SANS, TEXT, TEXT_MID, useAgentInk } from "../agentUi.js";
+import { AMBER_TEXT, FOCUS_CLASS, PRESS_CLASS, RADIUS, SANS, TEXT, TEXT_MID, useAgentInk } from "../agentUi.js";
+import { ArrowGlyph } from "../Icons.jsx";
 import { followUpDue } from "../../../lib/outreach.js";
 import {
   CORK, CORK_FLECKS, CORK_GRAIN, ENV_GAP_X, ENV_GAP_Y, ENV_H, ENV_W, PAPER, PAPER_EDGE, SKEL_CLASS, SR_ONLY, TAPE,
@@ -15,7 +16,8 @@ import {
 //   Sent           Sent
 //   Replied        Heard back
 //   Done           Meeting or done, and Closed
-// An empty zone is hidden. When the board is wide enough for two envelopes
+// A zone may carry one action beside its tape ("Write 12 follow-ups"), the
+// page's to set. An empty zone is hidden. When the board is wide enough for two envelopes
 // side by side twice over, the zones fill two columns (each zone goes, in
 // order, to whichever column is shorter so far, so both stay about level);
 // narrower, they stack in one. Envelopes keep their size and wrap.
@@ -25,7 +27,7 @@ import {
 // While a letter is dragged, the hidden zones show, in a row under the
 // others, as places to drop it.
 //
-// `zones` comes from zonesFor; `grouped` is groupByStage's, the order a drop
+// `zones` comes from zonesFor (plus `action`: { label, onClick }); `grouped` is groupByStage's, the order a drop
 // index counts in (the page's `move` takes it without the dragged card).
 
 const ZONES = [
@@ -86,7 +88,7 @@ const TORN = "polygon(0 6%, 3% 0, 97% 4%, 100% 0, 98.5% 22%, 100% 41%, 98% 60%, 
 
 function TapeLabel({ id, label, count, due, tilt }) {
   return (
-    <h3 id={id} style={{ margin: "0 0 18px", display: "inline-block", filter: "drop-shadow(0 1px 1.2px rgba(60,38,12,0.3))",
+    <h3 id={id} style={{ margin: 0, display: "inline-block", filter: "drop-shadow(0 1px 1.2px rgba(60,38,12,0.3))",
       transform: `rotate(${tilt}deg)`, transformOrigin: "left center" }}>
       <span style={{ display: "inline-flex", alignItems: "baseline", gap: 10, padding: "6px 18px 7px",
         clipPath: TORN, background: due
@@ -210,7 +212,18 @@ export default function PinBoard({
         style={{ minWidth: 0, position: "relative", borderRadius: 12, padding: dragging ? 10 : 0, margin: dragging ? -10 : 0,
           outline: dragging && !zone.due ? `2px dashed ${isTarget ? ring : "rgba(255,255,255,0.6)"}` : "none",
           outlineOffset: -2, background: isTarget ? "rgba(255,255,255,0.16)" : "transparent", transition: "background 0.12s" }}>
-        <TapeLabel id={headingId} label={zone.label} count={zone.cards.length} due={zone.due} tilt={z % 2 ? 1.1 : -1.4} />
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 16px", marginBottom: 18 }}>
+          <TapeLabel id={headingId} label={zone.label} count={zone.cards.length} due={zone.due} tilt={z % 2 ? 1.1 : -1.4} />
+          {zone.action && (
+            <button type="button" className={`${FOCUS_CLASS} ${PRESS_CLASS}`} onClick={zone.action.onClick}
+              style={{ minHeight: 44, padding: "0 16px", display: "inline-flex", alignItems: "center", gap: 8, border: "none",
+                borderRadius: RADIUS.control, background: ink.button.bg, color: ink.button.fg, fontFamily: SANS, fontSize: "1rem",
+                fontWeight: 700, cursor: "pointer", boxShadow: "0 1px 2px rgba(60,38,12,0.35)" }}>
+              {zone.action.label}
+              <ArrowGlyph size={15} />
+            </button>
+          )}
+        </div>
         {zone.cards.length > 0 ? (
           <ul ref={(el) => { zoneRefs.current[zone.key] = el; }} aria-labelledby={headingId}
             style={{ listStyle: "none", margin: 0, padding: "4px 0 0", display: "flex", flexWrap: "wrap", alignItems: "flex-start",

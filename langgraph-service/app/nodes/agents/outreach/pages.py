@@ -58,6 +58,8 @@ MAX_BYTES = 1_500_000
 # line sits well inside this on a real profile page; the rest of a body up to
 # MAX_BYTES is only ever downloaded, never scanned.
 MAX_PARSE_CHARS = 250_000
+MAX_LINKS = 2000
+LINK_TEXT_CHARS = 160
 DNS_TIMEOUT_SECONDS = 5.0
 MAX_REDIRECTS = 3
 MAX_URL_CHARS = 2000
@@ -104,6 +106,10 @@ class Page:
     title: str
     text: str
     emails: set[str] = field(default_factory=set)
+    # (https address, its words) of the page's links, at most MAX_LINKS. From
+    # the page itself, so as hostile as it is: whoever follows one checks it
+    # first (checked_url, the site it is on) and fetches it with fetch_page.
+    links: list[tuple[str, str]] = field(default_factory=list)
 
 
 # ── Addresses and names ──────────────────────────────────────────────────────
@@ -341,6 +347,9 @@ class _PageParser:
         self.title_parts: list[str] = []
         self.text_parts: list[str] = []
         self.emails: set[str] = set()
+        self.links: list[tuple[str, str]] = []
+        self._href: Optional[str] = None    # the open link, and where its words start
+        self._href_from = 0
         self._skip = 0
         self._in_title = False
         self._seen_title = False
@@ -420,6 +429,10 @@ class _PageParser:
 
     def handle_starttag(self, tag, attrs):
         self._attributes(tag, attrs)
+        if tag == "a" and not self._skip:
+            self._close_link()
+            self._href = next((v.strip() for n, v in attrs if n == "href" and v), None)
+            self._href_from = len(self.text_parts)
         if tag in _SKIP:
             self._skip += 1
         elif tag == "title" and not self._seen_title and not self._skip:
@@ -432,7 +445,16 @@ class _PageParser:
         if tag not in _INLINE:
             self.text_parts.append(" ")
 
+    def _close_link(self):
+        """Keep the open link with the words inside it. A link's pieces are
+        read once each, so this stays linear however links are nested."""
+        href, self._href = self._href, None
+        if href and len(href) <= MAX_URL_CHARS and len(self.links) < MAX_LINKS:
+            self.links.append((href, "".join(self.text_parts[self._href_from:self._href_from + 40])[:400]))
+
     def handle_endtag(self, tag):
+        if tag == "a":
+            self._close_link()
         if tag in _SKIP:
             self._skip = max(0, self._skip - 1)
         elif tag == "title" and self._in_title:
@@ -468,15 +490,31 @@ def _squash(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
 
-def _parse_html(html: str) -> tuple[str, str, set[str]]:
+def _page_links(raw: list[tuple[str, str]], base: str) -> list[tuple[str, str]]:
+    """The links as whole https addresses, with their words."""
+    out = []
+    for href, words in raw:
+        try:
+            url = urljoin(base, href)
+        except ValueError:
+            continue
+        if url.startswith("https://") and len(url) <= MAX_URL_CHARS:
+            out.append((url, _squash(_unescape(words))[:LINK_TEXT_CHARS]))
+    return out
+
+
+def _parse_html(html: str, links: Optional[list] = None) -> tuple[str, str, set[str]]:
     """(title, visible text, every address on the page), from the first
-    MAX_PARSE_CHARS characters. Character references are decoded once, at the
+    MAX_PARSE_CHARS characters, and its raw links into `links` when given.
+    Character references are decoded once, at the
     end, as html.parser's convert_charrefs did."""
     parser = _PageParser()
     try:
         parser.feed((html or "")[:MAX_PARSE_CHARS])
     except Exception as exc:  # keep what was read so far
         logger.info(f"[outreach_pages] html parse stopped early: {type(exc).__name__}")
+    if links is not None:
+        links.extend(parser.links)
     title = _squash(_unescape("".join(parser.title_parts)))[:200]
     text = _squash(_unescape("".join(parser.text_parts)))
     return title, text, parser.emails | _emails_in_text(text)
@@ -617,13 +655,16 @@ def _decode(data: bytes, charset: Optional[str]) -> str:
     return data[:MAX_PARSE_CHARS * 4].decode(codec, errors="replace")
 
 
-def _read_body(data: bytes, charset: Optional[str], media: str) -> tuple[str, str, set[str]]:
-    """(title, text, addresses) of a fetched body. Runs on _PARSE_POOL."""
+def _read_body(data: bytes, charset: Optional[str], media: str,
+               url: str) -> tuple[str, str, set[str], list[tuple[str, str]]]:
+    """(title, text, addresses, links) of a body fetched from url. Runs on
+    _PARSE_POOL."""
     body = _decode(data, charset)
     if media == "text/html":
-        return _parse_html(body)
+        raw: list[tuple[str, str]] = []
+        return (*_parse_html(body, raw), _page_links(raw, url))
     text = _squash(body[:MAX_PARSE_CHARS])
-    return "", text, _emails_in_text(text)
+    return "", text, _emails_in_text(text), []
 
 
 async def _read_capped(resp: httpx.Response) -> bytes:
@@ -668,8 +709,9 @@ async def _fetch(url: str) -> Optional[Page]:
                 return None
             # Linear and capped, and still kept off the event loop.
             loop = asyncio.get_running_loop()
-            title, text, emails = await loop.run_in_executor(_PARSE_POOL, _read_body, data, charset, media)
-            return Page(url=url, final_url=current, title=title, text=text, emails=emails)
+            title, text, emails, links = await loop.run_in_executor(_PARSE_POOL, _read_body, data, charset, media,
+                                                                    current)
+            return Page(url=url, final_url=current, title=title, text=text, emails=emails, links=links)
     logger.info("[outreach_pages] too many redirects")
     return None
 

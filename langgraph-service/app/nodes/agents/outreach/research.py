@@ -37,6 +37,7 @@ import logging
 import re
 import time
 import unicodedata
+from datetime import date
 from typing import Awaitable, Callable, Optional
 
 from app.llm import ModelUnavailable
@@ -289,18 +290,18 @@ def fact_supported(fact_text: str, source_text: str, *, share: float = SUPPORT_S
     return have / len(words) >= share
 
 
-def supported_facts(raw, texts: dict, *, names: tuple = ()) -> list:
+def supported_facts(raw, texts: dict, *, names: tuple = (), least: int = SUPPORT_TEXT_MIN) -> list:
     """The submitted facts, less those the text seen at their URL does not
     bear out (fact_supported; `names` are the person's and organization's
     own). A fact whose page was never read (only its title came back) is left
-    to the URL check, as before."""
+    to the URL check, as before; so is one whose text is under `least`."""
     names = tuple(n for n in names if isinstance(n, str) and n)
     out = []
     for item in (raw if isinstance(raw, list) else []):
         if not isinstance(item, dict):
             continue
         source = texts.get(item.get("url")) if isinstance(item.get("url"), str) else None
-        if isinstance(source, str) and len(source) >= SUPPORT_TEXT_MIN and not fact_supported(
+        if isinstance(source, str) and len(source) >= least and not fact_supported(
                 str(item.get("text") or ""), source, names=names):
             logger.info("[outreach_research] dropped a fact its page does not bear out")
             continue
@@ -422,16 +423,45 @@ def is_role_address(address) -> bool:
 
 
 # A role or a school that says they are a school student, so under 18 or near
-# it: "High school junior", "10th grader", or a student at a high school. A
-# teacher, coach or counselor at one is an adult in a professional role.
+# it: "High school junior", "10th grader", or anyone at a high school without
+# an adult's role there. A teacher, coach or counselor is an adult at work.
 _SCHOOL_KID = re.compile(
     r"\b(?:high|middle|elementary|grade|junior high) ?school(?:er)?\b(?:\s+[\w-]+){0,2}?\s+"
     r"(?:student|intern|junior|senior|sophomore|freshman|pupil)s?\b"
-    r"|\bhigh ?schooler\b|\b(?:[1-9]|1[0-2])(?:st|nd|rd|th)[- ]grader\b"
+    r"|\bhs (?:student|junior|senior|sophomore|freshman)\b|\bhigh ?schooler\b|\b(?:[1-9]|1[0-2])(?:st|nd|rd|th)[- ]grader\b"
     r"|\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth)[- ]grader\b",
     re.IGNORECASE,
 )
 _SCHOOL = re.compile(r"\b(?:high|middle|elementary|primary|junior high|grade) school\b", re.IGNORECASE)
+
+
+# Who at a school is an adult at work. Anyone else there is taken for a student.
+_SCHOOL_STAFF = re.compile(
+    r"\b(?:teacher|coach|mentor|principal|counsell?or|director|coordinator|librarian|staff|advis[eo]r|administrator"
+    r"|instructor|head|chair|dean|professor|faculty|nurse|psychologist|social worker|superintendent|manager|officer"
+    r"|specialist|secretary|registrar|educator|lecturer|tutor|engineer|scientist|technician|services|support)\b",
+    re.IGNORECASE)
+_PAST_COLLEGE = re.compile(
+    r"\b(?:grad|graduate|ph\.?\s?d|doctoral|doctorate|predoctoral|post-?\s?doc\w*|master'?s?|mphil|m\.?sc|m\.?s|m\.?d|mba"
+    r"|medical|law|dental|veterinary|jd)\b", re.IGNORECASE)
+# A part of a title that is only a year in school: "Junior, Captain".
+_CLASS_YEAR = re.compile(
+    r"(?:(?:rising|current|incoming|college|university|high school) )?"
+    r"(?:freshm[ae]n|sophomores?|juniors?|seniors?|(?:first|second|third|fourth|1st|2nd|3rd|4th)[- ]years?"
+    r"|grade \d{1,2}|year 1[0-3])(?: (?:student|year|class))?"
+    r"(?: at [^,;]{0,80}\b(?:school|high|college|university)\b[^,;]{0,80})?|(?:teen|youth) (?:volunteer|intern|member)",
+    re.IGNORECASE)
+_CLASS_OF = re.compile(r"class of (20\d\d)", re.IGNORECASE)
+CLASS_OF_YEARS = 4                 # someone named by a class that left longer ago than this is an alum at work
+
+
+def _title_parts(title: str) -> list[str]:
+    return [p.strip(" .") for p in re.split(r"[,;|()\u2022\u00b7]| [-\u2013\u2014] ", title[:300]) if p.strip(" .")]
+
+
+def _only_a_class_year(part: str) -> bool:
+    year = _CLASS_OF.fullmatch(part)
+    return bool(_CLASS_YEAR.fullmatch(part) or year and int(year.group(1)) >= date.today().year - CLASS_OF_YEARS)
 
 
 def looks_like_a_school_student(title, organization) -> bool:
@@ -439,10 +469,37 @@ def looks_like_a_school_student(title, organization) -> bool:
     organization = organization if isinstance(organization, str) else ""
     if _SCHOOL_KID.search(title):
         return True
+    if not _PAST_COLLEGE.search(title) and any(_only_a_class_year(p) for p in _title_parts(title)):
+        return True
+    if _SCHOOL.search(organization) and not _SCHOOL_STAFF.search(title):
+        return True                     # "Captain", "Intern" or nothing at all, at a high school
     is_student = re.search(r"\bstudent\b", title, re.IGNORECASE)
     staff = re.search(r"\b(?:services|affairs|success|support|life|director|coordinator|counselor|advisor|adviser|"
                       r"teacher|manager|officer|dean|principal|specialist|program)\b", title, re.IGNORECASE)
     return bool(is_student and not staff and _SCHOOL.search(organization))
+
+
+_UNDERGRADUATE = re.compile(
+    r"\bundergrad(?:uate)?s?\b(?:\s+[\w-]+){0,2}?\s+(?:student|researcher|assistant|intern|fellow|volunteer|member)s?\b"
+    r"|^\s*undergrad(?:uate)?s?\s*$|\b(?:b\.?[sa]\.?|bachelor'?s)\s+(?:student|candidate)\b|\bstudent intern\b"
+    r"|\bREU\s+(?:student|participant|intern|fellow|scholar|researcher)s?\b|^\s*REU\s*$"
+    r"|\b(?:majoring|double major) in\b", re.IGNORECASE)
+# A part of a title that is only a student's: "Student Assistant", "Biology
+# major", "Summer intern". "Student Success Specialist" is staff.
+_STUDENT_PART = re.compile(
+    r"(?:(?!(?:of|to|for|and)\b)[\w'.-]+ ){0,3}?(?:student|intern|undergrad|undergraduate)s?"
+    r"|student (?:(?:research|lab|laboratory|teaching|office) )?(?:researcher|assistant|worker|employee|volunteer|member"
+    r"|ambassador|representative|fellow|technician|helper)s?"
+    r"|(?!(?:sergeant|drum|the|a)\b)[\w'.-]+(?: [\w'.&-]+){0,2} major", re.IGNORECASE)
+
+
+def looks_like_an_undergraduate(title) -> bool:
+    """Whether a title is a college student's. They are not who Beaker writes
+    to; graduate students, postdocs and medical students are."""
+    title = title if isinstance(title, str) else ""
+    if _UNDERGRADUATE.search(title[:300]):
+        return True
+    return not _PAST_COLLEGE.search(title[:300]) and any(_STUDENT_PART.fullmatch(p) for p in _title_parts(title))
 
 
 def clean_candidates(raw, allowed: set[str], limit: int) -> list[dict]:

@@ -37,8 +37,11 @@ export const LIMITS = {
   rewritesPerCard: 3,
   followupDraftsPerCard: 3,
   followupsPerCard: 2,
-  followupAfterDays: 10,
+  followupAfterDays: 7,
 };
+
+/** The most emails one Send all takes (the backend's cap on contact_ids). */
+export const SEND_ALL_MAX = 50;
 
 // Never user_id or research. The one thing the page needs from research is
 // whether the card's address is the one Beaker verified, so only that field
@@ -47,14 +50,34 @@ const VERIFIED = "verified_email:research->>verified_email";
 const BOARD_COLUMNS = [
   "id", "stage", "created_by", "name", "title", "organization", "email", "email_source_url",
   "purpose", "notes", "follow_up_on", "position", "rewrites_used", "followup_drafts_used", "follow_ups_sent",
-  "sent_via", "sent_at", "last_sent_at", "manual_sent_at", "created_at", "updated_at", VERIFIED,
+  "sent_via", "sent_at", "last_sent_at", "manual_sent_at", "created_at", "updated_at", "find_id", VERIFIED,
 ].join(", ");
 const CONTACT_COLUMNS = [
   BOARD_COLUMNS, "voice", "length", "student_note", "why", "subject", "body", "claims", "sources",
-  "facts_to_verify", "followup_body", "gmail_thread_id", "message_id_header", "find_id", "address_kind",
+  "facts_to_verify", "followup_body", "gmail_thread_id", "message_id_header", "address_kind",
 ].join(", ");
-// What the review queue needs to know about each card of a batch.
-const QUEUE_COLUMNS = "id, name, stage, sent_at, last_sent_at, manual_sent_at, created_at";
+// What the list page shows of each card (and the review queue, which needs
+// less): the email itself, the facts in it with their pages, and where to
+// look for an address.
+const LIST_COLUMNS = [
+  BOARD_COLUMNS, "claims", "subject", "body", "followup_body", "gmail_thread_id", "address_kind",
+  "profile_url:research->person->>profile_url",
+].join(", ");
+
+// Columns newer than the rest. The page can be live minutes before the
+// database has them, and PostgREST refuses a whole read (or write: nothing is
+// saved) that names a column it doesn't know, so the same call is made again
+// without them.
+const NEW_COLUMNS = "reach, unit, flags";
+let hasNewColumns = true;
+async function withNewColumns(columns, run) {
+  if (hasNewColumns) {
+    const res = await run(`${columns}, ${NEW_COLUMNS}`);
+    if (res?.error?.code !== "42703") return res;
+    hasNewColumns = false;   // until the page is loaded again
+  }
+  return run(columns);
+}
 
 // The database's column grants for the `authenticated` role.
 const INSERT_COLUMNS = ["stage", "name", "title", "organization", "email", "notes", "follow_up_on", "position"];
@@ -71,7 +94,7 @@ export function isEmail(value) {
   return v.length >= 3 && v.length <= MAX.email && EMAIL_RE.test(v);
 }
 
-/** The follow-up date a send starts: ten days from `now`, "YYYY-MM-DD". */
+/** The follow-up date a send starts: a week from `now`, "YYYY-MM-DD". */
 export function defaultFollowUpOn(now = new Date()) {
   return isoDay(addDays(now, LIMITS.followupAfterDays));
 }
@@ -141,10 +164,78 @@ export function lastSentAt(card) {
   return card?.last_sent_at || card?.sent_at || card?.manual_sent_at || null;
 }
 
-/** True when Beaker should nudge: a Sent card, a follow-up still allowed, and
- *  at least 10 days since the last email. */
+// ─── The send queue, as a card carries it ─────────────────────────────────────
+// After Send all the backend sends the emails about a minute apart. A card's
+// `queue` is its newest waiting or failed row ({ status, send_after, message }),
+// or null. It comes from the backend's status and queue calls, never from the
+// card's own row, so the board and the list merge it in (withQueue).
+
+const WAITING = new Set(["queued", "sending", "paused"]);
+
+/** True while an email on this card waits its turn to go out. */
+export function isWaiting(card) {
+  return WAITING.has(card?.queue?.status);
+}
+
+/** The message of a queued email that did not go out, or null. A later send on
+ *  the card (by Gmail or by hand) settles it. */
+export function sendFailure(card) {
+  const q = card?.queue;
+  if (q?.status !== "failed") return null;
+  const last = Date.parse(lastSentAt(card) || "");
+  const tried = Date.parse(q.send_after || "");
+  if (Number.isFinite(last) && (!Number.isFinite(tried) || last > tried)) return null;
+  return (typeof q.message === "string" && q.message.trim()) || "This email didn't go out.";
+}
+
+/** contact id -> its queue row: what the status said, and over it the rows of
+ *  the queue as last read (newer). Either may be missing (an older backend). */
+export function queueByContact(status, queue) {
+  const out = new Map();
+  for (const c of Array.isArray(status?.contacts) ? status.contacts : []) {
+    if (c?.id && c.queue && typeof c.queue === "object") out.set(c.id, c.queue);
+  }
+  for (const r of Array.isArray(queue?.rows) ? queue.rows : []) if (r?.contact_id) out.set(r.contact_id, r);
+  return out;
+}
+
+/** How many emails wait to go out, from every Send all together: the queue's
+ *  own count (waiting_all). An older backend tells only the newest Send all
+ *  there, and the status's cards hold the rest. */
+export function waitingCount(status, queue) {
+  const all = leftOf(queue?.waiting_all);
+  if (all !== null) return all;
+  const rows = [...queueByContact(status, queue).values()].filter((r) => WAITING.has(r.status));
+  return Math.max(rows.length, leftOf(queue?.waiting) || 0);
+}
+
+/** The cards, each with its queue row (the same object when it has none). */
+export function withQueue(cards, byContact) {
+  return byContact.size ? cards.map((c) => (byContact.has(c.id) ? { ...c, queue: byContact.get(c.id) } : c)) : cards;
+}
+
+/**
+ * How many more emails of `kind` ("first" | "followup") can be queued now:
+ * { left, todayOnly }, with `left` null when the status did not say (the
+ * backend then decides). Emails already waiting have not spent anything yet,
+ * so they are taken off (the count in the same status, so it matches what that
+ * status says is left); follow-ups never count toward the lifetime total.
+ */
+export function roomToSend(status, kind) {
+  const today = leftOf(status?.sends_left_today);
+  const total = kind === "first" ? leftOf(status?.sends_left_total) : null;
+  const waiting = (Array.isArray(status?.contacts) ? status.contacts : []).filter(isWaiting);
+  const all = leftOf(status?.queue?.waiting_all) ?? (waiting.length || leftOf(status?.queue?.waiting) || 0);
+  const byDay = today === null ? null : Math.max(0, today - all);
+  const byTotal = total === null ? null : Math.max(0, total - waiting.filter((c) => !lastSentAt(c)).length);
+  const left = byDay === null ? byTotal : byTotal === null ? byDay : Math.min(byDay, byTotal);
+  return { left, todayOnly: byDay !== null && (byTotal === null || byDay < byTotal) };
+}
+
+/** True when Beaker should nudge: a Sent card, a follow-up still allowed and
+ *  not already waiting to go, and at least a week since the last email. */
 export function followUpDue(card, today = new Date()) {
-  if (!card || card.stage !== "sent") return false;
+  if (!card || card.stage !== "sent" || isWaiting(card)) return false;
   if (count(card.follow_ups_sent) >= LIMITS.followupsPerCard) return false;
   const days = daysBetween(lastSentAt(card), today);
   return days !== null && days >= LIMITS.followupAfterDays;
@@ -174,6 +265,10 @@ export function dueMarker(card, today = new Date()) {
 export function stageLine(card, today = new Date()) {
   const due = dueMarker(card, today) !== null;
   const date = (v) => dayLabel(v, today);
+  if (isWaiting(card)) {
+    if (card.queue.status === "paused") return "Waiting to send";
+    return lastSentAt(card) ? "Follow-up sending soon" : "Sending soon";
+  }
   switch (card?.stage) {
     case "to_contact":
       if (card.follow_up_on && !due) return `Reach out by ${date(card.follow_up_on)}`;
@@ -203,7 +298,7 @@ export function stageLine(card, today = new Date()) {
  * What else changes when a card moves to `stage` (merge it into the write).
  * Moving a card into Sent with no send on record means the student sent it
  * themselves, so it is stamped like "Mark as sent" (which also starts the
- * 10-day follow-up clock). A date the student already set for later than
+ * follow-up clock). A date the student already set for later than
  * that is theirs and stays; an earlier one (a "reach out by" date the send
  * just met) gives way to the follow-up date. Moving a hand-sent card back
  * before Sent takes the stamp off again, so the card stops counting as sent,
@@ -353,7 +448,7 @@ export function nextUnsent(items, currentId) {
 }
 
 // ─── What is left to spend (GET /agents/outreach/status) ─────────────────────
-// Beaker's demo limits: searches (finds, each one shows 10 to 15 people),
+// Beaker's demo limits: searches (finds, each one shows up to 60 people),
 // drafts (one per email written), and sends (a lifetime total and a daily
 // cap). The status gives each as a number left; an older { left } object
 // reads the same.
@@ -383,7 +478,7 @@ export function beakerBudget(status) {
   };
 }
 
-/** "2 searches left, 10 emails left to send", or "" when the status lacks either. */
+/** "2 searches left, 50 emails left to send today", or "" when the status lacks either. */
 export function budgetText(budget) {
   if (!budget || budget.finds === null || budget.sends === null) return "";
   return BEAKER_LINES.budgetLeft(budget.finds, budget.sends, budget.todayOnly);
@@ -469,36 +564,55 @@ export async function loadBoard(userId) {
 
 /** One card with everything the review page needs, or null if it is not theirs. */
 export async function getContact(userId, id) {
-  const { data, error } = await supabase.from("outreach_contacts").select(CONTACT_COLUMNS)
-    .eq("id", id).eq("user_id", userId).maybeSingle();
+  const { data, error } = await withNewColumns(CONTACT_COLUMNS, (columns) => (
+    supabase.from("outreach_contacts").select(columns).eq("id", id).eq("user_id", userId).maybeSingle()));
   if (error) throw new OutreachError("Couldn't open that card. Try again.", "load");
   return toContact(data);
 }
 
-/** The cards one find drafted (the review queue's rows), or [] when none. */
+/** The cards one find drafted, oldest first, or [] when none: the list page's
+ *  rows, and the review queue's. */
 export async function loadFindCards(userId, findId) {
-  const { data, error } = await supabase.from("outreach_contacts").select(QUEUE_COLUMNS)
-    .eq("user_id", userId).eq("find_id", findId)
-    .order("created_at", { ascending: true })
-    .limit(BOARD_LIMIT);
+  const { data, error } = await withNewColumns(LIST_COLUMNS, (columns) => (
+    supabase.from("outreach_contacts").select(columns).eq("user_id", userId).eq("find_id", findId)
+      .order("created_at", { ascending: true }).limit(BOARD_LIMIT)));
   if (error) throw new OutreachError("Couldn't load this batch. Try again.", "load");
-  return data || [];
+  return (data || []).map(toContact);
+}
+
+/** The candidate indexes of the batch being written for a find, [] when none
+ *  is: how many emails are still to come. */
+export async function loadFindPicks(userId, findId) {
+  const { data, error } = await supabase.from("outreach_finds").select("picks")
+    .eq("id", findId).eq("user_id", userId).maybeSingle();
+  if (error) throw new OutreachError("Couldn't load this batch. Try again.", "load");
+  return Array.isArray(data?.picks) ? data.picks : [];
+}
+
+/** The sent cards whose follow-up is due and can go out in the same Gmail
+ *  thread, longest wait first. */
+export async function loadFollowups(userId, today = new Date()) {
+  const { data, error } = await withNewColumns(LIST_COLUMNS, (columns) => (
+    supabase.from("outreach_contacts").select(columns).eq("user_id", userId).eq("stage", "sent").eq("sent_via", "gmail")
+      .order("last_sent_at", { ascending: true }).limit(BOARD_LIMIT)));
+  if (error) throw new OutreachError("Couldn't load your follow-ups. Try again.", "load");
+  return (data || []).map(toContact).filter((c) => c.gmail_thread_id && followUpDue(c, today));
 }
 
 /** A card the student adds by hand (free, outside Beaker's limits). */
 export async function addContact(userId, fields) {
   const row = { user_id: userId, stage: "to_contact", ...clean(fields || {}, INSERT_COLUMNS) };
   if (!row.name) throw new OutreachError("Add a name.", "name_required");
-  const { data, error } = await supabase.from("outreach_contacts").insert(row).select(CONTACT_COLUMNS).single();
+  const { data, error } = await withNewColumns(CONTACT_COLUMNS, (columns) => (
+    supabase.from("outreach_contacts").insert(row).select(columns).single()));
   if (error) throw new OutreachError("Couldn't add that contact. Try again.", "save");
   return toContact(data);
 }
 
 async function update(userId, id, patch, message) {
-  const { data, error } = await supabase.from("outreach_contacts")
-    .update({ ...patch, updated_at: new Date().toISOString() })
-    .eq("id", id).eq("user_id", userId)
-    .select(CONTACT_COLUMNS).single();
+  const { data, error } = await withNewColumns(CONTACT_COLUMNS, (columns) => (
+    supabase.from("outreach_contacts").update({ ...patch, updated_at: new Date().toISOString() })
+      .eq("id", id).eq("user_id", userId).select(columns).single()));
   if (error) throw new OutreachError(message, "save");
   return toContact(data);
 }
@@ -506,6 +620,18 @@ async function update(userId, id, patch, message) {
 /** Change a card. Anything outside the student's columns is dropped. */
 export async function updateContact(userId, id, patch) {
   return update(userId, id, clean(patch || {}, UPDATE_COLUMNS), "Couldn't save that. Try again.");
+}
+
+/** Save an unsent email's To, subject or body (only those; the list page's
+ *  autosave). An email that has gone out since stays as it went. */
+export async function saveEmail(userId, id, patch) {
+  const fields = { ...clean(patch || {}, ["email", "subject", "body"]), updated_at: new Date().toISOString() };
+  const { data, error } = await withNewColumns(CONTACT_COLUMNS, (columns) => (
+    supabase.from("outreach_contacts").update(fields).eq("id", id).eq("user_id", userId)
+      .is("sent_at", null).is("manual_sent_at", null).select(columns).maybeSingle()));
+  if (error) throw new OutreachError("Couldn't save that. Try again.", "save");
+  if (!data) throw new OutreachError("This email has gone out or was deleted, so it can't be changed.", "gone");
+  return toContact(data);
 }
 
 /** Move a card to `stage` at `position`. `extra` is merged into the same write
@@ -521,7 +647,7 @@ export async function deleteContact(userId, id) {
 }
 
 /** "I sent it myself" (after Copy or the mail app): Sent, stamped now, with
- *  the 10-day follow-up date the backend would set after a Gmail send. */
+ *  the follow-up date the backend would set after a Gmail send. */
 export async function markSentByHand(userId, id) {
   const now = new Date();
   return update(userId, id, {

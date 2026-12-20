@@ -2,8 +2,8 @@
 The agents: playful specialists on the Agents page, each with its own screen,
 its own prompt and its own budgets. This is the backend's list of them.
 
-A budget is (period, limit): "total" is a lifetime cap (the demo's two finds,
-no monthly reset), "day" resets at midnight UTC. Not the student's own
+A budget is (period, limit): "total" is a lifetime cap (the demo's three
+finds, no monthly reset), "day" resets at midnight UTC. Not the student's own
 midnight: profiles.timezone is theirs to edit, and moving it would start a new
 day, so a daily cap counted in it could be spent several times over in one.
 usage.py spends and refunds them; the counts live in agent_usage.
@@ -24,37 +24,47 @@ class AgentSpec:
 
 
 AGENTS: dict[str, AgentSpec] = {
-    # Beaker the pelican: finds real people for a goal, researches the ones the
-    # student picks, drafts a sourced email to each, and sends each one through
-    # the student's own Gmail, one tap at a time.
-    # A find is one search pass for a goal that shows 10 to 15 people. It is
+    # Beaker the pelican: finds real people within the student's reach for a
+    # goal, researches the ones the student keeps, drafts a sourced email to
+    # each, and sends them through the student's own Gmail: one at a time from
+    # the review page, or a whole list with one "Send all", which a queue
+    # sends about a minute apart (outreach/queue.py).
+    # A find is one search pass for a goal that shows up to 60 people. It is
     # given back when the search fails or keeps fewer than three people.
     # A draft is one picked person researched and written to (or one named
     # person, from the Who step or from chat). Spent up front, one per pick,
-    # and given back for each pick that fails, at most once.
-    # A write is every other paid model call: a rewrite or a follow-up draft.
+    # and given back for each pick that fails, at most once. 110 is the 100
+    # first emails plus room for a few that are never sent.
+    # A write is a rewrite, and a nudge is a follow-up draft (one card's, or
+    # the whole list's): apart, so drafting follow-ups for 50 people does not
+    # use up the rewrites. 200 is two follow-ups for each of 100 emails.
     # Each card has its own caps (3 of each), but students can add cards by
     # hand, and a rewrite can be made to fail on purpose, so the per-card counts
     # (given back when the model's answer is unusable) cannot bound the spend.
-    # A write is taken before the call and never given back, so a failure
-    # cannot be repeated for free.
+    # Both are taken before the call and not given back, so a failure cannot
+    # be repeated for free. One exception: the whole list's follow-ups, which
+    # the page starts by itself. A failure there gives the nudge back and
+    # keeps the card's own use instead, so it is bounded at 3 per card.
     # send counts first emails and follow-ups together per UTC day; send_total
-    # counts first emails only, for the life of the demo. A send that Gmail
-    # refused gives both back; one Gmail may have sent keeps them.
+    # counts first emails only, for the life of the demo. Both are spent when
+    # an email leaves, not when it is queued, so cancelling a queue gives
+    # nothing back: nothing was taken. A send that Gmail refused gives both
+    # back; one Gmail may have sent keeps them.
     # The old "try" and "search" units are gone; their agent_usage rows stay.
     # find_back and draft_back count the finds and drafts given back after a
     # paid run that did not land (Quill's pattern), and are never given back
     # themselves. Once one is spent, a failed run keeps its unit. Without them
     # a goal nobody fits, a name that does not exist, or a batch whose picks
     # always fail could be run again for free for ever, each run paying for
-    # searches and model calls. Sized for honest retries: as many again as
-    # the budget itself, so a student's paid runs are bounded at 4 finds and
-    # 40 drafts. Nothing that ran no search counts (a write that failed, a
-    # batch cut off by a restart).
+    # searches and model calls. Sized for honest retries, so a student's paid
+    # runs are bounded at 6 finds and 170 drafts. Not counted: anything that
+    # ran no search (a write that failed, a batch cut off by a restart), and
+    # someone who turned out to be out of reach on their own page (Beaker
+    # picked them, and they cannot be researched again: service.py).
     "outreach": AgentSpec("outreach", "Beaker", True,
-                          {"find": ("total", 2), "draft": ("total", 20), "write": ("total", 20),
-                           "send": ("day", 10), "send_total": ("total", 10),
-                           "find_back": ("total", 2), "draft_back": ("total", 20)}),
+                          {"find": ("total", 3), "draft": ("total", 110), "write": ("total", 20),
+                           "nudge": ("total", 200), "send": ("day", 50), "send_total": ("total", 100),
+                           "find_back": ("total", 3), "draft_back": ("total", 60)}),
     # Talon the hawk: finds real scholarships and activities, checks each one
     # against its own page, and keeps the ones the student wants on a board.
     # A find is one brief searched once, in either lane, given back when the

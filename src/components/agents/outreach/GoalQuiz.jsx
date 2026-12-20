@@ -21,8 +21,8 @@ import { useIsMobile } from "../../../hooks/useIsMobile.js";
 // Enter and the arrow keys all work; no key hints are shown.
 //
 // The answers live with the caller (WhoStep), so closing and reopening keeps
-// them. They also preselect the purpose on the Details step and, for an
-// organisation, the person or inbox toggle on the Pick step.
+// them. They also set the ask above the goal box, where they say one, and, for
+// an organisation, the person or inbox toggle on the Pick step.
 
 export const FIELD_MAX = 80;
 export const PLACE_MAX = 60;
@@ -39,11 +39,11 @@ const WHO = [
 const ORGS = new Set(["startup", "company", "nonprofit", "local"]);
 
 const HOPE = [
-  { key: "research", label: "A research opportunity", icon: "search", purpose: "research" },
-  { key: "internship", label: "An internship or summer job", icon: "case", purpose: "internship" },
-  { key: "chat", label: "A short chat to learn about their work", icon: "chat", purpose: "informational" },
-  { key: "advice", label: "Advice or mentorship", icon: "compass", purpose: "mentorship" },
-  { key: "unsure", label: "I'm not sure yet", icon: "question", purpose: null },
+  { key: "research", label: "A research opportunity", icon: "search", ask: "research" },
+  { key: "internship", label: "An internship or summer job", icon: "case", ask: "shadow" },
+  { key: "chat", label: "A short chat to learn about their work", icon: "chat", ask: "call" },
+  { key: "advice", label: "Advice or mentorship", icon: "compass", ask: "call" },
+  { key: "unsure", label: "I'm not sure yet", icon: "question", ask: null },
 ];
 
 // `pre`: how the field reads in front of a noun ("an environmental nonprofit").
@@ -135,8 +135,12 @@ export function goalFrom(a) {
   return (text.charAt(0).toUpperCase() + text.slice(1)).slice(0, GOAL_MAX);
 }
 
-/** The Details step's purpose these answers point to, or null. */
-export const purposeFrom = (a) => HOPE.find((h) => h.key === a.hope)?.purpose || null;
+/** The ask these answers point to ("call", "shadow", "research"), or null. */
+export const askFrom = (a) => HOPE.find((h) => h.key === a.hope)?.ask || null;
+
+/** The answer to "What are you hoping for?" an ask already gives, so the card
+ *  opens with it picked. An answer that means the same ask stays. */
+export const withAsk = (a, ask) => (!ask || askFrom(a) === ask ? a : { ...a, hope: HOPE.find((h) => h.ask === ask)?.key || a.hope });
 
 /** The Pick step's default for an organisation: "person", "inbox", or null
  *  (Beaker's own suggestion). */
@@ -323,7 +327,7 @@ function FieldChips({ answers, onAnswers }) {
 
 /**
  * answers / onAnswers(patch): the quiz's answers (EMPTY_ANSWERS's shape),
- * kept by the caller. onUse({ goal, purpose, reach }): "Use this goal".
+ * kept by the caller. onUse({ goal, ask, reach }): "Use this goal".
  * onClose(): Escape, the close button or the backdrop. goalField: a ref to
  * the goal box, where focus goes after "Use this goal".
  */
@@ -422,7 +426,7 @@ export default function GoalQuiz({ answers, onAnswers, onUse, onClose, goalField
     if (goal.length < GOAL_MIN) { setDraftError(`Keep at least ${GOAL_MIN} characters, so Beaker knows what to look for.`); return; }
     if (goal.length > GOAL_MAX) { setDraftError(`Keep it under ${GOAL_MAX} characters.`); return; }
     returnTo.current = goalField?.current || null;
-    onUse?.({ goal, purpose: purposeFrom(answers), reach: reachFrom(answers) });
+    onUse?.({ goal, ask: askFrom(answers), reach: reachFrom(answers) });
   };
 
   const pick = (key) => (value) => { setNudge(""); onAnswers({ [key]: value }); };
@@ -462,7 +466,7 @@ export default function GoalQuiz({ answers, onAnswers, onUse, onClose, goalField
     ),
     hope: (
       <>
-        {question("What are you hoping for?", "This sets what your emails ask for. You can change it later.")}
+        {question("What are you hoping for?", "This sets what your emails ask for.")}
         <Tiles name="gq-hope" options={HOPE} value={answers.hope} onPick={pick("hope")} labelledBy={headingId}
           columns="1fr" row />
       </>

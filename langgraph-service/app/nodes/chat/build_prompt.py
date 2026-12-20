@@ -262,10 +262,10 @@ def _outreach_section(cards: list[dict], tries_left: int | None = None) -> str:
     included, so a question about emailing a professor finds its way there.
     tries_left is the Beaker searches they have left (None when unknown)."""
     if tries_left is None:
-        tries = "Beaker has a small number of searches and drafts (a demo limit: about 10 emails in all)."
+        tries = "Beaker has a small number of searches and drafts (a demo limit: 100 first emails in all)."
     elif tries_left > 0:
         tries = (f"They have {tries_left} Beaker {'search' if tries_left == 1 else 'searches'} left (a demo limit; "
-                 "about 10 emails in all).")
+                 "100 first emails in all).")
     else:
         tries = ("They have used all their Beaker searches, so Beaker cannot look for new people for them. It may "
                  "still have drafts left for a person they name.")
@@ -275,10 +275,13 @@ def _outreach_section(cards: list[dict], tries_left: int | None = None) -> str:
         "most research spots, internships and mentorships open to high school students are never posted, so a short, "
         "specific email to the right person is often how they start.\n"
         "On the Agents page, Beaker (a pelican) helps them reach professors, labs, companies and organisations about "
-        "research, an internship, an informational chat or advice. From one goal it finds 10 to 15 real people or "
-        "organisations, the student ticks who to write to, and Beaker drafts a short email to each: it checks every "
-        "address on a public page, ties every fact about the person to a real source, and the student reviews, "
-        "edits and sends each email themselves, one at a time. It can also write to one person they name. You can "
+        "research, an internship, an informational chat or advice. From one goal it finds up to 60 real people or "
+        "organisations, matched to what the student has done so far: real work in the field opens up more senior "
+        "people, and famous ones, who rarely answer, are left out. The student keeps up to 50, and Beaker drafts a "
+        "short email to each: it checks every address on a public page and ties every fact about the person to a "
+        "real source. They check one list, edit or remove any, and press Send all; the emails go from their own "
+        "Gmail about a minute apart. After a week it drafts follow-ups for the ones who have not replied. It can "
+        "also write to one person they name. You can "
         "start Beaker for them from here with start_outreach; you cannot send, edit or change their outreach. "
         + tries + "\n"
         "- A first email to someone new: talk through who and what to ask. Offer to hand it to Beaker, since an "

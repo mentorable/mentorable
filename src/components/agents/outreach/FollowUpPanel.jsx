@@ -6,10 +6,10 @@ import { AMBER_TEXT, SANS, TEXT_MUTED } from "../agentUi.js";
 import { Button, Card, Counter, FieldLabel, Heading, INPUT_CLASS, LinkButton, Notice, inputStyle } from "./flowUi.jsx";
 import { FOLLOWUP_MAX, FOLLOWUP_MAX_WORDS, wordCount } from "./options.js";
 
-// After the first email: no reply is normal. Until day 10 Beaker just counts
+// After the first email: no reply is normal. For the first week Beaker just counts
 // down; then it can draft a short follow-up (two or three sentences) that
 // goes in the same Gmail thread, or out through Copy or the mail app when
-// the first email went that way. Two follow-ups at most, 10 days apart.
+// the first email went that way. Two follow-ups at most, a week apart.
 //
 // Only while the card is in Sent. Once the student has moved it on (they
 // wrote back, a meeting is set, it's closed), there's nobody to nudge, and

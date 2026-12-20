@@ -7,23 +7,24 @@ import {
 import {
   Button, CHOICE_CLASS, Counter, FieldLabel, INPUT_CLASS, LINK_CLASS, Notice, SR_ONLY, inputStyle, textOnPage,
 } from "./flowUi.jsx";
-import GoalQuiz, { EMPTY_ANSWERS } from "./GoalQuiz.jsx";
+import GoalQuiz, { EMPTY_ANSWERS, withAsk } from "./GoalQuiz.jsx";
 import {
-  BLOCK_COPY, GOAL_MAX, GOAL_MIN, NAME_MAX, ORG_MAX, URL_MAX, blockFor,
+  AGE_BANDS, ASKS, BLOCK_COPY, GOAL_MAX, GOAL_MIN, NAME_MAX, ORG_MAX, URL_MAX, blockFor,
 } from "./options.js";
 
-// Step 1: who the letter is for. A person the student has in mind (name,
-// school or company, an optional link), or a goal Beaker turns into a list
-// of 10 to 15 real people to pick from. Says what it costs before anything
-// is spent, and stops here when nothing is left to start with.
+// Step 1: who the letter is for. A goal Beaker turns into a list of up to 60
+// real people (two taps and a sentence: what to ask for, the student's age,
+// the goal), or one person the student has in mind (name, school or company,
+// an optional link). Says what it costs before anything is spent, and stops
+// here when nothing is left to start with.
 //
 // Under the goal box, "Help me figure it out" opens the question card
 // (GoalQuiz): a few taps become a goal sentence for the box. The box stays
 // the main way in, and nothing is searched until the student presses Find.
 
 const MODES = [
+  { key: "goal", label: "Find people for me", hint: "Give Beaker a goal and it finds up to 60 real people to write to." },
   { key: "person", label: "Someone I have in mind", hint: "A professor, scientist or professional you already know of." },
-  { key: "goal", label: "A goal", hint: "Tell Beaker what you're after, and it finds 10 to 15 real people. You pick who to write to." },
 ];
 
 function ModeChoice({ mode, onMode }) {
@@ -60,9 +61,72 @@ function ModeChoice({ mode, onMode }) {
   );
 }
 
+const LEGEND = { padding: 0, marginBottom: 6, fontFamily: SANS, fontWeight: 700, fontSize: "1rem", color: TEXT };
+const GROUP = { border: "none", margin: 0, padding: 0, minWidth: 0 };
+
+/** The first tap: what every email asks for. Nothing is picked to start with. */
+function AskChoice({ value, onChange }) {
+  const ink = useAgentInk();
+  return (
+    <fieldset style={GROUP}>
+      <legend style={LEGEND}>What would you ask for?</legend>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 8 }}>
+        {ASKS.map((a) => {
+          const on = value === a.key;
+          return (
+            <label key={a.key} className={CHOICE_CLASS}
+              style={{ display: "flex", flexDirection: "column", justifyContent: "center", gap: 2, minHeight: 44,
+                padding: "10px 14px", boxSizing: "border-box", cursor: "pointer", borderRadius: RADIUS.control,
+                background: on ? ink.softer : WHITE, border: `2px solid ${on ? ink.ring : BORDER}` }}>
+              <input type="radio" name="oa-ask" value={a.key} checked={on} onChange={() => onChange(a.key)} style={SR_ONLY} />
+              <span style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontFamily: SANS,
+                fontWeight: 800, fontSize: "1.02rem", color: TEXT }}>
+                {a.label}
+                <span aria-hidden="true" style={{ display: "flex", color: ink.text, visibility: on ? "visible" : "hidden" }}>
+                  <Glyph kind="check" size={18} />
+                </span>
+              </span>
+              <span style={{ fontFamily: SANS, fontSize: "0.93rem", color: TEXT_MUTED, lineHeight: 1.45 }}>{a.hint}</span>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
+/** The second tap: one row of three, prefilled from the student's grade. */
+function AgeChoice({ value, onChange }) {
+  const ink = useAgentInk();
+  return (
+    <fieldset aria-describedby="oa-age-note" style={GROUP}>
+      <legend style={LEGEND}>How old are you?</legend>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", maxWidth: 440, background: WHITE,
+        border: `1.5px solid ${BORDER}`, borderRadius: RADIUS.control, padding: 3, gap: 3, boxSizing: "border-box" }}>
+        {AGE_BANDS.map((a) => {
+          const on = value === a.key;
+          return (
+            <label key={a.key} className={CHOICE_CLASS}
+              style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: 44, padding: "4px 6px",
+                boxSizing: "border-box", cursor: "pointer", borderRadius: RADIUS.control - 3, textAlign: "center",
+                fontFamily: SANS, fontWeight: on ? 800 : 600, fontSize: "0.98rem", lineHeight: 1.2,
+                color: on ? ink.button.fg : TEXT_MUTED, background: on ? ink.button.bg : "transparent" }}>
+              <input type="radio" name="oa-age" value={a.key} checked={on} onChange={() => onChange(a.key)} style={SR_ONLY} />
+              {a.label}
+            </label>
+          );
+        })}
+      </div>
+      <p id="oa-age-note" style={{ margin: "6px 0 0", fontFamily: SANS, fontSize: "0.93rem", color: TEXT_MUTED, lineHeight: 1.45 }}>
+        Some hospitals and labs have a minimum age.
+      </p>
+    </fieldset>
+  );
+}
+
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-/** "1 of your 2 searches (1 left)", or "1 of your searches (1 left)" when
+/** "1 of your 3 searches (1 left)", or "1 of your searches (1 left)" when
  *  status gave only what is left. */
 function uses(units, one, many) {
   if (!units) return null;
@@ -84,7 +148,7 @@ function Cost({ mode, finds, drafts, block, onBoard }) {
     );
   }
   const line = mode === "goal"
-    ? (uses(finds, "search", "searches") ? `Uses ${uses(finds, "search", "searches")}. Each email you pick uses a draft.` : null)
+    ? (uses(finds, "search", "searches") ? `Uses ${uses(finds, "search", "searches")}. Each email uses a draft.` : null)
     : (uses(drafts, "draft", "drafts") ? `Uses ${uses(drafts, "draft", "drafts")}.` : null);
   if (!line) return null;
   return (
@@ -111,10 +175,13 @@ function QuizLink({ linkRef, onOpen }) {
 }
 
 /** finds, drafts: { left, limit } from unitsOf, or null when unknown.
- *  onQuiz({ purpose, reach }): the question card's answers that preselect
- *  the Details and Pick steps, sent when the student uses its goal. */
+ *  ask ("call" | "shadow" | "research") and age ("under_16" | "16_17" |
+ *  "18_plus"): null until picked; a search needs both.
+ *  onQuiz({ ask, reach }): the question card's answers that set the ask and
+ *  preselect the Pick step, sent when the student uses its goal. */
 export default function WhoStep({
-  mode, onMode, person, onPerson, goal, onGoal, finds, drafts, busy, error, onContinue, onBoard, onQuiz,
+  mode, onMode, ask, onAsk, age, onAge, person, onPerson, goal, onGoal, finds, drafts, busy, error, onContinue, onBoard,
+  onQuiz,
 }) {
   const [tried, setTried] = useState(false);   // show field errors only after a first attempt
   const [quiz, setQuiz] = useState(false);
@@ -131,8 +198,20 @@ export default function WhoStep({
     : (goalLen < GOAL_MIN ? `Describe your goal in at least ${GOAL_MIN} characters.`
       : goalLen > GOAL_MAX ? `Keep your goal under ${GOAL_MAX} characters.` : null);
 
+  // The two taps come first: without them Find waits, and says what for.
+  const waitingFor = mode !== "goal" ? null
+    : !ask ? "Pick what you'd ask for first."
+    : !age ? "Pick your age first."
+    : null;
+
+  const openQuiz = () => {
+    setAnswers((a) => withAsk(a, ask));
+    setQuiz(true);
+  };
+
   const submit = (e) => {
     e.preventDefault();
+    if (waitingFor) return;
     setTried(true);
     if (problem || blocked || busy) return;
     onContinue();
@@ -167,23 +246,26 @@ export default function WhoStep({
             </div>
           </div>
         ) : (
-          <div>
-            <FieldLabel htmlFor="oa-goal" hint="Who would you like to hear from, and about what? Mention where, if it matters.">
-              Your goal
-            </FieldLabel>
-            <textarea ref={goalRef} id="oa-goal" className={INPUT_CLASS} value={goal} maxLength={GOAL_MAX} rows={3}
-              aria-invalid={tried && !!problem} aria-describedby={`oa-goal-count${tried && problem ? " oa-who-error" : ""}`}
-              onChange={(e) => onGoal(e.target.value)}
-              style={{ ...inputStyle, resize: "vertical", minHeight: 96 }} />
-            <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, marginTop: 2 }}>
-              {!blocked && !busy ? <QuizLink linkRef={linkRef} onOpen={() => setQuiz(true)} /> : <span />}
-              <span style={{ display: "flex", minHeight: 44, alignItems: "center" }}>
-                <Counter id="oa-goal-count" n={goal.length} max={GOAL_MAX} />
-              </span>
+          <>
+            <AskChoice value={ask} onChange={onAsk} />
+            <AgeChoice value={age} onChange={onAge} />
+            <div>
+              <FieldLabel htmlFor="oa-goal" hint="Who would you like to hear from, and about what? Say where, if it matters.">
+                Your goal
+              </FieldLabel>
+              <textarea ref={goalRef} id="oa-goal" className={INPUT_CLASS} value={goal} maxLength={GOAL_MAX} rows={3}
+                aria-invalid={tried && !!problem} aria-describedby={`oa-goal-count${tried && problem ? " oa-who-error" : ""}`}
+                onChange={(e) => onGoal(e.target.value)}
+                style={{ ...inputStyle, resize: "vertical", minHeight: 96 }} />
+              <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, marginTop: 2 }}>
+                {!blocked && !busy ? <QuizLink linkRef={linkRef} onOpen={openQuiz} /> : <span />}
+                <span style={{ display: "flex", minHeight: 44, alignItems: "center" }}>
+                  <Counter id="oa-goal-count" n={goal.length} max={GOAL_MAX} />
+                </span>
+              </div>
             </div>
-          </div>
+          </>
         )}
-
 
         <Cost mode={mode} finds={finds} drafts={drafts} block={block}
           onBoard={block === "finds" ? null : onBoard} />
@@ -194,13 +276,14 @@ export default function WhoStep({
 
         {!blocked && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-            <Button kind="primary" type="submit" busy={busy} style={{ minWidth: 180 }}>
+            <Button kind="primary" type="submit" busy={busy} disabled={!!waitingFor}
+              aria-describedby={mode === "goal" ? "oa-find-why" : undefined} style={{ minWidth: 180 }}>
               {mode === "goal" ? "Find people" : "Continue"}
               {!busy && <ArrowGlyph size={16} />}
             </Button>
             {mode === "goal" && (
-              <span style={{ fontFamily: SANS, fontSize: "0.95rem", color: TEXT_MUTED, fontWeight: 600 }}>
-                Nothing is written until you pick.
+              <span id="oa-find-why" style={{ fontFamily: SANS, fontSize: "0.95rem", color: TEXT_MUTED, fontWeight: 600 }}>
+                {waitingFor || "Nothing is written until you've seen the list."}
               </span>
             )}
           </div>
@@ -214,9 +297,9 @@ export default function WhoStep({
           <GoalQuiz key="quiz" answers={answers} goalField={goalRef}
             onAnswers={(patch) => setAnswers((a) => ({ ...a, ...patch }))}
             onClose={() => setQuiz(false)}
-            onUse={({ goal: text, purpose, reach }) => {
+            onUse={({ goal: text, ask: next, reach }) => {
               onGoal(text);
-              onQuiz?.({ purpose, reach });
+              onQuiz?.({ ask: next, reach });
               setQuiz(false);
             }} />
         )}

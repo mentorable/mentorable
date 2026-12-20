@@ -8,7 +8,7 @@ import {
   AMBER_TEXT, BG, SANS, TEXT_MUTED, ringVar, useAgentInk,
 } from "../components/agents/agentUi.js";
 import { BLOCK_COPY, budgetOf, researchBlock } from "../components/agents/outreach/options.js";
-import { beakerBudget, budgetText } from "../lib/outreach.js";
+import { beakerBudget, budgetText, waitingCount } from "../lib/outreach.js";
 import { SIDEBAR_WIDTH } from "../components/common/Sidebar.jsx";
 import { useIsMobile } from "../hooks/useIsMobile.js";
 
@@ -43,8 +43,19 @@ function CountLine({ stamp, stopped, still = "Your board still works.", children
 }
 
 /** Searches and emails left to send, or why Beaker can't start anything new
- *  (no drafts left: every email Beaker writes spends one). */
-function BeakerLine({ text, block }) {
+ *  (no drafts left: every email Beaker writes spends one). While a Send all is
+ *  going out, how many are left. */
+function BeakerLine({ text, block, status }) {
+  const queue = status?.queue;
+  const waiting = waitingCount(status, queue);
+  // A Send all on its way comes first: it is what the student is waiting on.
+  if (waiting > 0) {
+    return (
+      <CountLine stamp="letter">
+        {queue?.paused ? `Sending is paused, ${waiting} still waiting` : `Sending your emails, ${waiting} to go`}
+      </CountLine>
+    );
+  }
   return (
     <CountLine stamp="letter" stopped={!!block}>
       {block ? BLOCK_COPY[block].title : text}
@@ -135,7 +146,7 @@ export default function AgentsHubPage({ navigate, api = REAL_API }) {
   const mocks = mocksOf(interview);
 
   const extraFor = (agent) => {
-    if (agent.id === "outreach" && beaker) return <BeakerLine text={beaker} block={block} />;
+    if (agent.id === "outreach" && beaker) return <BeakerLine text={beaker} block={block} status={status} />;
     if (agent.id === "finder" && finds) return <FindsLine finds={finds} searches={searches} />;
     if (agent.id === "essay" && reviews) return <ReviewsLine reviews={reviews} />;
     if (agent.id === "interview" && mocks) return <MocksLine mocks={mocks} />;

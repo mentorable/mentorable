@@ -3,8 +3,9 @@ import { AnimatePresence } from "framer-motion";
 import { requireUser } from "../lib/auth.js";
 import { agentsApi, agentErrorMessage, finishGmailReturn, needsSignIn } from "../lib/agentsApi.js";
 import {
-  STAGES, beakerBudget, defaultFollowUpOn, getContact, lastSentAt, loadFindCards, markSentByHand, nextUnsent,
-  queueOrder, updateContact,
+  LIMITS, STAGES, beakerBudget, defaultFollowUpOn, getContact, isWaiting, lastSentAt, loadFindCards, markSentByHand, nextUnsent,
+  queueByContact, queueOrder,
+  sendFailure, updateContact,
 } from "../lib/outreach.js";
 import { BEAKER_LINES } from "../lib/agents/registry.js";
 import { MascotSays } from "../components/agents/SpeechBubble.jsx";
@@ -25,6 +26,10 @@ import SendSheet from "../components/agents/outreach/SendSheet.jsx";
 import GmailConnectSheet from "../components/agents/outreach/GmailConnectSheet.jsx";
 import FollowUpPanel from "../components/agents/outreach/FollowUpPanel.jsx";
 import QueueBar from "../components/agents/outreach/QueueBar.jsx";
+import {
+  dropDraft, dropFollow, dropLocal, followText as followTextOf, keepDraft, keepFollow, readDraft, readJson, sameInstant,
+} from "../components/agents/outreach/list/keptDraft.js";
+import { SEND_SUBJECT_CHARS, subjectProblems } from "../components/agents/outreach/list/listRules.js";
 import { copyText, emailAsText, mailtoHref, sendProblems, validEmail } from "../components/agents/outreach/mailTools.js";
 import { BODY_MAX, MAX_WORDS, TWEAKS, labelOf, wordCount } from "../components/agents/outreach/options.js";
 import Spinner from "../components/common/Spinner.jsx";
@@ -42,8 +47,11 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 // With ?find=<id> the page is the review queue for that batch: the QueueBar
 // steps through its drafts, and after a send the server confirmed, the next
 // unsent one opens on its own a moment later (the sent state shows first).
-// The queue never sends: every email still goes only from Send, after the
-// confirm that names the address.
+// The queue never sends: an email goes only from Send, after the confirm that
+// names the address, or from the batch's list (Send all).
+//
+// An email that is already waiting in a Send all can't be edited or sent from
+// here: the page shows it as it will go out, and the way to stop it.
 
 // The real calls. The page takes them as one object so it can be driven with
 // made-up data when checking it by hand (see CollegeListPage).
@@ -52,9 +60,6 @@ const REAL_API = { requireUser, ...agentsApi, getContact, updateContact, markSen
 const BOARD = "/agents/outreach";
 const SAVE_AFTER_MS = 900;
 const FACTS_KEY = (id) => `mentorable.outreachFacts.${id}`;
-const FOLLOW_KEY = (id) => `mentorable.outreachFollowup.${id}`;
-// Edits typed but not saved yet (see readDraft).
-const DRAFT_KEY = (id) => `mentorable.outreachDraft.${id}`;
 // The facts that go with the text an Undo brought back (see readGround).
 const GROUND_KEY = (id) => `mentorable.outreachGrounding.${id}`;
 // Follow-ups the student sent from their own mail (see readHand).
@@ -65,12 +70,6 @@ const QUEUE_KEY = (id) => `mentorable.outreachQueue.${id}`;
 
 // How long the sent state shows before the queue opens the next draft.
 const ADVANCE_MS = 1100;
-
-// A first email's subject as the backend will send it (draft.email_problems):
-// 12 words and 120 characters at most. The card's column holds more, so the
-// check is here, before Send, not only in Gmail's refusal after it.
-const SEND_SUBJECT_CHARS = 120;
-const SEND_SUBJECT_WORDS = 12;
 
 // Refusals where the email may have gone out anyway (the answer was lost, or
 // Gmail didn't confirm). The page reads the card again before believing them.
@@ -102,7 +101,7 @@ function withDerived(row, limits) {
   if (!row || typeof row !== "object") return row;
   const L = {
     rewrites: limits?.rewrites_per_card ?? 3, drafts: limits?.followup_drafts_per_card ?? 3,
-    followups: limits?.followups_per_card ?? 2, after: limits?.followup_after_days ?? 10,
+    followups: limits?.followups_per_card ?? 2, after: limits?.followup_after_days ?? LIMITS.followupAfterDays,
   };
   const out = { ...row };
   if (out.email_verified === undefined) {
@@ -141,26 +140,6 @@ function sentLine(c) {
   if (c.hand) return `Marked as sent${at(c.hand.first)}. Followed up${at(c.manual_sent_at)}`;
   return `Marked as sent${at(lastSentAt(c))}`;
 }
-
-/** What the subject breaks of the send rule, in plain words. */
-function subjectProblems(subject) {
-  const s = String(subject || "").trim();
-  const out = [];
-  const n = wordCount(s);
-  if (n > SEND_SUBJECT_WORDS) out.push(`The subject has ${n} words. Keep it to ${SEND_SUBJECT_WORDS} or fewer.`);
-  if (s.length > SEND_SUBJECT_CHARS) out.push(`The subject is ${s.length} characters. Keep it to ${SEND_SUBJECT_CHARS} or fewer.`);
-  return out;
-}
-
-function dropLocal(key) {
-  try { localStorage.removeItem(key); } catch { /* storage blocked: nothing was kept */ }
-}
-
-function readJson(key) {
-  try { return JSON.parse(readLocal(key) || "null"); } catch { return null; }
-}
-
-const sameInstant = (a, b) => !!a && !!b && Date.parse(a) === Date.parse(b);
 
 const cleanClaims = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x.text === "string") : []);
 const cleanFacts = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim()) : []);
@@ -210,21 +189,6 @@ function withHand(c) {
   const left = Math.max(0, (Number.isFinite(c.followups_left) ? c.followups_left : 0) - rec.sends.length);
   return { ...c, hand: { first: rec.first, count: rec.sends.length }, followups_left: left,
     next_followup_on: left > 0 ? c.next_followup_on : null };
-}
-
-/**
- * Edits typed on this card that never reached it (the tab closed or reloaded
- * inside the save delay, or the save failed). Kept on every keystroke, and
- * brought back on load when newer than the card: the card hasn't changed
- * since they were typed, or they were typed after its last change.
- */
-function readDraft(c) {
-  const rec = readJson(DRAFT_KEY(c.id));
-  if (!rec || typeof rec.subject !== "string" || typeof rec.body !== "string" || typeof rec.to !== "string") return null;
-  const newer = sameInstant(rec.base, c.updated_at) || Date.parse(rec.at) > Date.parse(c.updated_at || "");
-  const same = rec.subject === (c.subject || "") && rec.body === (c.body || "") && rec.to === (c.email || "");
-  if (c.sent_at || c.manual_sent_at || !newer || same) { dropLocal(DRAFT_KEY(c.id)); return null; }
-  return rec;
 }
 
 function readSet(key) {
@@ -299,9 +263,15 @@ function SaveState({ state, onRetry }) {
   );
 }
 
-function SentCopy({ subject, body }) {
+function SentCopy({ subject, body, to, label = "The email you sent" }) {
   return (
-    <Card as="section" aria-label="The email you sent">
+    <Card as="section" aria-label={label}>
+      {to && (
+        <>
+          <p style={{ margin: 0, fontFamily: SANS, fontSize: "0.9rem", fontWeight: 800, color: TEXT_MUTED }}>To</p>
+          <p style={{ margin: "2px 0 12px", fontFamily: SANS, fontSize: "1rem", fontWeight: 600, color: TEXT, overflowWrap: "anywhere" }}>{to}</p>
+        </>
+      )}
       <p style={{ margin: 0, fontFamily: SANS, fontSize: "0.9rem", fontWeight: 800, color: TEXT_MUTED }}>Subject</p>
       <p style={{ margin: "2px 0 12px", fontFamily: SANS, fontSize: "1.05rem", fontWeight: 700, color: TEXT, overflowWrap: "anywhere" }}>
         {subject || "(no subject)"}
@@ -436,21 +406,18 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
     latest.current = { to: keepTo ? latest.current.to : (c.email || ""), subject: c.subject || "", body: c.body || "" };
     // The editor shows the card's own text now; anything still unsaved (only
     // ever the To line, with keepTo) is kept again by the autosave below.
-    dropLocal(DRAFT_KEY(c.id));
-    // The follow-up in the editor: the student's unsent edits, if they were
-    // made to the draft that is still on the card.
-    let text = c.followup_body || "";
-    try {
-      const kept = JSON.parse(readLocal(FOLLOW_KEY(c.id)) || "null");
-      if (kept && kept.base === (c.followup_body || "") && typeof kept.text === "string") text = kept.text;
-    } catch { /* nothing kept */ }
-    setFollowText(text);
+    dropDraft(c.id);
+    setFollowText(followTextOf(c));
   }, [limits]);
 
   // ── Autosave ───────────────────────────────────────────────────────────────
 
   const sent = !!(contact && (contact.sent_at || contact.manual_sent_at));
-  const editable = phase === "ready" && !!contact && !sent;
+  // This card's place in a Send all, from the status: waiting means the email
+  // is out of the student's hands until it goes or is cancelled.
+  const queued = useMemo(() => (contact ? { ...contact, queue: queueByContact(status, status?.queue).get(contact.id) } : null), [contact, status]);
+  const waitingToSend = isWaiting(queued);
+  const editable = phase === "ready" && !!contact && !sent && !waitingToSend;
 
   const pendingPatch = () => {
     const b = baseline.current;
@@ -489,7 +456,7 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
       await run;
       if (mine === seq.current) setSave("saved");
       // Everything typed is on the card now: nothing left to bring back.
-      if (baseline.current.id === target && !Object.keys(pendingPatch()).length) dropLocal(DRAFT_KEY(target));
+      if (baseline.current.id === target && !Object.keys(pendingPatch()).length) dropDraft(target);
     } catch (e) {
       console.warn("[outreach] autosave failed:", e);
       if (mine === seq.current) setSave("error");
@@ -506,11 +473,7 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
     // Kept in this browser at once, before the save: a request sent while
     // the tab closes or reloads can be cut off, and this brings it back.
     const id = baseline.current.id;
-    if (id) {
-      writeLocal(DRAFT_KEY(id), JSON.stringify({
-        to, subject, body, at: new Date().toISOString(), base: baseline.current.updatedAt,
-      }));
-    }
+    keepDraft(id, { to, subject, body, base: baseline.current.updatedAt });
     clearTimeout(timer.current);
     timer.current = setTimeout(() => flushRef.current(), SAVE_AFTER_MS);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -586,7 +549,11 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
       const kept = readDraft(c);   // before adopt, which clears it
       adopt(c);
       setChecked(readSet(FACTS_KEY(c.id)));
-      if (kept) {
+      // Waiting to send: the page shows what will go, and the words that never
+      // reached the card stay kept, in case the send is cancelled.
+      const held = !!kept && isWaiting({ queue: queueByContact(s, s?.queue).get(c.id) });
+      if (held) keepDraft(c.id, kept);
+      if (kept && !held) {
         setTo(kept.to); setSubject(kept.subject); setBody(kept.body);
         latest.current = { to: kept.to, subject: kept.subject, body: kept.body };
       }
@@ -595,7 +562,7 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
         setNotice({ tone: "error", text: agentErrorMessage(statusError), signIn: true });
       } else if (back) {
         setNotice({ tone: back.tone, text: back.text(s?.gmail?.email) });
-      } else if (kept) {
+      } else if (kept && !held) {
         setNotice({ tone: "info", text: "Your last edits hadn't saved when you left, so they're back and saving now." });
       }
       if (gmailOutcome) writeQueueReturn(contactId, "");
@@ -638,17 +605,25 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
     return () => { cancelled = true; };
   }, [api, findId, userId]);
 
-  // The card on the page went out (by Gmail or marked by hand): its mark in
-  // the queue follows.
+  // The card on the page went out (by Gmail or marked by hand), or waits in a
+  // Send all: its mark in the queue follows.
   useEffect(() => {
     if (!contact?.id) return;
     setQueue((q) => {
       if (!q) return q;
       const item = q.items.find((x) => x.id === contact.id);
-      if (!item || item.sent === sent) return q;
-      return { ...q, items: q.items.map((x) => (x.id === contact.id ? { ...x, sent } : x)) };
+      const gone = sent || waitingToSend;
+      if (!item || item.sent === gone) return q;
+      return { ...q, items: q.items.map((x) => (x.id === contact.id ? { ...x, sent: gone } : x)) };
     });
-  }, [contact?.id, sent]);
+  }, [contact?.id, sent, waitingToSend]);
+  // The same for the rest of the batch, once the status has said who waits.
+  useEffect(() => {
+    const waits = [...queueByContact(status, status?.queue)].filter(([, row]) => isWaiting({ queue: row })).map(([id]) => id);
+    if (!waits.length) return;
+    setQueue((q) => (q && q.items.some((x) => !x.sent && waits.includes(x.id))
+      ? { ...q, items: q.items.map((x) => (waits.includes(x.id) ? { ...x, sent: true } : x)) } : q));
+  }, [status, queue?.findId]);
 
   // Leaving the page: an advance still waiting goes with it.
   useEffect(() => () => clearTimeout(advanceTimer.current), []);
@@ -660,6 +635,13 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
     focusOnReady.current = null;
     requestAnimationFrame(() => heading.current?.focus?.());
   }, [phase, contact?.id]);
+
+  /** To the list: what is typed here is on the card before that page reads it. */
+  const leaveTo = async (path) => {
+    clearTimeout(advanceTimer.current);
+    await settle();
+    navigate?.(path);
+  };
 
   const goTo = (id) => {
     clearTimeout(advanceTimer.current);
@@ -788,6 +770,8 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
       if (e?.code === "not_configured") {
         setStatus((st) => ({ ...(st || {}), gmail: { ...(st?.gmail || {}), configured: false, connected: false } }));
       }
+      // A Send all took this one meanwhile: the page turns to "Waiting to send".
+      if (e?.code === "queued") refreshStatus();
       if (!UNSURE.has(e?.code)) throw e;
       let row = null;
       try { row = await api.getContact(userId, contact.id); } catch { row = null; }
@@ -823,7 +807,7 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
       kind: "followup", to: contact.email || to.trim(), subject: contact.subject || subject, body: followText.trim(),
     });
     if (res?.contact) adopt(res.contact, { keepTo: true });
-    writeLocal(FOLLOW_KEY(contact.id), "null");
+    dropFollow(contact.id);
     setFollowText("");
     setSheet(null);
     setNotice({ tone: "success", text: "Follow-up sent in the same thread. That's the right amount of nudging." });
@@ -897,10 +881,10 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
         first: prev?.first || contact.manual_sent_at, sends: [...(prev?.sends || []), now.toISOString()],
       }));
       // The follow-up is gone; the next one starts empty, not from these words.
-      writeLocal(FOLLOW_KEY(contact.id), JSON.stringify({ base: contact.followup_body || "", text: "" }));
+      keepFollow(contact, "");
       adopt(row && typeof row === "object" ? row : { ...contact, hand: undefined, manual_sent_at: now.toISOString() }, { keepTo: true });
       setNotice({ tone: "success", text: leftAfter > 0
-        ? "Follow-up marked as sent. If they still haven't replied in 10 days, one more is fair."
+        ? "Follow-up marked as sent. If they still haven't replied in a week, one more is fair."
         : "Follow-up marked as sent. That's both of them, and that's the right amount of nudging." });
       announce("Follow-up marked as sent.");
       focusTop();
@@ -928,7 +912,7 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
 
   const editFollow = (v) => {
     setFollowText(v);
-    if (contact) writeLocal(FOLLOW_KEY(contact.id), JSON.stringify({ base: contact.followup_body || "", text: v }));
+    if (contact) keepFollow(contact, v);
   };
 
   // ── Layout ─────────────────────────────────────────────────────────────────
@@ -954,7 +938,8 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
   const allSent = queueItems.length > 0 && queueItems.every((x) => x.sent);
   const queueBar = (style) => (queue ? (
     <QueueBar items={queueItems} currentId={contactId} done={queueDone || (allSent && !advancing && !finishing)}
-      busy={!!rewriting || marking || drafting} onGo={goTo} onBoard={() => navigate?.(BOARD)} style={style} />
+      busy={!!rewriting || marking || drafting} onGo={goTo}
+      onList={() => leaveTo(`${BOARD}/list?find=${encodeURIComponent(queue.findId)}`)} onBoard={() => navigate?.(BOARD)} style={style} />
   ) : null);
 
   if (phase !== "ready" || !contact) {
@@ -1007,7 +992,10 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
     && String(address || "").trim().toLowerCase() === verifiedEmail.trim().toLowerCase();
 
   let mascot;
-  if (justSent) mascot = { state: "celebrating", line: queueDone ? BEAKER_LINES.allSent : advancing ? BEAKER_LINES.sentNext : BEAKER_LINES.sent };
+  if (waitingToSend) mascot = { state: "flying", line: sent
+    ? "Your follow-up is in the pouch, waiting its turn to go out."
+    : "This one is in the pouch, waiting its turn to go out. Here it is, exactly as it will be sent." };
+  else if (justSent) mascot = { state: "celebrating", line: queueDone ? BEAKER_LINES.allSent : advancing ? BEAKER_LINES.sentNext : BEAKER_LINES.sent };
   else if (sent && contact.stage === "heard_back") mascot = { state: "celebrating", line: "They wrote back! Keep the conversation going from your email, and move this card along your board as it goes." };
   else if (sent && contact.stage === "meeting") mascot = { state: "celebrating", line: "A meeting, or just what you needed. That's a delivery well made." };
   else if (sent && contact.stage === "closed") mascot = { state: "idle", line: "This one's closed. Every letter is practice for the next one." };
@@ -1133,6 +1121,25 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
     </Card>
   );
 
+  const didNotSend = sendFailure(queued);
+  const waitingNote = (
+    <Notice tone={queued.queue?.status === "paused" ? "warn" : "info"}
+      action={<Button kind="secondary" onClick={() => navigate?.(BOARD)}>Go to your board</Button>}>
+      <strong style={{ fontWeight: 800 }}>Waiting to send.</strong>{" "}
+      {queued.queue?.status === "paused"
+        ? "Sending is paused. Your board says why, and how to carry on."
+        : `Beaker sends this ${sent ? "follow-up" : "email"} in its turn. To change it, cancel the rest on your board first.`}
+    </Notice>
+  );
+  const waitingView = (
+    <>
+      {waitingNote}
+      <SentCopy label={sent ? "The follow-up waiting to go out" : "The email waiting to go out"}
+        subject={sent ? `Re: ${contact.subject || ""}` : contact.subject} body={sent ? contact.followup_body : contact.body}
+        to={contact.email} />
+    </>
+  );
+
   const sentView = (
     <>
       <SentCopy subject={contact.subject || subject} body={contact.body || body} />
@@ -1147,7 +1154,12 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
     </>
   );
 
-  const main = sent ? (
+  const main = waitingToSend ? (
+    <div style={{ display: "flex", flexDirection: "column", gap: 18, minWidth: 0 }}>
+      {waitingView}
+      {narrow && rail && <Card>{rail}</Card>}
+    </div>
+  ) : sent ? (
     <div style={{ display: "flex", flexDirection: "column", gap: 18, minWidth: 0 }}>
       {sentView}
       {narrow && rail && <Card>{rail}</Card>}
@@ -1200,6 +1212,11 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
           <Notice tone={notice.tone} onDismiss={() => setNotice(null)} style={{ marginBottom: 16 }}
             action={notice.signIn ? <Button kind="primary" onClick={() => navigate?.("/auth")}>Sign in again</Button> : undefined}>
             {notice.text}
+          </Notice>
+        )}
+        {didNotSend && (
+          <Notice tone="warn" style={{ marginBottom: 16 }}>
+            <strong style={{ fontWeight: 800 }}>It didn't go out with the others.</strong> {didNotSend}
           </Notice>
         )}
         {waiting && (

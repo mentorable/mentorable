@@ -7,8 +7,8 @@ import { queueStep } from "../../../lib/outreach.js";
 // The review queue's bar, over a batch's drafts on the review page: where
 // this one sits ("3 of 7"), how many are left to send, Previous and Next
 // (which skip the ones already sent), and the way back to the board. It
-// never sends anything: each email still goes only from the page's own Send,
-// after its confirm. Once every card in the batch is sent it says so, with
+// never sends anything: an email goes only from the page's own Send, after its
+// confirm, or with the others from the list's Send all ("Back to the list"). Once every card in the batch is sent it says so, with
 // the way back to the board.
 
 /**
@@ -16,9 +16,10 @@ import { queueStep } from "../../../lib/outreach.js";
  * queueOrder). currentId: the card on the page. done: every card is sent and
  * the last send has settled (focus moves here when it turns on). busy: a
  * send or a save is under way, so Previous and Next wait. onGo(id): open
- * that card. onBoard(): back to the board.
+ * that card. onList(): back to the batch's list (and its Send all).
+ * onBoard(): back to the board.
  */
-export default function QueueBar({ items, currentId, done = false, busy = false, onGo, onBoard, style }) {
+export default function QueueBar({ items, currentId, done = false, busy = false, onGo, onList, onBoard, style }) {
   const ink = useAgentInk();
   const doneRef = useRef(null);
   const list = Array.isArray(items) ? items : [];
@@ -37,12 +38,12 @@ export default function QueueBar({ items, currentId, done = false, busy = false,
 
   if (!list.length) return null;
 
-  const boardLink = (
-    <button type="button" className={FOCUS_CLASS} onClick={onBoard}
+  const listLink = (
+    <button type="button" className={FOCUS_CLASS} onClick={onList || onBoard}
       style={{ display: "inline-flex", alignItems: "center", gap: 8, minHeight: 44, padding: "0 6px", border: "none",
         background: "none", cursor: "pointer", fontFamily: SANS, fontSize: "0.98rem", fontWeight: 700, color: ink.text,
         borderRadius: 10 }}>
-      Back to the board
+      {onList ? "Back to the list" : "Back to the board"}
     </button>
   );
 
@@ -90,7 +91,7 @@ export default function QueueBar({ items, currentId, done = false, busy = false,
           Next
           <ArrowGlyph size={16} />
         </Button>
-        {boardLink}
+        {listLink}
       </div>
     </Card>
   );

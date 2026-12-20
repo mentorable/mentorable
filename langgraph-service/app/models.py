@@ -83,12 +83,16 @@ CHAT_SIGNALS_FALLBACK = HAIKU
 # all checked in code.
 # Since Beaker v2 the agent loop serves only the named-person research.
 OUTREACH_AGENT_MODEL    = SONNET
-# The batch (Beaker v2) is a fixed pipeline instead (outreach/discover.py and
-# facts.py): Haiku writes the searches, reads the results into 10 to 15
-# candidates, and reads each picked candidate's pages for facts and addresses.
-# Code checks every link, fact, name and address afterwards, as before.
+# The batch (Beaker v2 and v3) is a fixed pipeline instead (outreach/discover.py
+# and facts.py): Haiku writes the searches, reads the results and the staff
+# pages among them into up to 60 candidates (a few calls side by side), and
+# reads each picked candidate's pages for facts and addresses. Code checks every
+# link, fact, name, address and how reachable each person is afterwards.
 OUTREACH_FIND_MODEL     = HAIKU
 OUTREACH_FACTS_MODEL    = HAIKU
+# How reachable a person the student named is (outreach/reach.py): one short
+# call, and only a suggestion to the rules in outreach/match.py.
+OUTREACH_REACH_MODEL    = HAIKU
 # The first email (draft.write_batch_draft): one Sonnet 5.5 pass per draft, no
 # critique or revise, at low effort (it thinks by default). Sonnet 5.5 refuses
 # a forced tool call, so it is asked for structured output instead, the way

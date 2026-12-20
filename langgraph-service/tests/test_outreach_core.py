@@ -1011,9 +1011,29 @@ def test_a_page_that_says_they_are_a_school_student_is_refused_in_code(monkeypat
     ("Biology teacher", "Hillsborough High School", False), ("High school biology teacher", "", False),
     ("Graduate student", "USF", False), ("Student researcher", "University of South Florida", False),
     ("Coach", "Tampa High School", False), (None, None, False),
+    ("Junior, Captain", "Lincoln High School", True), ("Sophomore", "Lincoln High School", True),
+    ("Intern", "Lincoln High School", True), ("Student Representative", "Lincoln High School", True),
+    ("", "Lincoln High School", True), ("Senior", "", True), ("Grade 11", "", True), ("Class of 2099", "Robotics", True),
+    ("Robotics Mentor", "Lincoln High School", False), ("Head of Science", "Lincoln High School", False),
+    ("Senior Lecturer", "USF", False), ("Junior Professor", "USF", False), ("Class of 1998, Engineer", "Acme", False),
+    ("Principal", "Lincoln High School", False),
 ])
 def test_who_looks_like_a_school_student(title, organization, minor):
     assert research.looks_like_a_school_student(title, organization) is minor
+
+
+@pytest.mark.parametrize("title,undergraduate", [
+    ("Sophomore", False),                                        # a class year is looks_like_a_school_student's
+    ("Student", True), ("Student Researcher", True), ("Student Assistant", True), ("Biology major", True),
+    ("REU participant", True), ("Summer intern", True), ("Art major", True), ("Undergraduate Researcher", True),
+    ("Teaching Assistant (undergraduate)", True),
+    ("PhD Student", False), ("Graduate Student", False), ("Master's Student", False), ("Medical Student", False),
+    ("Doctoral Intern", False), ("Postdoc, Student Mentor", False), ("REU Program Director", False),
+    ("Intern Coordinator", False), ("Student Success Specialist", False), ("Dean of Students", False),
+    ("Major Gifts Officer", False), ("Professor", False), ("", False), (None, False),
+])
+def test_who_looks_like_an_undergraduate(title, undergraduate):
+    assert research.looks_like_an_undergraduate(title) is undergraduate
 
 
 def test_the_research_prompt_and_tool_ask_who_they_are():

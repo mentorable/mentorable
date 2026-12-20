@@ -1,25 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { ArrowGlyph, Glyph } from "../Icons.jsx";
 import { MascotSays } from "../SpeechBubble.jsx";
-import { BORDER, FOCUS_CLASS, RADIUS, SANS, TEXT, TEXT_FAINT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk } from "../agentUi.js";
-import { Button, LINK_CLASS, Notice, PULSE_CLASS, SR_ONLY, textOnPage } from "./flowUi.jsx";
+import { BORDER, RADIUS, SANS, TEXT, TEXT_FAINT, TEXT_MID, TEXT_MUTED, WHITE, useAgentInk } from "../agentUi.js";
+import { Button, Notice, PULSE_CLASS, SR_ONLY } from "./flowUi.jsx";
+import { useIsMobile } from "../../../hooks/useIsMobile.js";
 
-// The batch at work: one row per pick, each with its live state as the
-// stream reports it (waiting its turn, researching, writing, ready, or not
-// written, with the server's reason). A ready row links to its review page,
-// and "Start reviewing" opens the queue at the first ready draft as soon as
-// there is one, while the rest are still being written. Each draft is
-// announced as it lands. Nothing here sends: sending is one tap per email on
-// the review page, after a confirm naming the address.
+// The batch at work: how many of the picks are written, as a count and a bar,
+// over one row per pick with its live state as the stream reports it (waiting
+// its turn, researching, writing, written, or not written, with the server's
+// reason). "Open your list" works from the first finished draft, while the
+// rest are still being written, and the page opens the list by itself when
+// the batch ends. The count is announced every few drafts. Nothing here
+// sends: that is one Send all on the list, after a confirm.
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const str = (v) => (typeof v === "string" ? v.trim() : "");
 
-/** The review page for one of this find's drafts, in queue mode. */
-export function reviewPath(contactId, findId) {
-  const q = findId ? `?find=${encodeURIComponent(findId)}` : "";
-  return `/agents/outreach/${encodeURIComponent(contactId)}${q}`;
-}
+/** The list of a find's drafts, where the student checks them and sends. */
+export const listPath = (findId) => `/agents/outreach/list?find=${encodeURIComponent(findId)}`;
 
 /** The cards a find already has, as { [index]: card }. */
 export function cardsFrom(find) {
@@ -64,13 +62,15 @@ export function mergeFindCards(cards, find) {
   return out;
 }
 
-/** The latest line the server sent for one pick ("3:research", "3:draft"). */
-function lineFor(lines, index) {
-  let found = null;
+/** The latest line the server sent for each pick ("3:research", "3:draft"),
+ *  by index. */
+function latestLines(lines) {
+  const out = new Map();
   for (const l of lines || []) {
-    if (l.id === `${index}:research` || l.id === `${index}:draft`) found = l;
+    const m = /^(\d+):(research|draft)$/.exec(l.id);
+    if (m) out.set(Number(m[1]), l);
   }
-  return found;
+  return out;
 }
 
 function stateOf({ card, line, open }) {
@@ -85,7 +85,7 @@ const STATE_WORDS = {
   waiting: "Waiting its turn",
   researching: "Reading their pages",
   writing: "Writing",
-  ready: "Ready to review",
+  ready: "Written",
   sent: "Sent",
   failed: "Not written",
   none: "Not written",
@@ -93,7 +93,7 @@ const STATE_WORDS = {
 
 function Marker({ state, ink }) {
   const box = { width: 24, height: 24, flexShrink: 0, boxSizing: "border-box", display: "flex", alignItems: "center",
-    justifyContent: "center", borderRadius: "50%", marginTop: 2 };
+    justifyContent: "center", borderRadius: "50%", marginTop: 1 };
   if (state === "ready" || state === "sent") {
     return <span aria-hidden="true" style={{ ...box, background: ink.soft, color: ink.onSoft }}><Glyph kind="check" size={16} /></span>;
   }
@@ -113,50 +113,26 @@ function Marker({ state, ink }) {
   );
 }
 
-function Row({ row, findId, onOpen }) {
+// Plain strings only, so a progress event redraws just the rows it changed.
+const Row = memo(function Row({ state, label, sub, detail }) {
   const ink = useAgentInk();
-  const { state, card, line, label, sub } = row;
-  const href = state === "ready" || state === "sent" ? reviewPath(card.contact_id, findId) : null;
-  const detail = state === "ready"
-    ? [
-      card.address_kind === "inbox" ? "Goes to the team inbox." : "",
-      card.verified === false ? "No published address yet: you can add one you trust when you review." : "",
-    ].filter(Boolean).join(" ")
-    : state === "failed" ? (str(card?.message) || "Beaker couldn't write this one, so its draft was given back.")
-    : state === "none" ? "No draft for this one. A draft Beaker can't write is given back."
-    : str(line?.label);
-
   return (
-    <li style={{ listStyle: "none", display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: "8px 12px",
-      background: WHITE, border: `1px solid ${BORDER}`, borderRadius: RADIUS.card, padding: "12px 14px", minWidth: 0 }}>
+    <li style={{ listStyle: "none", display: "flex", alignItems: "flex-start", gap: 11, background: WHITE,
+      border: `1px solid ${BORDER}`, borderRadius: RADIUS.control, padding: "9px 13px", minWidth: 0, boxSizing: "border-box" }}>
       <Marker state={state} ink={ink} />
-      <div style={{ flex: "1 1 200px", minWidth: 0, fontFamily: SANS }}>
-        <p style={{ margin: 0, fontWeight: 800, fontSize: "1.05rem", color: TEXT, lineHeight: 1.35, overflowWrap: "anywhere" }}>
-          {label}
-        </p>
-        {sub && (
-          <p style={{ margin: "1px 0 0", fontWeight: 600, fontSize: "0.93rem", color: TEXT_MUTED, lineHeight: 1.45,
-            overflowWrap: "anywhere" }}>{sub}</p>
-        )}
-        <p style={{ margin: "4px 0 0", fontSize: "0.95rem", lineHeight: 1.5, overflowWrap: "anywhere",
-          fontWeight: state === "ready" ? 700 : 600, color: state === "ready" ? TEXT : TEXT_MID }}>
+      <div style={{ flex: 1, minWidth: 0, fontFamily: SANS, overflowWrap: "anywhere" }}>
+        <p style={{ margin: 0, fontWeight: 800, fontSize: "1rem", color: TEXT, lineHeight: 1.35 }}>{label}</p>
+        {sub && <p style={{ margin: 0, fontWeight: 600, fontSize: "0.93rem", color: TEXT_MUTED, lineHeight: 1.4 }}>{sub}</p>}
+        <p style={{ margin: "2px 0 0", fontSize: "0.93rem", lineHeight: 1.45, fontWeight: 700, color: TEXT_MID }}>
           {STATE_WORDS[state]}
           {detail && <span style={{ fontWeight: 600, color: TEXT_MUTED }}>{`. ${detail}`}</span>}
         </p>
       </div>
-      {href && (
-        <a href={href} onClick={(e) => { e.preventDefault(); onOpen?.(card.contact_id); }}
-          className={`${FOCUS_CLASS} ${LINK_CLASS}`}
-          style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 44, padding: "0 6px", borderRadius: 10,
-            fontFamily: SANS, fontWeight: 700, fontSize: "1rem", color: textOnPage(ink), flexShrink: 0 }}>
-          {state === "sent" ? "Open" : "Review"}
-          <span style={SR_ONLY}>{state === "sent" ? ` the email to ${label}` : ` the draft to ${label}`}</span>
-          <ArrowGlyph size={14} />
-        </a>
-      )}
     </li>
   );
-}
+});
+
+const SAY_EVERY = 5;   // announce the count each time this many more are written
 
 /**
  * find: the find ({ id, status, candidates }). picks: [{ index, choice }],
@@ -164,75 +140,84 @@ function Row({ row, findId, onOpen }) {
  * tab; the drafts then say who). cards: { [index]: card } (mergeCard,
  * mergeFindCards). lines: the progress lines (mergeProgress). running: the
  * stream is open. lost: it dropped and the page is reading the find instead.
- * onReview(contactId): open the queue at that draft. onOpen(contactId): open
- * one draft. onRefresh: read the find again. onPickMore: back to the list
- * (only when more can be drafted from it). onBoard: to the board.
+ * refunded: how many drafts the server said it gave back.
+ * onOpenList: to the list of drafts. onRefresh: read the find again.
+ * onPickMore: back to the people (only when more can be drafted from it).
+ * onBoard: to the board.
  */
 export default function BatchStep({
-  find, picks = [], cards = {}, lines = [], running = false, lost = false, checking = false,
-  onReview, onOpen, onRefresh, onPickMore, onBoard,
+  find, picks = [], cards = {}, lines = [], running = false, lost = false, checking = false, refunded = 0,
+  onOpenList, onRefresh, onPickMore, onBoard,
 }) {
   const ink = useAgentInk();
+  const isMobile = useIsMobile();
   const candidates = Array.isArray(find?.candidates) ? find.candidates : [];
-  const byIndex = (i) => candidates.find((c, at) => (Number.isInteger(c?.index) ? c.index : at) === i) || null;
+  const byIndex = new Map(candidates.map((c, at) => [Number.isInteger(c?.index) ? c.index : at, c]));
+  const latest = latestLines(lines);
   // This batch's picks first, then any other draft from this list (an
   // earlier batch, or picks this tab no longer remembers).
   const picked = picks.map((p) => p.index);
+  const mine = new Set(picked);
   const order = [...picked, ...Object.keys(cards).map(Number)
-    .filter((i) => Number.isInteger(i) && !picked.includes(i) && cards[i]?.contact_id).sort((a, b) => a - b)];
+    .filter((i) => Number.isInteger(i) && !mine.has(i) && cards[i]?.contact_id).sort((a, b) => a - b)];
   const open = running || find?.status === "drafting";
 
   const rows = order.map((index) => {
-    const c = byIndex(index);
+    const c = byIndex.get(index);
     const card = cards[index] || null;
-    const line = lineFor(lines, index);
+    const line = latest.get(index);
     const found = str(card?.name);
     const listed = str(c?.name) || str(c?.organization) || "Someone from your list";
     const label = found || listed;
     const sub = [found && found !== listed ? listed : str(c?.title), str(c?.name) ? str(c?.organization) : ""]
       .filter(Boolean).filter((v, i, all) => all.indexOf(v) === i && v !== label).join(", ");
-    return { index, card, line, label, sub, state: stateOf({ card, line, open }) };
+    const state = stateOf({ card, line, open });
+    const detail = state === "ready"
+      ? [
+        card.address_kind === "inbox" ? "Goes to the team inbox." : "",
+        card.verified === false ? "No published address found." : "",
+      ].filter(Boolean).join(" ")
+      : state === "failed" ? (str(card?.message) || "Beaker couldn't back this one up with a page it read.")
+      : state === "none" || state === "waiting" || state === "sent" ? ""
+      : str(line?.label);
+    return { index, label, sub, state, detail };
   });
 
-  const ready = rows.filter((r) => r.state === "ready");
-  const drafted = rows.filter((r) => r.state === "ready" || r.state === "sent").length;
-  const failed = rows.filter((r) => r.state === "failed" || r.state === "none");
+  const unsent = rows.filter((r) => r.state === "ready").length;
+  const written = rows.filter((r) => r.state === "ready" || r.state === "sent").length;
+  const failed = rows.filter((r) => r.state === "failed" || r.state === "none").length;
   const total = rows.length;
   const done = !open;
+  // Opened in another tab mid-batch: the picks are not known here, so there
+  // is no total to measure against yet.
+  const counted = picked.length > 0 || done;
+  const missed = failed > 0 ? `, ${failed} not written` : "";
+  const count = counted ? `${written} of ${total} written` : `${written} written so far`;
 
-  // Say each draft as it lands, once: a screen reader user hears the queue
-  // fill without having to read the list again.
+  // Say the count now and then, and at the end: a screen reader user hears
+  // the batch move along without fifty interruptions.
   const [said, setSaid] = useState("");
-  const seen = useRef(null);
+  const heard = useRef(null);
   useEffect(() => {
-    const now = new Map(rows.map((r) => [r.index, r.state]));
-    const before = seen.current;
-    seen.current = now;
-    if (!before) return;
-    const landed = rows.filter((r) => before.get(r.index) !== r.state && (r.state === "ready" || r.state === "failed"));
-    if (!landed.length) return;
-    const last = landed[landed.length - 1];
-    const what = last.state === "ready" ? `Draft ready: ${last.label}.` : `Not written: ${last.label}.`;
-    setSaid(`${what} ${drafted} of ${total} ready.`);
-  });
+    const at = Math.floor(written / SAY_EVERY);
+    const before = heard.current;
+    heard.current = { at, done };
+    if (!before || (before.at === at && before.done === done)) return;
+    setSaid(`${done ? "Finished. " : ""}${count}${missed}.`);
+  }, [written, done, count, missed]);
 
   const say = done
-    ? (ready.length
-      ? `All done. ${ready.length === total ? "Every draft is" : `${plural(ready.length, "draft is", "drafts are")}`} ready for you to read, make yours and send, one at a time.`
-      : drafted ? "Every email from this list has gone out. Replies often take a week or two, and that's normal."
-      : "I couldn't write any of these, so every draft was given back. Nothing was lost.")
-    : drafted
-      ? "Your first drafts are in. You can start reading them now while I finish the rest."
-      : "Writing your emails, a few at a time. Each one appears here as soon as it's ready.";
+    ? (unsent ? "All written. Your list is ready: skim it, change what you like, then send them all at once."
+      : written ? "Every email from this list has gone out. Replies often take a week or two, and that's normal."
+      : "I couldn't write any of these. Pick other people, or try again in a few minutes.")
+    : "Writing your emails now. It takes a few minutes, and you can leave: I keep going, and your list waits for you.";
 
   const more = onPickMore && find?.status === "ready" && !running
-    && candidates.some((c, at) => !cards[Number.isInteger(c?.index) ? c.index : at]?.contact_id);
+    && candidates.some((c, at) => c?.reach !== "out_of_reach" && !cards[Number.isInteger(c?.index) ? c.index : at]?.contact_id);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
-      <div style={{ minHeight: 104, display: "grid", alignItems: "center", minWidth: 0 }}>
-        <MascotSays state={done ? "delivering" : "flying"} size={80} layout="auto">{say}</MascotSays>
-      </div>
+      <MascotSays state={done ? "delivering" : "flying"} size={isMobile ? 48 : 80} layout="row">{say}</MascotSays>
 
       <p role="status" aria-live="polite" style={SR_ONLY}>{said}</p>
 
@@ -243,47 +228,51 @@ export default function BatchStep({
         </Notice>
       )}
 
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px 14px" }}>
-        <Button kind="primary" disabled={!ready.length} onClick={() => ready.length && onReview?.(ready[0].card.contact_id)}
-          aria-describedby="oa-batch-count" style={{ minWidth: 180 }}>
-          Start reviewing
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px 18px" }}>
+        <div style={{ flex: "1 1 260px", minWidth: 0 }}>
+          <p id="oa-batch-count" style={{ margin: 0, fontFamily: SANS, fontSize: "1.15rem", fontWeight: 800, color: TEXT,
+            fontVariantNumeric: "tabular-nums", lineHeight: 1.3 }}>
+            {count}
+            {missed && <span style={{ fontSize: "1rem", fontWeight: 600, color: TEXT_MUTED }}>{missed}</span>}
+          </p>
+          {counted && (
+            <div role="progressbar" aria-label="Emails written" aria-valuemin={0} aria-valuemax={total} aria-valuenow={written}
+              style={{ marginTop: 8, height: 10, borderRadius: RADIUS.pill, background: "#e4e1dc", overflow: "hidden" }}>
+              <div style={{ height: "100%", width: `${total ? Math.round((written / total) * 100) : 0}%`,
+                background: ink.button.bg, borderRadius: RADIUS.pill }} />
+            </div>
+          )}
+        </div>
+        <Button kind="primary" disabled={!unsent} onClick={() => onOpenList?.()} aria-describedby="oa-batch-count"
+          style={{ minWidth: 180 }}>
+          Open your list
           <ArrowGlyph size={16} />
         </Button>
-        <div style={{ flex: "1 1 200px", minWidth: 0 }}>
-          <p id="oa-batch-count" style={{ margin: 0, fontFamily: SANS, fontSize: "1rem", fontWeight: 700, color: TEXT,
-            fontVariantNumeric: "tabular-nums" }}>
-            {`${drafted} of ${total} ready`}
-            {failed.length > 0 && <span style={{ fontWeight: 600, color: TEXT_MUTED }}>{`, ${failed.length} not written`}</span>}
-          </p>
-          <div aria-hidden="true" style={{ marginTop: 6, height: 8, borderRadius: RADIUS.pill, background: "#ecebe7", overflow: "hidden" }}>
-            <div style={{ height: "100%", width: `${total ? Math.round((drafted / total) * 100) : 0}%`,
-              background: ink.button.bg, borderRadius: RADIUS.pill }} />
-          </div>
-        </div>
       </div>
 
-      {rows.length === 0 ? (
-        <p style={{ margin: 0, fontFamily: SANS, fontSize: "1rem", color: TEXT_MID, lineHeight: 1.55 }}>
-          {open ? "Beaker is still writing. Drafts appear here as they land." : "There are no drafts from this list yet."}
-        </p>
-      ) : (
-        <ul aria-label="Your emails" style={{ margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>
-          {rows.map((r) => <Row key={r.index} row={r} findId={find?.id} onOpen={onOpen} />)}
-        </ul>
-      )}
-
-      {failed.length > 0 && (
-        <p style={{ margin: 0, fontFamily: SANS, fontSize: "0.95rem", color: TEXT_MUTED, lineHeight: 1.5 }}>
-          Beaker only writes when it can back every line about someone with a page it read. When it can't, the draft
-          is given back to you.
-        </p>
-      )}
-
-      {done && (
+      {done && (more || onBoard) && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
           {more && <Button kind="secondary" onClick={onPickMore}>Pick more from this list</Button>}
           {onBoard && <Button kind="quiet" onClick={onBoard}>Back to your board</Button>}
         </div>
+      )}
+
+      {rows.length === 0 ? (
+        <p style={{ margin: 0, fontFamily: SANS, fontSize: "1rem", color: TEXT_MID, lineHeight: 1.55 }}>
+          {open ? "Drafts appear here as they land." : "There are no drafts from this list yet."}
+        </p>
+      ) : (
+        <ul aria-label="Your emails" style={{ margin: 0, padding: 0, display: "grid", gap: 8, alignItems: "start",
+          gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 320px), 1fr))" }}>
+          {rows.map((r) => <Row key={r.index} state={r.state} label={r.label} sub={r.sub} detail={r.detail} />)}
+        </ul>
+      )}
+
+      {failed > 0 && (
+        <p style={{ margin: 0, fontFamily: SANS, fontSize: "0.95rem", color: TEXT_MUTED, lineHeight: 1.5 }}>
+          Beaker only writes when it can back every line about someone with a page it read.
+          {refunded > 0 && ` ${plural(refunded, "draft was", "drafts were")} given back.`}
+        </p>
       )}
     </div>
   );

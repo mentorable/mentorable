@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { requireUser } from "../lib/auth.js";
-import { agentsApi } from "../lib/agentsApi.js";
+import { agentErrorMessage, agentsApi, finishGmailReturn } from "../lib/agentsApi.js";
 import { BEAKER_LINES } from "../lib/agents/registry.js";
 import {
   STAGES, addContact, beakerBudget, budgetText, defaultFollowUpOn, deleteContact, followUpDue, groupByStage,
-  lastSentAt, loadBoard, moveContact, placeAt, sentStampFor, stageLabel, toContact, topPosition, updateContact,
-  daysSinceSent,
+  isWaiting, lastSentAt, loadBoard, moveContact, placeAt, queueByContact, sentStampFor, stageLabel, toContact, topPosition,
+  updateContact, daysSinceSent, withQueue,
 } from "../lib/outreach.js";
 import { ArrowGlyph, Glyph } from "../components/agents/Icons.jsx";
 import {
@@ -17,6 +17,9 @@ import BoardEmpty from "../components/agents/outreach/BoardEmpty.jsx";
 import BeachScene from "../components/agents/outreach/BeachScene.jsx";
 import BoardToast from "../components/agents/outreach/BoardToast.jsx";
 import ContactDrawer from "../components/agents/outreach/ContactDrawer.jsx";
+import GmailConnectSheet from "../components/agents/outreach/GmailConnectSheet.jsx";
+import SendStrip from "../components/agents/outreach/list/SendStrip.jsx";
+import { useSendQueue } from "../components/agents/outreach/list/useSendQueue.js";
 import { pageLinkIn } from "../components/agents/outreach/ContactForm.jsx";
 import { SR_ONLY, boardRing } from "../components/agents/outreach/BoardUi.js";
 import { BLOCK_COPY, researchBlock } from "../components/agents/outreach/options.js";
@@ -29,6 +32,10 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 // Calm shell, playful pelican: the cards are envelopes pinned to a cork board
 // (PinBoard), in zones by where they stand, under Beaker's beach desk.
 //
+// After a Send all the strip over the board (SendStrip) follows the emails as
+// the backend sends them, and the cards move as they go. The list they came
+// from, and the list of follow-ups that are due, open from their zones.
+//
 // Moves are optimistic: the card jumps at once and jumps back, with a
 // message, if the save fails. Desktop drags between zones; every card also
 // has a "Move to" menu, the only way on a phone.
@@ -38,6 +45,8 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 const REAL_API = {
   requireUser, loadBoard, addContact, updateContact, moveContact, deleteContact,
   status: () => agentsApi.status(),
+  getQueue: () => agentsApi.getQueue(), cancelQueue: () => agentsApi.cancelQueue(), resumeQueue: () => agentsApi.resumeQueue(),
+  googleConnect: (returnTo) => agentsApi.googleConnect(returnTo), googleFinish: (code) => agentsApi.googleFinish(code),
 };
 
 // What the Google connect sends back to (see the backend's safe_return_to).
@@ -46,7 +55,31 @@ const GMAIL_NOTES = {
   denied: { message: "Gmail wasn't connected. You can still copy any email and send it yourself.", tone: "info" },
   no_send: { message: "Gmail wasn't connected: the \u201cSend email on your behalf\u201d box was left unticked. Connect again from a draft and tick it.", tone: "info" },
   error: { message: "Couldn't connect Gmail just now. Try again from a draft.", tone: "error" },
+  expired: { message: "That Gmail connection took too long to finish. Connect again from a draft.", tone: "error" },
+  wrong_account: { message: "That Gmail connection was started from a different Mentorable account, so it wasn't saved.", tone: "error" },
 };
+const LIST = "/agents/outreach/list";
+
+/** The emails a Send all just queued (?queued=48, set by the list page), or 0. */
+function readQueued(search) {
+  let n = 0;
+  try { n = Number(new URLSearchParams(search || "").get("queued")); } catch { n = 0; }
+  return Number.isInteger(n) && n > 0 && n <= 50 ? n : 0;
+}
+
+/** The find with the most recent drafts still to send, as { id, count }, when
+ *  there are at least two: one list, rather than one page after another. */
+function listToSend(cards) {
+  const byFind = new Map();
+  for (const c of cards) {
+    if (!c.find_id || lastSentAt(c) || isWaiting(c) || (c.stage !== "drafted" && c.stage !== "to_contact")) continue;
+    const f = byFind.get(c.find_id) || { id: c.find_id, count: 0, at: "" };
+    f.count += 1;
+    if ((c.created_at || "") > f.at) f.at = c.created_at;
+    byFind.set(c.find_id, f);
+  }
+  return [...byFind.values()].filter((f) => f.count > 1).sort((a, b) => (a.at < b.at ? 1 : -1))[0] || null;
+}
 
 const newPath = (params) => {
   const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString();
@@ -64,6 +97,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
   const [pending, setPending] = useState(() => new Set());
   const [toast, setToast] = useState(null);
   const [announce, setAnnounce] = useState("");
+  const [reconnecting, setReconnecting] = useState(false);   // the Gmail sheet, from a paused strip
   const alive = useRef(true);
   const toastTimer = useRef(null);
   const focusAfterMove = useRef(null);
@@ -76,6 +110,21 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
     toastTimer.current = setTimeout(() => setToast(null), tone === "error" ? 7000 : 4500);
   }, []);
 
+  // Emails went out, or stopped waiting: the cards and the counts follow. A
+  // card being moved right now keeps its place until its own save lands.
+  const pendingNow = useRef(pending);
+  pendingNow.current = pending;
+  const userNow = useRef(null);
+  const refreshAll = useCallback(async () => {
+    if (!userNow.current) return;
+    api.status().then((s) => { if (alive.current && s) setStatus(s); }).catch(() => {});
+    try {
+      const rows = await api.loadBoard(userNow.current);
+      if (alive.current && !pendingNow.current.size) setCards(rows);
+    } catch { /* the next change reads it again */ }
+  }, [api]);
+  const { queue, seed, refresh: refreshQueue, cancel, resume } = useSendQueue(api, refreshAll);
+
   const load = useCallback(async () => {
     setPhase("loading");
     let user = null;
@@ -83,9 +132,10 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
     if (!alive.current) return;
     if (!user) { navigate?.("/auth"); return; }
     setUserId(user.id);
+    userNow.current = user.id;
     // What is left to spend, and Gmail, come from the backend; the board works without them.
     api.status()
-      .then((s) => { if (alive.current) setStatus(s || null); })
+      .then((s) => { if (alive.current) { setStatus(s || null); seed(s?.queue); } })
       .catch((e) => console.warn("[outreach] status failed:", e));
     try {
       const rows = await api.loadBoard(user.id);
@@ -96,7 +146,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
       console.error("[outreach] board load failed:", e);
       if (alive.current) setPhase("error");
     }
-  }, [api, navigate]);
+  }, [api, navigate, seed]);
 
   useEffect(() => {
     alive.current = true;
@@ -104,19 +154,35 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
     return () => { alive.current = false; clearTimeout(toastTimer.current); };
   }, [load]);
 
-  // Back from connecting Gmail: say how it went, then drop the flag from the URL.
+  // Back from connecting Gmail: finish the connection (the server saves it
+  // only for the student who started it), say how it went, and drop the flag
+  // from the URL. A connection that came back carries on a paused send by
+  // itself, so the strip is read again. Or back from a Send all: say so.
   useEffect(() => {
-    let flag = null;
-    try { flag = new URLSearchParams(window.location.search).get("gmail"); } catch { flag = null; }
-    const note = flag && GMAIL_NOTES[flag];
-    if (!note) return;
-    notify(note.message, note.tone);
-    navigate?.(window.location.pathname, { replace: true });
-  }, [navigate, notify]);
+    const { search, pathname } = window.location;
+    const sent = readQueued(search);
+    if (sent) {
+      notify(BEAKER_LINES.queued(sent));
+      navigate?.(pathname, { replace: true });
+      return undefined;
+    }
+    let cancelled = false;
+    (async () => {
+      const outcome = await finishGmailReturn(search, api);
+      const note = outcome && (GMAIL_NOTES[outcome] || GMAIL_NOTES.error);
+      if (cancelled || !note) return;
+      notify(note.message, note.tone);
+      navigate?.(pathname, { replace: true });
+      if (outcome === "connected") { refreshAll(); refreshQueue(); }
+    })();
+    return () => { cancelled = true; };
+  }, [api, navigate, notify, refreshAll, refreshQueue]);
 
-  const grouped = useMemo(() => groupByStage(cards), [cards]);
+  // Each card with its place in the send queue, which its own row doesn't hold.
+  const shown = useMemo(() => withQueue(cards, queueByContact(status, queue)), [cards, status, queue]);
+  const grouped = useMemo(() => groupByStage(shown), [shown]);
   const today = new Date();
-  // "2 searches left, 10 emails left to send", once the status has answered.
+  // "2 searches left, 50 emails left to send today", once the status has answered.
   const budget = beakerBudget(status);
   const counts = budgetText(budget);
   // Nothing new can start: no drafts left (a named person needs one, and so
@@ -129,7 +195,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
   // try waiting on one answer.
   const openFind = status?.open_find?.id ? status.open_find : null;
   const openTry = !openFind && status?.open_try?.id ? status.open_try : null;
-  const due = cards.filter((c) => followUpDue(c, today))
+  const due = shown.filter((c) => followUpDue(c, today))
     .sort((a, b) => (daysSinceSent(b, today) ?? 0) - (daysSinceSent(a, today) ?? 0));
 
   // After a move from the menu, focus follows the card to its new place (or,
@@ -368,7 +434,24 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
     : due.length ? BEAKER_LINES.nudge(due[0].name, daysSinceSent(due[0], today))
     : noFinds ? BLOCK_COPY.finds.line
     : BEAKER_LINES.boardHello;
-  const zones = zonesFor(grouped, due, today);
+  // Follow-ups that can go in their Gmail thread are written and sent together.
+  const nudges = due.filter((c) => c.sent_via === "gmail").length;
+  const toSend = listToSend(shown);
+  const actions = {
+    due: nudges > 1 && { label: `Write ${nudges} follow-ups`, onClick: () => navigate?.(`${LIST}?kind=followup`) },
+    drafts: toSend && { label: `Open the list of ${toSend.count}`, onClick: () => navigate?.(`${LIST}?find=${encodeURIComponent(toSend.id)}`) },
+  };
+  const zones = zonesFor(grouped, due, today).map((z) => (actions[z.key] ? { ...z, action: actions[z.key] } : z));
+
+  const connectGmail = async () => {
+    const res = await api.googleConnect("/agents/outreach");
+    if (!res?.url) throw new Error("Google did not answer. Try again.");
+    window.location.href = res.url;
+  };
+  const reconnect = () => {
+    if (status?.gmail?.configured === false) { notify(agentErrorMessage({ code: "not_configured" }), "error"); return; }
+    setReconnecting(true);
+  };
 
   return (
     <div data-sidebar-offset style={pagePad}>
@@ -400,6 +483,11 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
             </span>
           )}
         </div>
+
+        <SendStrip queue={queue} gmail={status?.gmail} onCancel={cancel} onResume={resume} onReconnect={reconnect}
+          onOpen={(id) => navigate?.(`/agents/outreach/${id}`)}
+          onCancelled={(n) => notify(n === 1 ? "Stopped. One email was not sent." : `Stopped. ${n} emails were not sent.`)}
+          style={{ margin: "0 0 22px" }} />
 
         {(openFind || openTry) && (
           <div style={{ maxWidth: 760, margin: "-6px 0 22px", padding: "12px 12px 12px 16px", background: WHITE,
@@ -448,6 +536,10 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
             canDraft={!stop} draftNote={stop ? stop.short : null}
             onSave={saveDrawer} onDelete={deleteDrawerCard} onDraft={draftWithBeaker} onOpenEmail={openEmail}
             onClose={() => setDrawer(null)} onFallbackFocus={() => (boardHeadingRef.current || addButtonRef.current)?.focus()} />
+        )}
+        {reconnecting && (
+          <GmailConnectSheet key="gmail" reason="reconnect" gmail={{ configured: true, connected: false, email: null }} showSafety={false}
+            onConnect={connectGmail} onClose={() => setReconnecting(false)} />
         )}
       </AnimatePresence>
     </div>

@@ -1,5 +1,6 @@
 """
-Beaker v2: one picked candidate's pages, the facts on them, and an address.
+One picked candidate's pages, the facts on them, how within reach they are,
+and an address.
 
 For each person or organization the student ticked (discover.py found them),
 research_candidate:
@@ -10,7 +11,11 @@ research_candidate:
    fetched too, all at once. Every fetch goes through pages.fetch_page, with
    all its guards, by way of research._fetch_cached (a redirect to a blocked
    site counts as not fetched), and a page that left the candidate's site is
-   not read.
+   not read. When the source is a page that lists several people (a staff or a
+   lab members page), the person's own profile link on it is the next page
+   read, and only their own row of the list is used: a fact about a colleague
+   in the next row is not a fact about them. The same goes for the page of
+   somebody else with their last name.
 2. Haiku reads the page texts (fenced as data) once and reports the person,
    for an organization the best named contact, facts with the page each came
    from, and the addresses it saw.
@@ -21,6 +26,11 @@ research_candidate:
    (looks_like_a_school_student, or the model's own read); a person's address
    goes through research._verified_email unchanged; a team inbox through
    inbox_address below.
+
+4. How within reach they are is settled again here (match.settle_reach), from
+   the role their own page gives. Someone who turns out to be a department
+   chair, or a senior person for a student who does not get those, comes back
+   not_found with "out_of_reach": True.
 
 The address the student asked for comes first (choice "person" or "inbox");
 when there is none, the other kind is tried, and address_kind says which was
@@ -40,11 +50,11 @@ from app import search_pool
 from app.llm import ModelUnavailable, tool_completion
 from app.models import OUTREACH_FACTS_MODEL
 from app.nodes.agents.finder.rules import AGGREGATOR_SITES
-from app.nodes.agents.outreach import pages, prompts
+from app.nodes.agents.outreach import match, pages, prompts
 from app.nodes.agents.outreach.research import (
     _HONORIFICS, LABEL_CHARS, MAX_FACTS, OUTREACH_BLOCKED, REFUSE_MINOR, REFUSE_PRIVATE, SOURCE_SEARCH, SUPPORT_TEXT_MIN,
     _blocked, _clean_facts, _fetch_cached, _sources, _stayed, _verified_email, _words_on, is_role_address,
-    looks_like_a_school_student, name_matches_address, name_tokens, refusal, same_person, supported_facts,
+    looks_like_a_school_student, looks_like_an_undergraduate, name_matches_address, name_tokens, refusal, same_person, supported_facts,
     usable_url,
 )
 from app.nodes.common import clean_text
@@ -56,6 +66,13 @@ CANDIDATE_SEARCHES = 1          # at most one extra search per candidate (it is 
 PAGE_PROMPT_CHARS = 6000        # of each page, in the prompt
 SEARCH_RESULTS_CONSIDERED = 10
 MAX_PROPOSALS = 6               # addresses tried through _verified_email
+UNIT_READ = 60_000              # characters of a page looked through for the department's name
+LINKS_READ = 2000               # links of a people page looked through for one person's profile
+# From each place a people page names someone: their row, up to where the next
+# person's seems to start (match.next_person), and never more than this.
+NEAR_AFTER, NEAR_PLACES = 300, 4
+ROW_TEXT_MIN = 60               # a row this short can still be cited: all of it is about them
+TITLE_AFTER_NAME = 120          # characters after a name on its own page where the role is written
 
 EmitLine = Callable[[str, str], Awaitable[None]]
 
@@ -63,6 +80,7 @@ NO_PAGE = "Beaker could not open their page just now."
 NO_FACTS = "Beaker could not find enough on their pages to write an email with sources."
 SOMEONE_ELSE = "The pages Beaker found seem to be about someone else, so it stopped here."
 UNREADABLE = "Beaker could not read their pages just now. Please try again in a minute."
+OUT_OF_REACH = "On their own page they look too senior for this one, so Beaker left them out."
 
 # Shared inboxes worth a student's email, most fitting first: a general one,
 # then one for jobs and internships, then a team's or a program's. A mailbox
@@ -248,6 +266,94 @@ def inbox_address(page: Optional[pages.Page], org_domain: str, *, candidate: Opt
     return min(usable, key=lambda a: (_inbox_rank(a), a)) if usable else None
 
 
+# ── Pages that list several people ───────────────────────────────────────────
+
+# As the last part of a link, or in a page's title: the page is a list of people.
+_PEOPLE_PATH = frozenset("""
+people person faculty staff team members member directory personnel researchers postdocs students group
+our-team ourteam the-team meet-the-team meet-our-team meet-the-staff our-staff our-people our-faculty lab-members
+labmembers group-members faculty-staff faculty-and-staff staff-directory faculty-directory people-directory
+graduate-students grad-students phd-students doctoral-students current-members current-students who-we-are leadership
+lab-people research-staff research-team core-faculty all-faculty full-time-faculty staff-faculty
+""".split())
+_PEOPLE_TITLE = re.compile(
+    r"\b(?:people|faculty|staff|directory|personnel|postdocs|(?:lab|group|team|our|current) members|members of"
+    r"|(?:our|the|meet the|meet our|research) team|team members|graduate students|ph\.?d\.? students|who we are)\b",
+    re.IGNORECASE)
+
+
+def people_page_score(url, title="") -> int:
+    """How much a link looks like a page that lists several people (a staff
+    directory, a lab's members): 2 for its path, 1 for its title, 0 for
+    neither. By the link and the title only, before anything is fetched."""
+    try:
+        path = urlsplit(url if isinstance(url, str) else "").path.lower()
+    except ValueError:
+        return 0
+    last = re.sub(r"\.(?:html?|php|aspx?|cfm)$", "", path.rstrip("/").rsplit("/", 1)[-1]).replace("_", "-")
+    score = 2 if last in _PEOPLE_PATH else 0
+    return score + (1 if _PEOPLE_TITLE.search(title[:300] if isinstance(title, str) else "") else 0)
+
+
+def near_name(text: str, name: str) -> str:
+    """The parts of a page that are this person's: from their name to where
+    the next person's row starts, not the whole list, and nothing before the
+    name (that is the previous row). Their whole name when the page gives it,
+    else the last name where no other first name stands before it. "" when
+    the page does not name them."""
+    text = text or ""
+    plain = match.folded(text)
+    spots = match.mentions(plain, name, whole=True) or match.mentions(plain, name)
+    out: list[str] = []
+    upto = 0
+    for start, end in spots:
+        if start >= upto and len(out) < NEAR_PLACES:
+            upto = end + match.next_person(plain[end:end + NEAR_AFTER])
+            out.append(text[start:upto].strip())
+    return " ... ".join(out)
+
+
+def profile_link(page: pages.Page, name: str, org_domain: str) -> Optional[str]:
+    """This person's own page, linked from a page that lists them: a link on
+    the same site that carries their name in its words or its path. Both
+    names, or the last name alone (an initial aside) when one link has that
+    and no other name: the only Wu with a link is not always the Wu being
+    read about. None when there is no such link (or the page came without its
+    links)."""
+    tokens = name_tokens(name)
+    if not tokens:
+        return None
+    both: list[str] = []
+    last_only: list[str] = []
+    for link in list(getattr(page, "links", None) or [])[:LINKS_READ]:
+        if not (isinstance(link, (tuple, list)) and len(link) == 2 and isinstance(link[0], str)):
+            continue
+        url = link[0].split("#", 1)[0]
+        if (url in (page.url, page.final_url) or pages.site_of(url) != org_domain or _blocked(url)
+                or pages.checked_url(url) is None):
+            continue
+        path = urlsplit(url).path.lower()
+        words = (set(name_tokens(link[1])) | set(re.findall(r"[a-z]+", path))
+                 | {re.sub(r"[^a-z]", "", part) for part in path.split("/")})
+        if tokens[-1] not in words:
+            continue
+        if len(tokens) > 1 and tokens[0] in words:
+            into = both
+        else:
+            # All the link's text and the path's last part say: the last name.
+            last_part = re.sub(r"\.[a-z]+$", "", path.rstrip("/").rsplit("/", 1)[-1])
+            said = (set(re.findall(r"[a-z]+", last_part)) if tokens[-1] in re.sub(r"[^a-z]", "", last_part) else set()
+                    ) | (set(name_tokens(link[1])) if tokens[-1] in name_tokens(link[1]) else set())
+            if any(w != tokens[-1] and w != tokens[0][0] for w in said):
+                continue
+            into = last_only
+        if url not in into:
+            into.append(url)
+    if both:
+        return both[0]
+    return last_only[0] if len(last_only) == 1 else None
+
+
 # ── The pages ────────────────────────────────────────────────────────────────
 
 def _extra_query(candidate: dict, choice: str) -> str:
@@ -295,7 +401,10 @@ def _candidate(raw) -> Optional[dict]:
     out = {"kind": raw.get("kind") if raw.get("kind") in ("person", "org") else "person",
            "name": clean_text(raw.get("name"), 120), "title": clean_text(raw.get("title"), 160),
            "organization": clean_text(raw.get("organization"), 160), "source_url": url,
-           "source_title": clean_text(raw.get("source_title"), 160), "org_domain": pages.site_of(url)}
+           "source_title": clean_text(raw.get("source_title"), 160), "org_domain": pages.site_of(url),
+           "unit": clean_text(raw.get("unit"), 160),
+           # A find from before reach was judged has none: senior, as everywhere.
+           "reach": raw.get("reach") if raw.get("reach") in match.REACHES else match.SENIOR}
     if out["kind"] == "person" and not name_tokens(out["name"]):
         return None
     if not out["org_domain"] or not (out["name"] or out["organization"]):
@@ -310,7 +419,16 @@ async def _read_pages(candidate: dict, choice: str, fetched: dict) -> tuple[list
     source = candidate["source_url"]
     page, extra = await asyncio.gather(_fetch_cached(source, fetched), _extra_results(candidate, choice))
     searched = {source} | {r["url"] for r in extra}
-    links = [r["url"] for r in extra if r["url"] != source][:PAGES_PER_CANDIDATE - 1]
+    links = [r["url"] for r in extra if r["url"] != source]
+    if (candidate["kind"] == "person" and page is not None and _stayed(source, page)
+            and not their_own_page(candidate["name"], source, [(source, page)])):
+        # A page that lists them links to their own: that one is read next.
+        # It came from a page a search returned, through the same checks.
+        profile = profile_link(page, candidate["name"], candidate["org_domain"])
+        if profile:
+            links = [profile] + [u for u in links if u != profile]
+            searched.add(profile)
+    links = links[:PAGES_PER_CANDIDATE - 1]
     more = await asyncio.gather(*[_fetch_cached(u, fetched) for u in links]) if links else []
     read: list[tuple[str, pages.Page]] = []
     seen: set[str] = set()
@@ -339,6 +457,50 @@ def _named_on(name: str, read: list[tuple[str, pages.Page]]) -> Optional[str]:
     return None
 
 
+def _title_after_name(name: str, read: list[tuple[str, pages.Page]]) -> str:
+    """What their own page writes straight after their name, where a role is
+    ("Maria Lee, Professor and Chair, ..."), up to the end of the sentence.
+    The model can leave a second role out; the page cannot."""
+    for url, page in read:
+        spots = (match.mentions(match.folded(page.text[:PAGE_PROMPT_CHARS]), name, whole=True)
+                 if len(name_tokens(name)) > 1 and their_own_page(name, url, read) else [])
+        if spots:
+            end = spots[0][1]
+            after = page.text[end:end + TITLE_AFTER_NAME]
+            return re.split(r"[.!?]\s|\S+@", after, maxsplit=1)[0].strip(" ,:-")
+    return ""
+
+
+def _settled(raw_reach, candidate: dict, *, title: str, organization: str, facts: list[dict],
+             read: list[tuple[str, pages.Page]], name: str = "") -> str:
+    """How within reach they are, settled again from their pages: the role
+    the page gives, the checked facts, and what the pages say about them. The
+    model leaving it out keeps the level the list gave."""
+    word = raw_reach if isinstance(raw_reach, str) and raw_reach in match.REACHES else candidate["reach"]
+    texts = [f["text"] for f in facts]
+    if name:
+        # A list of people is left out, and a namesake's page: the prize in it may be a colleague's.
+        texts += [match.about_person(page.text, name) for url, page in read
+                  if their_own_page(name, url, read)
+                  or not (people_page_score(url, page.title) or _a_namesakes(name, url, read))]
+        texts += [url for url, _ in read]
+        if match.title_reach(_title_after_name(name, read), organization) == match.OUT_OF_REACH:
+            return match.OUT_OF_REACH
+        # And on a list of people, the role written right after their name.
+        if any(match.role_beside(page.text, name, title, organization) == match.OUT_OF_REACH for _, page in read):
+            return match.OUT_OF_REACH
+    return match.settle_reach(word, title=title, organization=organization, texts=texts)
+
+
+def _unit_on(raw_unit, read: list[tuple[str, pages.Page]]) -> str:
+    """The department the model read, only when a page read says it."""
+    unit = clean_text(raw_unit, 160)
+    wanted = match.squash(unit)
+    if wanted and any(f" {wanted} " in f" {match.squash(page.text, UNIT_READ)} " for _, page in read):
+        return unit
+    return ""
+
+
 def _proposals(raw_emails, person_name: str, read: list[tuple[str, pages.Page]], org_domain: str) -> list[dict]:
     """Addresses to put to research._verified_email for a person: the ones the
     model cited that are not an office's, then any on a page read, at the
@@ -364,15 +526,40 @@ def _proposals(raw_emails, person_name: str, read: list[tuple[str, pages.Page]],
 def their_own_page(name: str, url: str, read: list[tuple[str, pages.Page]]) -> bool:
     """Whether the page at url is about this person (their profile, not a
     team, staff or about page that names several people): their last name is
-    in its title or in its link."""
-    last = (name_tokens(name) or [""])[-1]
-    if not last:
+    in its title or in its link, with their first name (or its initial). When
+    the first name is in neither (/people/lee on a page titled after the
+    department), the first Lee the page names must be them in full."""
+    tokens = name_tokens(name)
+    page = _read_at(url, read)
+    if not tokens or page is None:
         return False
-    for link, page in read:
-        if link == url or page.final_url == url:
-            paths = " ".join(urlsplit(u).path for u in (link, page.final_url))
-            return last in name_tokens(page.title) or last in re.findall(r"[a-z]+", paths.lower())
-    return False
+    words = _titled(url, page)
+    if tokens[-1] not in words:
+        return False
+    if len(tokens) == 1 or any(w in words for w in (tokens[0], tokens[0][0])):
+        return True
+    if people_page_score(url, page.title):
+        return False
+    named = match.mentions(match.folded(page.text[:PAGE_PROMPT_CHARS]), name, whole=True)
+    return bool(named) and tokens[-1] not in name_tokens(page.text[:named[0][0]])
+
+
+def _a_namesakes(name: str, url: str, read: list[tuple[str, pages.Page]]) -> bool:
+    """Whether the page at url may be about somebody else with their last
+    name: its title or its link has it, and it is not their own."""
+    tokens, page = name_tokens(name), _read_at(url, read)
+    return bool(tokens and page) and tokens[-1] in _titled(url, page) and not their_own_page(name, url, read)
+
+
+def _read_at(url: str, read: list[tuple[str, pages.Page]]) -> Optional[pages.Page]:
+    return next((page for link, page in read if url in (link, page.final_url)), None)
+
+
+def _titled(url: str, page: pages.Page) -> set[str]:
+    """The words of a page's title and of its links, initials too."""
+    paths = " ".join(urlsplit(u).path for u in (url, page.url, page.final_url))
+    return (set(re.findall(r"[a-z]+", paths.lower())) | set(name_tokens(page.title))
+            | {w.strip(".").lower() for w in match.folded(page.title).split() if len(w.strip(".")) == 1})
 
 
 async def _person_address(raw_emails, *, name: str, profile_url: str, read, searched: set[str], fetched: dict,
@@ -419,28 +606,31 @@ def _team_address(raw_emails, read: list[tuple[str, pages.Page]], org_domain: st
 
 # ── One candidate ────────────────────────────────────────────────────────────
 
-async def research_candidate(candidate: dict, *, choice: str, emit_line) -> dict:
+async def research_candidate(candidate: dict, *, choice: str, emit_line, allowed: frozenset) -> dict:
     """One picked candidate's research, in research_person's "found" shape plus
     address_kind:
       {"status": "found", "person": {"name", "title", "organization",
        "profile_url"}, "facts": [{"text", "url", "title"}], "sources": [...],
        "verified_email": str | None, "email_source_url": str | None,
        "email_source_kind": "search" | None, "address_kind": "person" |
-       "inbox" | None}
-    or {"status": "not_found", "message"} or research.refusal(...).
+       "inbox" | None, "reach", "unit", "role"}
+    or {"status": "not_found", "message"} (with "out_of_reach": True when
+    their own page puts them past what this student gets) or
+    research.refusal(...).
 
-    choice is "person" or "inbox". emit_line(label, status) updates this
+    allowed: the levels this student gets (match.allowed_reach). choice is
+    "person" or "inbox". emit_line(label, status) updates this
     candidate's one checklist line. Never raises (a cancelled caller still
     cancels)."""
     try:
-        return await _research(candidate, choice, emit_line)
+        return await _research(candidate, choice, emit_line, allowed)
     except Exception as exc:
         logger.warning(f"[outreach_facts] stopped: {type(exc).__name__}")
         await _say(emit_line, "Could not finish reading their pages", "failed")
         return _not_found(UNREADABLE)
 
 
-async def _research(raw_candidate: dict, choice: str, emit_line) -> dict:
+async def _research(raw_candidate: dict, choice: str, emit_line, allowed: frozenset) -> dict:
     candidate = _candidate(raw_candidate)
     if candidate is None:
         await _say(emit_line, "Could not open their page", "failed")
@@ -456,7 +646,23 @@ async def _research(raw_candidate: dict, choice: str, emit_line) -> dict:
         return _not_found(NO_PAGE)
 
     await _say(emit_line, f"Checking {len(read)} page{'s' if len(read) != 1 else ''} for facts", "active")
-    page_view = [{"url": url, "title": page.title, "text": page.text[:PAGE_PROMPT_CHARS], "emails": page.emails}
+    # What each page says about the recipient: all of it, or, on a page that
+    # lists several people (or is a namesake's), only their own row.
+    about = {url: (near_name(page.text, candidate["name"])
+                   if candidate["kind"] == "person" and not their_own_page(candidate["name"], url, read)
+                   and (people_page_score(url, page.title) or _a_namesakes(candidate["name"], url, read)) else page.text)
+             for url, page in read}
+    if candidate["kind"] == "person":
+        # Another Wu's own page, with nothing on this one: not read, and no address taken from it.
+        theirs = [(url, page) for url, page in read if not about[url] and _a_namesakes(candidate["name"], url, read)]
+        read = [(url, page) for url, page in read if (url, page) not in theirs]
+        searched -= {link for url, page in theirs for link in (url, page.final_url)}
+        if not read:
+            await _say(emit_line, "Their pages seem to be about someone else", "failed")
+            return _not_found(SOMEONE_ELSE)
+    page_view = [{"url": url, "title": page.title, "text": about[url][:PAGE_PROMPT_CHARS],
+                  "emails": page.emails if about[url] is page.text else
+                  {a for a in page.emails if name_matches_address(candidate["name"], a)}}
                  for url, page in read]
     try:
         raw = await tool_completion(model=OUTREACH_FACTS_MODEL, tool=prompts.FACTS_TOOL, max_tokens=3000,
@@ -478,13 +684,14 @@ async def _research(raw_candidate: dict, choice: str, emit_line) -> dict:
     titles: dict[str, str] = {}
     for url, page in read:
         for link in (url, page.final_url):
-            texts.setdefault(link, page.text)
+            texts.setdefault(link, about[url])
             titles.setdefault(link, clean_text(page.title, 160) or pages.domain_of(link))
-    citable = {u for u, t in texts.items() if len(t) >= SUPPORT_TEXT_MIN}
+    whole = {page.text for _, page in read}
+    citable = {u for u, t in texts.items() if len(t) >= (SUPPORT_TEXT_MIN if t in whole else ROW_TEXT_MIN)}
     person_raw = raw.get("person") if isinstance(raw.get("person"), dict) else {}
     own_names = (candidate["name"], candidate["organization"], str(person_raw.get("name") or ""),
                  str(person_raw.get("organization") or ""))
-    facts = _clean_facts(supported_facts(raw.get("facts"), texts, names=own_names), citable, {})
+    facts = _clean_facts(supported_facts(raw.get("facts"), texts, names=own_names, least=ROW_TEXT_MIN), citable, {})
     for fact in facts:
         fact["title"] = titles.get(fact["url"]) or pages.domain_of(fact["url"])
     facts = facts[:MAX_FACTS]
@@ -504,18 +711,35 @@ async def _research(raw_candidate: dict, choice: str, emit_line) -> dict:
         if not same_person(candidate["name"], found_name) or not where:
             await _say(emit_line, "Their pages seem to be about someone else", "failed")
             return _not_found(SOMEONE_ELSE)
+        # Their own page over a list that names them, when both were read.
+        own = [url for url, _ in read if their_own_page(found_name, url, read) and _named_on(found_name, [
+            (u, p) for u, p in read if u == url])]
         named = {"name": found_name, "title": clean_text(person_raw.get("title"), 160) or candidate["title"],
-                 "where": where}
+                 "where": own[0] if own else where}
     else:
         for name, title in ((candidate["name"], candidate["title"]),
                             (clean_text(contact_raw.get("name"), 120), clean_text(contact_raw.get("title"), 160))):
             where = _named_on(name, read) if name else None
-            if where and not looks_like_a_school_student(title, organization):
+            # An organization's chief is not written to by name; its inbox still can be.
+            if (where and not looks_like_a_school_student(title, organization) and not looks_like_an_undergraduate(title)
+                    and match.title_reach(title, organization) != match.OUT_OF_REACH):
                 named = {"name": name, "title": title, "where": where}
                 break
-    if named and looks_like_a_school_student(named["title"], organization):
+    if named and (looks_like_a_school_student(named["title"], organization)
+                  or looks_like_an_undergraduate(named["title"])):
         await _say(emit_line, "Beaker only writes to adults in a professional role", "failed")
         return refusal(REFUSE_MINOR)
+
+    # Within reach? Settled again from the page, before any address is looked up.
+    if candidate["kind"] == "person":
+        reach = _settled(raw.get("reach"), candidate, title=named["title"], organization=organization, facts=facts,
+                         read=read, name=named["name"])
+    else:
+        reach = _settled(raw.get("reach"), candidate, title="", organization=organization, facts=[], read=read)
+    if reach not in allowed or reach == match.OUT_OF_REACH:
+        await _say(emit_line, "Too senior for this one, so Beaker left them out", "failed")
+        logger.info("[outreach_facts] out of reach on their own page")
+        return {"status": "not_found", "out_of_reach": True, "message": OUT_OF_REACH}
 
     # The address: the kind the student asked for first, then the other.
     email = source = kind = None
@@ -560,4 +784,7 @@ async def _research(raw_candidate: dict, choice: str, emit_line) -> dict:
         "email_source_url": source if email else None,
         "email_source_kind": SOURCE_SEARCH if email else None,
         "address_kind": kind,
+        "reach": reach,
+        "unit": _unit_on(raw.get("unit"), read) or candidate["unit"],
+        "role": match.role_of(person["title"]),
     }

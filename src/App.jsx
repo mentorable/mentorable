@@ -13,6 +13,7 @@ import PortfolioPage from "./pages/PortfolioPage.jsx";
 import AgentsHubPage from "./pages/AgentsHubPage.jsx";
 import OutreachBoardPage from "./pages/OutreachBoardPage.jsx";
 import OutreachNewPage from "./pages/OutreachNewPage.jsx";
+import OutreachListPage from "./pages/OutreachListPage.jsx";
 import OutreachReviewPage from "./pages/OutreachReviewPage.jsx";
 import FinderBoardPage from "./pages/FinderBoardPage.jsx";
 import FinderNewPage from "./pages/FinderNewPage.jsx";
@@ -191,6 +192,11 @@ function OutreachNewRoute() {
   return <OutreachNewPage key={prefillKey(location.search)} navigate={navigate} />;
 }
 
+function OutreachListRoute() {
+  const navigate = useNavigate();
+  return <OutreachListPage navigate={navigate} />;
+}
+
 function OutreachReviewRoute() {
   const navigate = useNavigate();
   const { contactId } = useParams();
@@ -333,6 +339,7 @@ export default function App() {
         <Route path="/agents" element={<ErrorBoundary><AgentsHubRoute /></ErrorBoundary>} />
         <Route path="/agents/outreach" element={<ErrorBoundary><OutreachBoardRoute /></ErrorBoundary>} />
         <Route path="/agents/outreach/new" element={<ErrorBoundary><OutreachNewRoute /></ErrorBoundary>} />
+        <Route path="/agents/outreach/list" element={<ErrorBoundary><OutreachListRoute /></ErrorBoundary>} />
         <Route path="/agents/outreach/:contactId" element={<ErrorBoundary><OutreachReviewRoute /></ErrorBoundary>} />
         <Route path="/agents/finder" element={<ErrorBoundary><FinderBoardRoute /></ErrorBoundary>} />
         <Route path="/agents/finder/new" element={<ErrorBoundary><FinderNewRoute /></ErrorBoundary>} />

@@ -9,9 +9,10 @@ import { DANGER, SANS, TEXT, TEXT_MUTED } from "../agentUi.js";
 import { Button, Card, Counter, FieldLabel, INPUT_CLASS, inputStyle } from "./flowUi.jsx";
 import { ANSWER_MAX } from "./options.js";
 
-// Step 4: research and draft. While the stream runs, Beaker flies over the
-// real checklist. Then one of: Beaker's one question (answer and continue,
-// no extra cost), or an error with a way back. A draft goes straight to the
+// Research and draft. While the stream runs, Beaker flies over the real
+// checklist. Then one of: Beaker's one question (answer and continue, no
+// extra cost), word that this person is out of reach (look for others, or
+// write anyway), or an error with a way back. A draft goes straight to the
 // review screen, and a name that matched several people goes back to the
 // pick (the page handles both).
 
@@ -67,13 +68,44 @@ function Question({ question, answer, onAnswer, onSubmit, onSkip, busy, error })
   );
 }
 
+/** The person named is out of reach. Beaker says so once, in the server's
+ *  words, and the student decides. */
+function OutOfReach({ message, onEasier, easierLabel, onAnyway, busy, error }) {
+  const sayRef = useRef(null);
+  // Nothing else announces how the wait ended: focus goes to what Beaker
+  // says, after the page's own focus on the step heading (see Question).
+  useEffect(() => {
+    const id = requestAnimationFrame(() => sayRef.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, []);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div ref={sayRef} tabIndex={-1} style={{ outline: "none" }}>
+        <MascotSays state="thinking" size={80} layout="auto">{message}</MascotSays>
+      </div>
+      {error}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+        <Button kind="primary" onClick={onEasier} busy={busy}>
+          {easierLabel} {!busy && <ArrowGlyph size={16} />}
+        </Button>
+        <Button kind="secondary" onClick={onAnyway} disabled={busy}>Write to them anyway</Button>
+        <span style={{ fontFamily: SANS, fontSize: "0.95rem", fontWeight: 600, color: TEXT_MUTED }}>
+          Writing anyway uses nothing extra.
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /**
- * view: "running" | "question" | "error".
+ * view: "running" | "question" | "reach" | "error".
+ * reach: { message, onEasier, easierLabel, onAnyway } for "reach".
  * failure: { code, message, refunded } for "error".
  * actions: [{ label, onClick, kind }] under an error.
  */
 export default function ResearchStep({
   view, lines, shots = [], isMobile = false, question, answer, onAnswer, onSubmitAnswer, onSkip, busy, failure, actions = [], answerError,
+  reach,
 }) {
   if (view === "question") {
     return (
@@ -81,6 +113,8 @@ export default function ResearchStep({
         busy={busy} error={answerError} />
     );
   }
+
+  if (view === "reach") return <OutOfReach {...reach} busy={busy} error={answerError} />;
 
   if (view === "error") {
     const line = failure?.code === "not_found" ? BEAKER_LINES.notFound

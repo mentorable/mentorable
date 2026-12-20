@@ -1,7 +1,8 @@
 """
-The static choices a student makes before Beaker drafts: why they are writing
-(purpose), how it should sound (voice), how long it is (length), and the
-rewrite chips (tweaks).
+The static choices a student makes before Beaker drafts: what they would ask
+for (ask, the tap before a search; each one stands for a purpose), why they are
+writing (purpose), how it should sound (voice), how long it is (length), and
+the rewrite chips (tweaks).
 
 Each option carries the words the page shows and the guidance the prompt gets,
 so a label and what the model is told can never drift apart. The four example
@@ -130,6 +131,27 @@ PURPOSES: dict[str, dict] = {
     },
 }
 
+# What the student taps before a search. Each one is a purpose in the student's
+# words; the purpose is what the draft is written from.
+ASKS: dict[str, dict] = {
+    "call": {
+        "label": "A 15-minute call",
+        "hint": "Ask about their path and their field.",
+        "purpose": "informational",
+    },
+    "shadow": {
+        "label": "Shadow for a day",
+        "hint": "See what the work looks like up close.",
+        "purpose": "internship",
+    },
+    "research": {
+        "label": "Join research",
+        "hint": "Help or learn in a lab or on a project.",
+        "purpose": "research",
+    },
+}
+DEFAULT_ASK = "call"
+
 LENGTHS: dict[str, dict] = {
     "brief": {"label": "Brief", "hint": "About 80 to 110 words", "words": (80, 110)},
     "fuller": {"label": "Fuller", "hint": "About 120 to 160 words", "words": (120, 160)},
@@ -169,6 +191,15 @@ TWEAKS: dict[str, dict] = {
         ),
     },
 }
+
+
+def valid_ask(v) -> bool:
+    return isinstance(v, str) and v in ASKS
+
+
+def purpose_of(ask) -> str:
+    """The purpose an ask stands for; DEFAULT_ASK's for anything else."""
+    return ASKS[ask if valid_ask(ask) else DEFAULT_ASK]["purpose"]
 
 
 def valid_purpose(v) -> bool:

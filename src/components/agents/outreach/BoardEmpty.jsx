@@ -87,10 +87,10 @@ export default function BoardEmpty({ stopped = false, canFind = true, onNew, onA
   const lines = [
     named
       ? "Name someone you have in mind, and I'll read up on them."
-      : "Give me one goal and I'll find 10 to 15 real people who could help.",
-    named ? null : "You tick the ones you'd like to write to.",
+      : "Give me one goal and I'll find up to 60 real people who are within reach for you.",
+    named ? null : "I draft an email to each one you keep, up to 50 at a time.",
     "Every fact has a source, and every address is one I found on a real page.",
-    "You read each email and send it yourself.",
+    named ? "You read the email and send it yourself." : "You skim one list, change what you like, and press Send all.",
   ].filter(Boolean);
   const ps = stopped
     ? "You can still add people by hand with Add a contact, and keep track of who you write to here."

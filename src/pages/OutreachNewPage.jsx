@@ -11,16 +11,17 @@ import { Button, Card, Notice, SR_ONLY, readLocal, textOnPage, writeLocal } from
 import WhoStep from "../components/agents/outreach/WhoStep.jsx";
 import ShortlistStep from "../components/agents/outreach/ShortlistStep.jsx";
 import PickStep from "../components/agents/outreach/PickStep.jsx";
+import StepsMini from "../components/agents/outreach/pick/StepsMini.jsx";
 import DetailsStep from "../components/agents/outreach/DetailsStep.jsx";
-import BatchStep, { mergeCard, mergeFindCards, reviewPath } from "../components/agents/outreach/BatchStep.jsx";
+import BatchStep, { listPath, mergeCard, mergeFindCards } from "../components/agents/outreach/BatchStep.jsx";
 import ResearchStep from "../components/agents/outreach/ResearchStep.jsx";
 import BeakerAtWork from "../components/agents/outreach/BeakerAtWork.jsx";
 import GmailConnectSheet from "../components/agents/outreach/GmailConnectSheet.jsx";
 import { mergeProgress } from "../components/agents/outreach/ProgressChecklist.jsx";
 import { mergeScreen } from "../components/agents/screen/screenModel.js";
 import {
-  DEFAULT_LENGTH, DEFAULT_VOICE, GOAL_MAX, NAME_MAX, NOTE_MAX, ORG_MAX, PICK_MAX, PURPOSES, URL_MAX, VOICES,
-  researchBlock, unitsOf,
+  AGE_BANDS, ASKS, DEFAULT_LENGTH, DEFAULT_VOICE, GOAL_MAX, NAME_MAX, NOTE_MAX, ORG_MAX, PER_DEPARTMENT, PICK_MAX,
+  PURPOSES, URL_MAX, VOICES, ageBandOf, askOf, purposeOf, researchBlock, unitsOf,
 } from "../components/agents/outreach/options.js";
 import Spinner from "../components/common/Spinner.jsx";
 import { SIDEBAR_WIDTH } from "../components/common/Sidebar.jsx";
@@ -29,27 +30,29 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 // New outreach: one decision per screen, with the step rail on top and
 // Beaker beside each step. Two paths share it.
 //
-// A goal: Who (the goal box) -> Finding (one search, streamed as a real
-// checklist) -> Pick (tick who to write to, 10 to 15 real people) -> Details
-// (once for the whole batch) -> Drafting (every pick researched and written,
-// a few at a time, each card appearing as it lands) -> the review queue,
-// where each email is sent with its own tap. Nothing is ever sent from here.
+// A goal: Who (two taps and the goal box) -> Find (one search, streamed as a
+// real checklist) -> Pick (up to 60 real people, ticked to start with) ->
+// Write (every pick researched and written, a few at a time) -> the list
+// (OutreachListPage), where the student skims the drafts and presses Send all
+// once. Nothing is ever sent from here.
 //
 // A named person: Who -> Details -> research and draft -> its review page,
-// with the look-alike pick and Beaker's one question as before.
+// with the look-alike pick, Beaker's one question, and a word from Beaker
+// when that person is out of reach (look for others, or write anyway).
 //
 // Query: ?goal= or ?name=&org=&url= prefill the Who step (the board's "Draft
 // with Beaker"), ?find=<id> resumes a find at the
 // pick (or the drafting, once it has drafts; the page puts it there itself so
 // a reload lands back in the flow), and ?purpose=&voice=&note= carry what the
 // chat advisor already asked. ?try=<id> resumes a named-person draft from
-// status (a look-alike pick or Beaker's question still waiting).
+// status (a look-alike pick, Beaker's question, or an out-of-reach choice
+// still waiting).
 // ?gmail=connected|denied|no_send|error is Google sending the student back.
 //
 // The Who step's "Help me figure it out" (GoalQuiz) writes a goal into the
-// box and, from the same answers, preselects the purpose on Details and, for
-// organisations, the person or inbox default on Pick (`reach`). Both are kept
-// in the saved flow so a trip to Google keeps them.
+// box and, from the same answers, sets the ask and, for organisations, the
+// person or inbox default on Pick (`reach`). Both are kept in the saved flow
+// so a trip to Google keeps them.
 
 // The real calls. The page takes them as one object so it can be driven with
 // made-up data when checking it by hand (see CollegeListPage).
@@ -60,16 +63,17 @@ const BOARD = "/agents/outreach";
 const INTRO_KEY = (uid) => `mentorable.outreachIntroSeen.${uid}`;
 const FLOW_KEY = (uid) => `mentorable.outreachFlow.${uid}`;
 const PICKS_KEY = (findId) => `mentorable.outreachPicks.${findId}`;
+const TICKS_KEY = (findId) => `mentorable.outreachTicks.${findId}`;
 
 // Reading the find again while the server works without a stream: every few
 // seconds, for a little longer than the server's own deadlines
-// (service.FIND_DEADLINE 60 s, BATCH_DEADLINE 240 s).
+// (discover.FIND_DEADLINE 120 s, service.BATCH_DEADLINE 900 s).
 const POLL_MS = 4000;
-const FIND_WAIT_MS = 90_000;
-const BATCH_WAIT_MS = 270_000;
+const FIND_WAIT_MS = 160_000;
+const BATCH_WAIT_MS = 960_000;
 
 const GMAIL_RETURN = {
-  connected: { tone: "success", text: (email) => `Gmail is connected${email ? ` as ${email}` : ""}. Beaker only sends an email when you press Send.` },
+  connected: { tone: "success", text: (email) => `Gmail is connected${email ? ` as ${email}` : ""}. Beaker only sends when you press Send.` },
   denied: { tone: "warn", text: () => "Gmail wasn't connected. That's okay: you can copy each email or open it in your mail app. To send from here later, connect again and leave the send box ticked." },
   no_send: { tone: "warn", text: () => "Gmail wasn't connected because the “Send email on your behalf” box was left unticked on Google's screen. Connect again and tick it. Until then, you can copy each email or open it in your mail app." },
   error: { tone: "warn", text: () => "Google didn't finish connecting your Gmail. You can try again when you send, or copy the email instead." },
@@ -104,20 +108,22 @@ function saveFlow(uid, flow) {
   try { sessionStorage.setItem(FLOW_KEY(uid), JSON.stringify(flow)); } catch { /* the flow starts fresh on return */ }
 }
 
-// The picks of the batch running for a find, so a reload mid-batch still
-// shows a row for every pick (the server only keeps the drafts it finished).
-function readPicks(findId) {
+// Picks kept in this tab, under two keys. PICKS_KEY: the batch running for a
+// find, so a reload mid-batch still shows a row for every pick (the server
+// only keeps the drafts it finished). TICKS_KEY: who is ticked on the Pick
+// step, so someone the student unticked does not come back ticked.
+function readPicks(key) {
   try {
-    const v = JSON.parse(sessionStorage.getItem(PICKS_KEY(findId)) || "null");
-    if (!Array.isArray(v)) return [];
+    const v = JSON.parse(sessionStorage.getItem(key) || "null");
+    if (!Array.isArray(v)) return null;
     return v.filter((p) => p && Number.isInteger(p.index) && (p.choice === "person" || p.choice === "inbox"))
       .slice(0, PICK_MAX);
   } catch {
-    return [];
+    return null;
   }
 }
-function savePicks(findId, picks) {
-  try { sessionStorage.setItem(PICKS_KEY(findId), JSON.stringify(picks)); } catch { /* the rows come from the drafts instead */ }
+function savePicks(key, picks) {
+  try { sessionStorage.setItem(key, JSON.stringify(picks)); } catch { /* the server's own picks come back instead */ }
 }
 
 /** True when a refusal came before anything ran: an HTTP refusal, no
@@ -125,15 +131,24 @@ function savePicks(findId, picks) {
  *  status 0 and a server code. */
 const refusedBefore = (e) => (e?.status > 0) || e?.code === "network" || e?.code === "auth";
 
+/** True when a batch left something for the list: a draft not sent yet among
+ *  `picks`, or any at all when the picks are not known here. */
+function landed(find, picks) {
+  const mine = picks.length ? new Set(picks.map((p) => p.index)) : null;
+  return Object.entries(find?.cards || {}).some(([k, c]) => c?.contact_id && c.status === "drafted" && !c.sent
+    && (!mine || mine.has(Number(k))));
+}
+
 const hasDrafts = (find) => Object.values(find?.cards || {}).some((c) => c && (c.contact_id || c.status === "drafted"));
 
 // What Beaker says while it searches for people (the research lines are about
 // one person; these are about finding many).
 const FIND_SAYINGS = [
   "Scanning the coastline for people who fit your goal.",
+  "Reading who works where, one page at a time.",
+  "Looking for people likely to have time for a high school student.",
   "Only keeping people I can link to a real page.",
   "Leaving out anyone already on your board.",
-  "Lining up the ones worth writing to.",
 ];
 
 export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
@@ -149,9 +164,11 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
 
   // who | finding | pick | details | drafting (a goal); who | shortlist | details | research (a named person)
   const [step, setStep] = useState("who");
-  const [mode, setMode] = useState(params.goal || params.find ? "goal" : "person");
+  const [mode, setMode] = useState(params.name || params.org || params.url || params.try ? "person" : "goal");
   const [person, setPerson] = useState({ name: params.name, organization: params.org, url: params.url });
   const [goal, setGoal] = useState(params.goal);
+  const [ask, setAsk] = useState(() => askOf(params.purpose));   // "call" | "shadow" | "research", or null until picked
+  const [age, setAge] = useState(null);                          // an AGE_BANDS key, prefilled from the profile's grade
   const [choices, setChoices] = useState(() => ({
     purpose: isKey(PURPOSES, params.purpose) ? params.purpose : null,
     voice: isKey(VOICES, params.voice) ? params.voice : DEFAULT_VOICE,
@@ -164,7 +181,9 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
 
   // The goal path.
   const [find, setFind] = useState(null);          // the find, as getFind gives it
-  const [picks, setPicks] = useState([]);          // [{ index, choice }]
+  const [picks, setPicks] = useState([]);          // the batch's picks: [{ index, choice }]
+  const [ticks, setTicks] = useState(null);        // what the Pick step starts from; null: the server's own picks
+  const [givenBack, setGivenBack] = useState(0);   // drafts the batch said it returned
   const [cards, setCards] = useState({});          // { [index]: card }, from the stream and the find
   const [batchLines, setBatchLines] = useState([]);
   const [lost, setLost] = useState(false);         // the batch stream dropped; reading the find instead
@@ -177,6 +196,7 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
   const [candidates, setCandidates] = useState([]);   // look-alikes, when a name matched several
   const [pick, setPick] = useState(null);
   const [question, setQuestion] = useState("");
+  const [outOfReach, setOutOfReach] = useState("");   // Beaker's word on a named person who is out of reach
   const [answer, setAnswer] = useState("");
   const [answerError, setAnswerError] = useState(null);
 
@@ -189,6 +209,7 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
   const abortRef = useRef(null);
   const headingRef = useRef(null);
   const firstStep = useRef(true);
+  const focusGoal = useRef(false);     // the next step change goes to the goal box, not the heading
   const alive = useRef(true);
   const findIdSeen = useRef(null);     // a find id a stream event carried, before its final event
   const openBefore = useRef(null);     // the open find before a search, to tell a new one from it
@@ -200,6 +221,7 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
 
   const finds = unitsOf(status, "finds");
   const drafts = unitsOf(status, "drafts");
+  const perDepartment = Number.isInteger(status?.limits?.per_department) ? status.limits.per_department : PER_DEPARTMENT;
   const gmail = status?.gmail || { configured: false, connected: false, email: null };
   const openTry = status?.open_try || null;
   const openFind = status?.open_find && typeof status.open_find === "object" && status.open_find.id ? status.open_find : null;
@@ -228,6 +250,11 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
     navRef.current?.(`${RETURN_TO}${qs ? `?${qs}` : ""}`, { replace: true });
   }, []);
 
+  /** To the list of this find's drafts, to skim and send. */
+  const openList = useCallback((id) => {
+    if (id) navRef.current?.(listPath(id));
+  }, []);
+
   /** Shows a find where it stands: still searching, given back, ready to
    *  pick from, or drafting (and drafted). */
   const showFind = useCallback((f) => {
@@ -236,7 +263,13 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
     setMode("goal");
     if (typeof f.goal === "string" && f.goal) setGoal(f.goal.slice(0, GOAL_MAX));
     setCards((prev) => mergeFindCards(prev, f));
-    setChoices((c) => (c.purpose || !isKey(PURPOSES, f.purpose_hint) ? c : { ...c, purpose: f.purpose_hint }));
+    if (isKey(ASKS, f.ask)) {
+      setAsk(f.ask);
+    } else {
+      // A list from before finds had an ask: its purpose is still open, and shown on Pick.
+      setChoices((c) => (c.purpose ? c : { ...c, purpose: isKey(PURPOSES, f.purpose_hint) ? f.purpose_hint : "informational" }));
+    }
+    if (isKey(AGE_BANDS, f.age_band)) setAge(f.age_band);
     setFailure(null); setStepError(null); setStalled(false);
     if (f.status === "searching") {
       setStep("finding");
@@ -245,18 +278,19 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
     }
     if (f.status === "refunded" || f.status === "failed") {
       setFind(null); setCards({}); setPicks([]); setWaiting(null);
-      setNotice({ tone: "info", text: "That search didn't turn up enough people, so it was given back. Try describing your goal another way." });
+      setNotice({ tone: "info", text: `That search didn't turn up enough people${f.status === "refunded" ? ", so it was given back" : ""}. Try describing your goal another way.` });
       setStep("who");
       setFindParam(null);
       return;
     }
     if (f.status === "drafting" || f.status === "done" || hasDrafts(f)) {
-      setPicks((prev) => (prev.length ? prev : readPicks(f.id)));
+      setPicks((prev) => (prev.length ? prev : readPicks(PICKS_KEY(f.id)) || []));
       setStep("drafting");
       setWaiting(f.status === "drafting" ? "batch" : null);
       return;
     }
     setWaiting(null);
+    setTicks(readPicks(TICKS_KEY(f.id)));
     setStep("pick");
   }, [setFindParam]);
 
@@ -281,9 +315,10 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
   const resumeTry = useCallback((open) => {
     setTryId(open.id);
     setMode("person");
-    setFailure(null); setStepError(null); setLines([]); setShots([]); setPick(null);
+    setFailure(null); setStepError(null); setLines([]); setShots([]); setPick(null); setQuestion(""); setOutOfReach("");
     if (open.pending_question) {
-      setQuestion(open.pending_question); setAnswer(""); setAnswerError(null);
+      if (open.reach) setOutOfReach(open.pending_question); else setQuestion(open.pending_question);
+      setAnswer(""); setAnswerError(null);
       setStep("research");
       return true;
     }
@@ -306,6 +341,8 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
       if (cancelled) return;
       if (!user) { navigate?.("/auth"); return; }
       setUserId(user.id);
+      // Only a starting point for the age question, so a failed read leaves it open.
+      const gradeRead = Promise.resolve(api.studentGrade?.(user.id)).catch(() => "");
       // Back from Google: finish the connection first, so the status below sees it.
       const gmailOutcome = await finishGmailReturn(search ?? window.location.search, api);
       if (cancelled) return;
@@ -317,8 +354,12 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
         if (!cancelled) setPhase("error");
         return;
       }
+      const grade = await gradeRead;
       if (cancelled) return;
       setStatus(s);
+      setAge((a) => a || ageBandOf(grade));
+      // No searches left: start on the path that still works.
+      if (!params.goal && !params.find && unitsOf(s, "finds")?.left === 0) setMode("person");
 
       // Back from Google: say how it went, and put back what was typed.
       let findId = params.find;
@@ -340,6 +381,8 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
           if (!findId && typeof flow.find === "string") findId = flow.find.slice(0, 64);
           if (flow.reach === "person" || flow.reach === "inbox") setReach(flow.reach);
           if (isKey(PURPOSES, flow.purpose)) setChoices((c) => ({ ...c, purpose: flow.purpose }));
+          if (isKey(ASKS, flow.ask)) setAsk(flow.ask);
+          if (isKey(AGE_BANDS, flow.age)) setAge(flow.age);
         }
         navigate?.(findId ? `${RETURN_TO}?find=${encodeURIComponent(findId)}` : RETURN_TO, { replace: true });
       }
@@ -374,11 +417,13 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
   }, []);
 
   // New step: back to the top, and focus on the step's heading so a screen
-  // reader hears where it is.
+  // reader hears where it is (or in the goal box, when that is what is next).
   useEffect(() => {
     if (firstStep.current) { firstStep.current = false; return; }
     try { window.scrollTo({ top: 0 }); } catch { /* old browsers */ }
-    headingRef.current?.focus?.();
+    const box = focusGoal.current ? document.getElementById("oa-goal") : null;
+    focusGoal.current = false;
+    (box || headingRef.current)?.focus?.();
   }, [step]);
 
   // ── Reading again while the server works without a stream ──────────────────
@@ -396,7 +441,11 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
     }
     setFind(f);
     setCards((prev) => mergeFindCards(prev, f));
-    if (f.status !== "drafting") { setWaiting(null); setLost(false); refreshStatus(); }
+    if (f.status === "drafting") return;
+    setWaiting(null); setLost(false); refreshStatus();
+    // The batch just ended. An error is still on screen to be read, so only a
+    // clean end opens the list by itself.
+    if (!stepError && landed(f, picks)) openList(f.id);
   };
 
   useEffect(() => {
@@ -448,7 +497,7 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
   const connectGmail = async () => {
     if (userId) {
       writeLocal(INTRO_KEY(userId), "1");
-      saveFlow(userId, { mode, goal, person, find: find?.id || null, purpose: choices.purpose, reach });
+      saveFlow(userId, { mode, goal, person, find: find?.id || null, purpose: choices.purpose, reach, ask, age });
     }
     const res = await api.googleConnect(RETURN_TO);
     if (!res?.url) throw new Error("Google did not answer. Try again.");
@@ -519,11 +568,11 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
     openBefore.current = openFind?.id || null;
     findIdSeen.current = null;
     setStepError(null); setFailure(null); setLines([]); setShots([]); setFind(null); setCards({}); setPicks([]);
-    setWaiting(null); setStalled(false); setLost(false); setNotice(null);
+    setTicks(null); setWaiting(null); setStalled(false); setLost(false); setNotice(null);
     setStep("finding");
     setRunning("find");
     try {
-      const res = await api.findPeople(goal.trim(), { onEvent, signal: ctl.signal });
+      const res = await api.findPeople(goal.trim(), { ask, ageBand: age, onEvent, signal: ctl.signal });
       if (!alive.current) return;
       setFindParam(res.find.id);
       showFind(res.find);
@@ -547,24 +596,36 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
     }
   };
 
-  const runBatch = async () => {
-    if (running || !find?.id || !picks.length) return;
+  /** The purpose a find's emails are written with: its ask's own, unless the
+   *  chat advisor's link to this find named another that asks the same thing. */
+  const purposeFor = (f) => {
+    if (!isKey(ASKS, f.ask)) return choices.purpose || "informational";
+    return f.id === params.find && askOf(params.purpose) === f.ask ? params.purpose : purposeOf(f.ask);
+  };
+
+  /** "Write N emails" on the Pick step. */
+  const runBatch = async (next) => {
+    if (running || !find?.id || !next.length) return;
     const ctl = listen();
     const findId = find.id;
-    const indexes = new Set(picks.map((p) => p.index));
-    setStepError(null); setFailure(null); setLost(false); setStalled(false); setWaiting(null); setBatchLines([]);
+    const indexes = new Set(next.map((p) => p.index));
+    const backToPick = (message) => { setStepError(message); setStep("pick"); };
+    setPicks(next); setTicks(next);
+    setStepError(null); setFailure(null); setLost(false); setStalled(false); setWaiting(null); setBatchLines([]); setGivenBack(0);
     // A pick drafted again (after a failure) starts with a clean row.
     setCards((prev) => Object.fromEntries(Object.entries(prev).filter(([k, v]) => !indexes.has(Number(k)) || v?.contact_id)));
-    savePicks(findId, picks);
+    savePicks(PICKS_KEY(findId), next);
     setStep("drafting");
     setRunning("batch");
     try {
       const res = await api.draftBatch(findId, {
-        picks, purpose: choices.purpose, voice: choices.voice, length: choices.length, note: choices.note.trim(),
+        picks: next, purpose: purposeFor(find), voice: choices.voice, length: choices.length, note: choices.note.trim(),
       }, { onEvent: onBatchEvent, signal: ctl.signal });
       if (!alive.current) return;
       setFind(res.find);
       setCards((prev) => mergeFindCards(prev, res.find));
+      setGivenBack(Number.isInteger(res.refunded) ? res.refunded : 0);
+      if (landed(res.find, next)) openList(findId);
     } catch (e) {
       if (e?.name === "AbortError" || !alive.current) return;
       const code = e?.code;
@@ -572,16 +633,16 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
       if (refusedBefore(e)) {
         // Nothing was spent. Back to where the student can fix it.
         if (code === "busy") {
-          setWaiting("batch");
+          // This list being written already (another tab): follow it. Beaker
+          // busy with something else: nothing started, so back to the picks.
+          const now = await api.getFind(findId).catch(() => null);
+          if (!alive.current) return;
+          if (now?.status === "drafting") { setFind(now); setWaiting("batch"); } else backToPick(message);
         } else if (code === "find_not_ready") {
           setNotice({ tone: "info", text: message });
           openFindById(findId);
-        } else if (code === "bad_picks" || code === "NO_DRAFTS") {
-          setStepError(message);
-          setStep("pick");
         } else {
-          setStepError(message);
-          setStep("details");
+          backToPick(message);
         }
       } else if (code === "stream_lost") {
         setLost(true);
@@ -614,7 +675,14 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
       if (final?.type === "question") {
         setTryId(final.try_id || body.try_id);
         setQuestion(final.question || "One quick question before I write.");
+        setOutOfReach("");
         setAnswer("");
+        return;
+      }
+      if (final?.type === "reach") {
+        setTryId(final.try_id || body.try_id);
+        setOutOfReach(final.message || `${final.name || "This person"} is very well known, so a reply to a high school student is unlikely.`);
+        setQuestion("");
         return;
       }
       if (final?.type === "ambiguous" && Array.isArray(final.candidates) && final.candidates.length) {
@@ -625,16 +693,16 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
         return;
       }
       setFailure({ code: final?.error || "draft_failed", message: agentErrorMessage(final), refunded: !!final?.refunded, from: "draft" });
-      if (final?.refunded) { setTryId(null); setCandidates([]); setPick(null); setQuestion(""); }
+      if (final?.refunded) { setTryId(null); setCandidates([]); setPick(null); setQuestion(""); setOutOfReach(""); }
     } catch (e) {
       if (e?.name === "AbortError") return;
       const code = e?.code;
       const message = agentErrorMessage(e);
       if (code === "stream_lost" || code === "card_deleted") {
         setFailure({ code, message, refunded: code === "card_deleted", from: "draft" });
-        setQuestion("");
+        setQuestion(""); setOutOfReach("");
         if (code === "card_deleted") { setTryId(null); setCandidates([]); setPick(null); }
-      } else if (from === "question") {
+      } else if (from === "question" || from === "reach") {
         setAnswerError(message);
       } else if (code === "bad_person" || code === "try_closed" || code === "no_try") {
         setTryId(null); setCandidates([]); setPick(null);
@@ -658,7 +726,6 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
   });
 
   const submitDetails = () => {
-    if (mode === "goal") { runBatch(); return; }
     if (tryId && pick !== null) {
       runDraft({ try_id: tryId, candidate_index: pick, person: null, ...choiceBody() }, "details");
     } else {
@@ -681,29 +748,60 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
     }
   };
 
-  const onPicked = (next) => {
-    setPicks(next);
-    setStepError(null);
-    setStep("details");
-  };
+  const findId = find?.id;
+  const keepTicks = useCallback((next) => { if (findId) savePicks(TICKS_KEY(findId), next); }, [findId]);
 
   const submitAnswer = (skip = false) => {
     runDraft({ try_id: tryId, candidate_index: null, person: null, ...choiceBody(), answer: skip ? "" : answer.trim() }, "question");
   };
 
+  /** Out of reach, and the student would rather write to others: close that
+   *  draft, then the goal box (or, with no searches left, another name). */
+  const findEasier = async () => {
+    if (running) return;
+    const ctl = listen();
+    setAnswerError(null);
+    setRunning("decline");
+    try {
+      const final = await api.draft({ try_id: tryId, go_ahead: false }, undefined, { signal: ctl.signal });
+      if (!alive.current) return;
+      if (final?.refunded) setNotice({ tone: "info", text: "That draft was given back." });
+    } catch (e) {
+      if (e?.name === "AbortError" || !alive.current) return;
+      // A dropped stream still closes it on the server, and a try already
+      // closed needs nothing. Anything else leaves it open, to try again.
+      if (!["stream_lost", "try_closed", "no_try", "card_deleted"].includes(e?.code)) {
+        setAnswerError(agentErrorMessage(e));
+        return;
+      }
+    } finally {
+      if (abortRef.current === ctl) { setRunning(null); refreshStatus(); }
+    }
+    setTryId(null); setOutOfReach(""); setQuestion(""); setFailure(null); setStepError(null); setLines([]); setShots([]);
+    if (finds?.left === 0) {
+      setPerson({ name: "", organization: "", url: "" });
+    } else {
+      setMode("goal");
+      setAsk((a) => a || askOf(choices.purpose));
+      focusGoal.current = true;
+    }
+    setStep("who");
+  };
+
   const startOver = () => {
     abortRef.current?.abort();
     setRunning(null);
-    setTryId(null); setCandidates([]); setPick(null); setQuestion(""); setFailure(null); setStepError(null);
+    setTryId(null); setCandidates([]); setPick(null); setQuestion(""); setOutOfReach("");
+    setFailure(null); setStepError(null);
     setLines([]); setShots([]); setBatchLines([]);
-    setFind(null); setPicks([]); setCards({}); setWaiting(null); setStalled(false); setLost(false);
+    setFind(null); setPicks([]); setTicks(null); setCards({}); setWaiting(null); setStalled(false); setLost(false);
     if (params.find || find) setFindParam(null);
     setStep("who");
   };
 
-  /** The question card's goal was used: preselect what its answers say. */
-  const onQuiz = ({ purpose, reach: next }) => {
-    if (isKey(PURPOSES, purpose)) setChoices((c) => ({ ...c, purpose }));
+  /** The question card's goal was used: set what its answers say. */
+  const onQuiz = ({ ask: said, reach: next }) => {
+    if (isKey(ASKS, said)) setAsk(said);
     setReach(next === "person" || next === "inbox" ? next : null);
   };
 
@@ -714,15 +812,17 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
     setStep("details");
   };
 
-  const openDraft = (contactId) => {
-    if (contactId) navigate?.(reviewPath(contactId, find?.id));
-  };
-
   // ── Layout ─────────────────────────────────────────────────────────────────
 
+  // Pick keeps the title and the steps on one line: the list needs the height.
+  const compact = step === "pick";
+  // Four longhands, never the shorthand: the top changes between steps, and a
+  // changed shorthand would wipe the sidebar's offset.
   const pagePad = {
     minHeight: "100vh", background: BG, fontFamily: SANS, boxSizing: "border-box",
-    padding: isMobile ? "1.25rem 1rem 6rem" : "2.25rem 2rem 4rem",
+    paddingTop: compact ? (isMobile ? "0.9rem" : "1.25rem") : isMobile ? "1.25rem" : "2.25rem",
+    paddingRight: isMobile ? "1rem" : "2rem",
+    paddingBottom: isMobile ? "8.5rem" : "4rem",
     paddingLeft: isMobile ? "1rem" : `calc(${SIDEBAR_WIDTH} + 2rem)`,
     ...ringVar(ink),
   };
@@ -752,9 +852,8 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
     { key: "who", label: "Who" },
     { key: "finding", label: "Find" },
     { key: "pick", label: "Pick" },
-    { key: "details", label: "Details" },
     { key: "drafting", label: "Write" },
-    { key: "review", label: "Review" },
+    { key: "check", label: "Check" },
   ] : [
     { key: "who", label: "Who" },
     ...(candidates.length > 0 ? [{ key: "shortlist", label: "Pick one" }] : []),
@@ -782,6 +881,9 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
     ];
   };
 
+  // The long lists use the width; every other step is one readable column.
+  const pageWidth = step === "pick" ? 1480 : step === "drafting" ? 1040 : 760;
+
   const resumableTry = openTry && openTry.mode !== "goal" && !openFind && step === "who" && !running
     && (openTry.pending_question || openTry.candidates?.length);
   const resumableFind = openFind && step === "who" && !running && openFind.id !== find?.id;
@@ -789,20 +891,26 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
 
   return (
     <div data-sidebar-offset style={pagePad}>
-      <div style={{ maxWidth: 760, margin: "0 auto", width: "100%" }}>
-        <button type="button" className="ag-focus" onClick={() => navigate?.(BOARD)}
-          style={{ display: "inline-flex", alignItems: "center", gap: 8, minHeight: 44, padding: "0 6px", marginLeft: -6,
-            border: "none", background: "none", cursor: "pointer", fontFamily: SANS, fontSize: "0.98rem", fontWeight: 700,
-            color: textOnPage(ink), borderRadius: 10 }}>
-          <ArrowGlyph size={16} style={{ transform: "scaleX(-1)" }} />
-          Your board
-        </button>
-        <h1 style={{ margin: "6px 0 18px", fontFamily: SANS, fontWeight: 800, fontSize: isMobile ? "1.9rem" : "2.3rem",
-          color: ink.title, letterSpacing: "-0.03em", lineHeight: 1.1 }}>
-          New outreach
-        </h1>
+      <div style={{ maxWidth: pageWidth, margin: "0 auto", width: "100%" }}>
+        <div style={compact ? { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 6px" } : undefined}>
+          <button type="button" className="ag-focus" onClick={() => navigate?.(BOARD)}
+            aria-label={compact ? "Your board" : undefined} title={compact ? "Your board" : undefined}
+            style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 44,
+              minWidth: compact ? 44 : undefined, padding: "0 6px", marginLeft: compact ? -10 : -6, border: "none",
+              background: "none", cursor: "pointer", fontFamily: SANS, fontSize: "0.98rem", fontWeight: 700,
+              color: textOnPage(ink), borderRadius: 10 }}>
+            <ArrowGlyph size={compact ? 20 : 16} style={{ transform: "scaleX(-1)" }} />
+            {!compact && "Your board"}
+          </button>
+          <h1 style={{ margin: compact ? 0 : "6px 0 18px", fontFamily: SANS, fontWeight: 800,
+            fontSize: compact ? (isMobile ? "1.55rem" : "1.7rem") : isMobile ? "1.9rem" : "2.3rem",
+            color: ink.title, letterSpacing: "-0.03em", lineHeight: 1.1 }}>
+            New outreach
+          </h1>
+          {compact && <StepsMini steps={steps} current={step} isMobile={isMobile} />}
+        </div>
 
-        <StepRail steps={steps} current={step} />
+        {!compact && <StepRail steps={steps} current={step} />}
 
         <h2 ref={headingRef} tabIndex={-1} style={{ ...SR_ONLY }}>{stepLabel}</h2>
 
@@ -810,12 +918,13 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
           <Notice tone={notice.tone} onDismiss={() => setNotice(null)} style={{ marginTop: 18 }}>{notice.text}</Notice>
         )}
 
-        <div style={{ marginTop: 22 }}>
+        <div style={{ marginTop: compact ? 8 : 22 }}>
           {step === "who" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-              <MascotSays state="idle" size={80} layout="auto">
-                Who should this cold email go to? Name someone you have in mind, or give me a goal and I'll find 10 to 15
-                real people for you to pick from.
+              <MascotSays state="idle" size={isMobile ? 48 : 80} layout="row">
+                {goalPath
+                  ? "Two taps and a goal, and I'll find up to 60 real people within reach."
+                  : "Who is it? I'll read up on them and write a first draft for you."}
               </MascotSays>
               {resumableFind && (
                 <Card style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
@@ -835,7 +944,9 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
               {resumableTry && (
                 <Card style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
                   <p style={{ flex: "1 1 260px", margin: 0, fontSize: "1rem", color: TEXT, lineHeight: 1.55, fontWeight: 600 }}>
-                    {openTry.pending_question
+                    {openTry.reach
+                      ? "Beaker has something to check with you about the last person you named."
+                      : openTry.pending_question
                       ? "Beaker asked you a question on your last outreach and is waiting for your answer."
                       : "Beaker found a few people with that name and is waiting for you to pick one."}
                     {" "}Picking up costs nothing more.
@@ -844,6 +955,7 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
                 </Card>
               )}
               <WhoStep mode={mode} onMode={(m) => { setMode(m); setStepError(null); }}
+                ask={ask} onAsk={setAsk} age={age} onAge={setAge}
                 person={person} onPerson={(patch) => setPerson((p) => ({ ...p, ...patch }))}
                 goal={goal} onGoal={setGoal} finds={finds} drafts={drafts} busy={!!running} error={stepError}
                 onContinue={continueWho} onBoard={() => navigate?.(BOARD)} onQuiz={onQuiz} />
@@ -853,7 +965,7 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
           {step === "finding" && (
             running === "find" ? (
               <BeakerAtWork lines={lines} shots={shots} isMobile={isMobile} sayings={FIND_SAYINGS}
-                note="Finding real people usually takes under a minute. If you leave, the list waits for you here." />
+                note="Finding this many people can take a minute or two. If you leave, the list waits for you here." />
             ) : stillSearching ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
                 <MascotSays state={stalled ? "thinking" : "flying"} size={80} layout="auto">
@@ -891,11 +1003,11 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
           {step === "pick" && find && (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {stepError && <Notice tone="error">{stepError}</Notice>}
-              <PickStep key={find.id} find={find} draftsLeft={drafts ? drafts.left : null} initialPicks={picks} prefer={reach}
-                onContinue={onPicked} onBack={startOver} busy={!!running} />
+              <PickStep key={find.id} find={find} draftsLeft={drafts ? drafts.left : null}
+                perDepartment={perDepartment} choices={choices} onChoices={(patch) => setChoices((c) => ({ ...c, ...patch }))}
+                initialPicks={ticks} onPicks={keepTicks} prefer={reach} onContinue={runBatch} onBack={startOver} busy={!!running} />
               <p style={{ margin: 0, fontSize: "0.93rem", color: TEXT_MUTED, lineHeight: 1.5 }}>
-                Changing your goal starts a new search, which uses one of your searches. Picking from this list uses only
-                drafts, one per email.
+                Changing your goal starts a new search, which uses one of your searches.
               </p>
             </div>
           )}
@@ -914,16 +1026,10 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
 
           {step === "details" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-              <MascotSays state="idle" size={80} layout="auto">
-                {goalPath
-                  ? "A few quick choices, once for the whole batch, so every email says what you mean in a voice that sounds like you."
-                  : BEAKER_LINES.details}
-              </MascotSays>
-              <DetailsStep who={who} batch={goalPath ? picks.length : 0}
-                onChangeWho={() => setStep(goalPath ? "pick" : picked ? "shortlist" : "who")}
-                changeLabel={goalPath ? "Change who" : "Change"}
+              <MascotSays state="idle" size={80} layout="auto">{BEAKER_LINES.details}</MascotSays>
+              <DetailsStep who={who} onChangeWho={() => setStep(picked ? "shortlist" : "who")}
                 choices={choices} onChoices={(patch) => setChoices((c) => ({ ...c, ...patch }))}
-                charge={goalPath || !(tryId && pick !== null)} drafts={drafts} busy={!!running} error={stepError}
+                charge={!(tryId && pick !== null)} drafts={drafts} busy={!!running} error={stepError}
                 onSubmit={submitDetails} />
             </div>
           )}
@@ -932,16 +1038,21 @@ export default function OutreachNewPage({ navigate, api = REAL_API, search }) {
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               {stepError && <Notice tone="error" onDismiss={() => setStepError(null)}>{stepError}</Notice>}
               <BatchStep find={find} picks={picks} cards={cards} lines={batchLines} running={running === "batch"}
-                lost={(lost || stalled) && find.status === "drafting"} checking={checking}
-                onReview={openDraft} onOpen={openDraft} onRefresh={checkNow}
-                onPickMore={() => { setPicks([]); setStepError(null); setStep("pick"); }}
+                lost={(lost || stalled) && find.status === "drafting"} checking={checking} refunded={givenBack}
+                onOpenList={() => openList(find.id)} onRefresh={checkNow}
+                onPickMore={() => { setTicks(picks); setStepError(null); setStep("pick"); }}
                 onBoard={() => navigate?.(BOARD)} />
             </div>
           )}
 
           {step === "research" && (
             <ResearchStep
-              view={running === "draft" ? "running" : failure ? "error" : question ? "question" : "running"}
+              view={running === "draft" ? "running" : failure ? "error" : outOfReach ? "reach" : question ? "question" : "running"}
+              reach={{
+                message: outOfReach, onEasier: findEasier,
+                easierLabel: finds?.left === 0 ? "Write to someone else" : "Find people easier to reach",
+                onAnyway: () => runDraft({ try_id: tryId, go_ahead: true }, "reach"),
+              }}
               lines={lines} shots={shots} isMobile={isMobile} question={question} answer={answer} onAnswer={setAnswer}
               onSubmitAnswer={() => submitAnswer(false)} onSkip={() => submitAnswer(true)}
               busy={!!running} failure={failure} actions={failureActions()}

@@ -3,7 +3,7 @@ import {
   AMBER_BG, AMBER_LINE, AMBER_TEXT, FOCUS_CLASS, SANS, TEXT, TEXT_MID, TEXT_MUTED,
 } from "../agentUi.js";
 import { darken, lighten } from "../../../lib/theme.js";
-import { dueMarker, stageLine } from "../../../lib/outreach.js";
+import { dueMarker, isWaiting, lastSentAt, sendFailure, stageLine } from "../../../lib/outreach.js";
 import {
   ENV_CLASS, ENV_H, ENV_W, FLAP_LINE, OPEN_CLASS, PAPER, PAPER_EDGE, PAPER_GRAIN, STAMP_BLUE, TOOLS_CLASS,
   tiltFor,
@@ -14,8 +14,9 @@ import {
 // postmark beside it once the letter has gone out), a pushpin at the top, and
 // the address in the lower half: who, their title and organization, and where
 // it stands in plain words. Small paper labels hang off the bottom edge: the
-// amber due marker (amber means behind, never red), "Team inbox", "Added by
-// you".
+// amber due marker (amber means behind, never red), "Didn't send", "Team
+// inbox", "Added by you". A first email waiting in the send queue says
+// "Sending soon" and stays put until it has gone (or is cancelled).
 //
 // The whole envelope opens the card: the name is the real button, stretched
 // over the paper (OPEN_CLASS), so a keyboard or a screen reader gets one
@@ -133,7 +134,10 @@ export default function Envelope({
   const byAgent = card.created_by === "agent";
   const inbox = card.address_kind === "inbox";
   const sub = [card.title, card.organization].map((v) => (typeof v === "string" ? v.trim() : "")).filter(Boolean).join(", ");
+  // A waiting follow-up can still be moved: marking a reply takes it out of the queue.
+  const still = busy || (isWaiting(card) && !lastSentAt(card));
   const labels = [
+    sendFailure(card) && { key: "failed", tone: "due", text: "Didn't send" },
     marker && { key: "due", tone: "due", text: marker },
     inbox && { key: "inbox", text: "Team inbox" },
     !byAgent && { key: "you", text: "Added by you" },
@@ -142,7 +146,7 @@ export default function Envelope({
     .filter(Boolean).join(" ");
 
   return (
-    <li data-card-id={card.id} className={ENV_CLASS} draggable={draggable && !busy ? "true" : undefined}
+    <li data-card-id={card.id} className={ENV_CLASS} draggable={draggable && !still ? "true" : undefined}
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = "move";
         try { e.dataTransfer.setData("text/plain", card.id); } catch { /* some browsers refuse; the board tracks the drag itself */ }
@@ -195,7 +199,7 @@ export default function Envelope({
       {/* After the address in the page's order (the name comes first for a
           keyboard), drawn in the top-left corner. */}
       <div className={TOOLS_CLASS} style={{ position: "absolute", top: 2, left: 4, display: "flex", alignItems: "center" }}>
-        <BoardMoveMenu card={card} stages={stages} disabled={busy} canUp={canUp} canDown={canDown}
+        <BoardMoveMenu card={card} stages={stages} disabled={still} canUp={canUp} canDown={canDown}
           onMove={(stage) => onMove(card, stage)} onReorder={(dir) => onReorder(card, dir)} />
         {byAgent && onDetails && (
           <button type="button" className={`${FOCUS_CLASS} ob-env-more`} onClick={() => onDetails(card)} aria-haspopup="dialog"

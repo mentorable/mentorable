@@ -5,7 +5,7 @@ const FG = "#141413";
 const MUT = "#4b5563";
 const P = "#1d4ed8";
 
-const LAST_UPDATED = "December 16, 2026";
+const LAST_UPDATED = "December 20, 2026";
 
 function Section({ title, children }) {
   return (
@@ -124,16 +124,19 @@ export default function PrivacyPolicyPage({ navigate }) {
         </Section>
 
         <Section title="5. Gmail, only if you connect it">
-          <p style={{ marginBottom: "0.9rem" }}>You can connect your Gmail account so Beaker can send an email
-          you have written and reviewed. We ask Google for two things only: your email address, and
+          <p style={{ marginBottom: "0.9rem" }}>You can connect your Gmail account so Beaker can send the
+          emails you approve. We ask Google for two things only: your email address, and
           permission to send email on your behalf (the <code>gmail.send</code> permission). We cannot read,
           search, change or delete anything in your mailbox.</p>
-          <p style={{ marginBottom: "0.9rem" }}>We use that permission only to send an email after you press
-          Send on it, including a follow-up you send the same way. We store an encrypted token that allows
-          sending, your Gmail address, and a record of each email we sent for you: the recipient's address, the
-          date, the subject and text of your first email, and Gmail's message and thread identifiers, so your
-          outreach board and follow-ups work and the same person is not emailed twice. The token is deleted when
-          you disconnect Gmail; the rest when you delete the card (the record of who you emailed and when stays,
+          <p style={{ marginBottom: "0.9rem" }}>We use that permission only to send emails after you press
+          Send on one, or Send all on a list of them, and confirm the address they go from and how many go. This
+          includes follow-ups. After Send all, our servers send the emails about a minute apart, so some leave
+          after you close the page, and you can stop the ones still waiting at any time from your outreach
+          board. We store an encrypted token that allows sending, your Gmail address, and a record of each email
+          we sent for you: the recipient's address, the date, the subject and text of your first email, and
+          Gmail's message and thread identifiers, so your outreach board and follow-ups work and the same person
+          is not emailed twice. For emails sent with Send all, we also keep a copy of the exact text you approved.
+          The token is deleted when you disconnect Gmail; the rest when you delete the card (the record of who you emailed and when stays,
           so the one-email rule still holds) or your account.</p>
           <p style={{ marginBottom: "0.9rem" }}>We never sell Google user data, never use it for advertising,
           never use it to train AI models, and no person reads it except when you ask us for help, for

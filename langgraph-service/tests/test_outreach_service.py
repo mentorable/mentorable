@@ -42,7 +42,7 @@ from app.nodes.agents import google, registry, usage  # noqa: E402
 from app.nodes.agents.google import GoogleError  # noqa: E402
 from app.nodes.agents.outreach import discover, facts  # noqa: E402
 from app.nodes.agents.outreach import draft as writer  # noqa: E402
-from app.nodes.agents.outreach import research  # noqa: E402
+from app.nodes.agents.outreach import match, reach, research  # noqa: E402
 from app.nodes.agents.outreach import service as svc  # noqa: E402
 from app.nodes.agents.outreach.draft import DraftFailed  # noqa: E402
 from app.nodes.agents.outreach.service import AgentError  # noqa: E402
@@ -50,6 +50,8 @@ from app.routers import agents as routes  # noqa: E402
 
 NOW = datetime(2026, 10, 1, 16, 0, tzinfo=timezone.utc)
 DRAFTS = registry.get_agent("outreach").budgets["draft"][1]
+FINDS = registry.get_agent("outreach").budgets["find"][1]
+SENDS = registry.get_agent("outreach").budgets["send"][1]
 NY = "America/New_York"
 
 CAND_A = {"name": "Dr. Maria Lee", "title": "Associate Professor of Marine Science",
@@ -166,16 +168,20 @@ class Beaker:
         self.rewrites = []
         self.followups = []
         self.configured = True
+        # What discover.py says beside the people, and reach.py of a named person.
+        self.extra = {"programs": [], "depth": "none", "depth_items": [], "left_out": 0}
+        self.reach = "approachable"
         self.token_error = None
         self.send_errors = []
         self.pause = 0.0
         self.calls = {"discover": [], "research_candidate": [], "research_person": [], "write_draft": [],
-                      "review_draft": [], "rewrite_draft": [], "write_followup": [], "send": [], "access_token": 0}
+                      "review_draft": [], "rewrite_draft": [], "write_followup": [], "send": [], "access_token": 0,
+                      "judge_reach": []}
 
     # ── the fakes ──
-    async def discover(self, goal, *, record_text, exclude, emit, names=None):
-        self.calls["discover"].append({"goal": goal, "record_text": record_text, "exclude": exclude,
-                                       "names": names})
+    async def discover(self, goal, *, record_text, record, ask, age_band, exclude, emit, names=None):
+        self.calls["discover"].append({"goal": goal, "record_text": record_text, "record": record, "ask": ask,
+                                       "age_band": age_band, "exclude": exclude, "names": names})
         await emit({"type": "progress", "id": "search-1", "label": "Searching: marine biology Tampa",
                     "status": "active"})
         if self.pause:
@@ -183,11 +189,18 @@ class Beaker:
         await emit({"type": "progress", "id": "search-1", "label": "Found 6 pages on usf.edu", "status": "done"})
         if isinstance(self.people, Exception):
             raise self.people
-        return copy.deepcopy(self.people)
+        return None if self.people is None else copy.deepcopy({"candidates": self.people, **self.extra})
 
-    async def research_candidate(self, candidate, *, choice, emit_line):
+    async def judge_reach(self, person, facts):
+        self.calls["judge_reach"].append(person)
+        if isinstance(self.reach, Exception):
+            raise self.reach
+        return self.reach
+
+    async def research_candidate(self, candidate, *, choice, emit_line, allowed):
         name = candidate.get("name") or candidate.get("organization")
-        self.calls["research_candidate"].append({"name": candidate.get("name"), "choice": choice})
+        self.calls["research_candidate"].append({"name": candidate.get("name"), "choice": choice,
+                                                 "allowed": allowed})
         await emit_line("Reading their pages", "active")
         if self.pause or name in self.slow:
             await REAL_SLEEP(self.slow.get(name, self.pause))
@@ -348,10 +361,11 @@ def b(w, monkeypatch):
     fake = Beaker(w)
     monkeypatch.setattr(svc, "_now", lambda: fake.now)
     monkeypatch.setattr(usage, "_now", lambda: fake.now)
-    w.db.t.setdefault("outreach_finds", [])
     monkeypatch.setattr(discover, "discover", fake.discover)
     monkeypatch.setattr(facts, "research_candidate", fake.research_candidate)
     monkeypatch.setattr(research, "research_person", fake.research_person)
+    monkeypatch.setattr(reach, "judge_reach", fake.judge_reach)
+    w.db.clock = lambda: fake.now
     # Through the instance, so a test can swap b.write_draft for its own.
     monkeypatch.setattr(writer, "write_batch_draft", lambda **kw: fake.write_draft(**kw))
     monkeypatch.setattr(writer, "write_draft", fake.write_draft)
@@ -374,11 +388,12 @@ def b(w, monkeypatch):
 def test_status_before_anything_and_with_an_open_find_and_try(w, b):
     out = run(svc.status(U, "America/Los_Angeles"))
     assert out == {
-        "finds_left": 2, "drafts_left": 20, "sends_left_today": 10, "sends_left_total": 10, "writes_left": 20,
+        "finds_left": 3, "drafts_left": 110, "sends_left_today": 50, "sends_left_total": 100, "writes_left": 20,
+        "nudges_left": 200,
         "limits": {"rewrites_per_card": 3, "followup_drafts_per_card": 3, "followups_per_card": 2,
-                   "followup_after_days": 10, "max_words": 175, "pick_max": 10},
+                   "followup_after_days": 7, "max_words": 175, "pick_max": 50, "per_department": 2},
         "gmail": {"configured": True, "connected": False, "email": None},
-        "open_find": None, "open_try": None, "contacts": [],
+        "open_find": None, "open_try": None, "contacts": [], "queue": None, "followups_due": 0,
     }
     assert w.profile["timezone"] == "America/Los_Angeles"      # the browser's zone, saved the first time
 
@@ -388,12 +403,13 @@ def test_status_before_anything_and_with_an_open_find_and_try(w, b):
     b.connect()
     out = run(svc.status(U, "Europe/Paris"))
     assert w.profile["timezone"] == "America/Los_Angeles"      # a stored zone is never replaced
-    assert (out["finds_left"], out["drafts_left"]) == (1, 19)
+    assert (out["finds_left"], out["drafts_left"]) == (FINDS - 1, DRAFTS - 1)
     assert out["gmail"] == {"configured": True, "connected": True, "email": "ada@gmail.com"}
-    assert out["open_find"] == {"id": found["id"], "status": "ready", "goal": GOAL, "purpose_hint": "research",
-                                "candidates": PEOPLE, "cards": {}}
+    assert out["open_find"] == {"id": found["id"], "status": "ready", "goal": GOAL, "purpose_hint": "informational",
+                                "ask": "call", "age_band": "16_17", "depth": "none", "depth_items": [],
+                                "programs": [], "default_picks": [0, 1, 2, 3], "candidates": PEOPLE, "cards": {}}
     assert out["open_try"] == {"id": ambiguous["try_id"], "mode": "person", "goal": "", "candidates": [CAND_A, CAND_B],
-                               "pending_question": None, "contact_id": None}
+                               "pending_question": None, "contact_id": None, "reach": False}
 
     b.configured = False
     assert run(svc.status(U, None))["gmail"]["configured"] is False
@@ -406,8 +422,8 @@ def test_status_before_anything_and_with_an_open_find_and_try(w, b):
 # ── Spending ──────────────────────────────────────────────────────────────────
 
 def test_nothing_left_refuses_before_any_work(w, b):
-    b.spend_all(kind="find", n=2)
-    b.spend_all(kind="draft", n=20)
+    b.spend_all(kind="find", n=FINDS)
+    b.spend_all(kind="draft", n=DRAFTS)
     events = Events()
     err = refused(svc.find(U, {"goal": GOAL}, events))
     assert (err.status, err.code, err.message) == (429, "NO_FINDS", svc.NO_FINDS)
@@ -447,6 +463,7 @@ def test_bad_bodies_are_refused_before_anything_is_spent(w, b):
 # ── Finds ─────────────────────────────────────────────────────────────────────
 
 def test_a_find_spends_one_search_and_keeps_the_people(w, b):
+    w.profile["location_general"] = "Tampa, Florida"
     w.db.t["outreach_contacts"].append({"id": "old", "user_id": U, "name": "Prof. Kim Lo", "stage": "sent"})
     w.db.t["outreach_sends"].append({"id": "s0", "user_id": U, "contact_id": None, "to_email": "kim+x@ut.edu",
                                      "to_key": None, "kind": "first", "status": "sent",
@@ -456,7 +473,8 @@ def test_a_find_spends_one_search_and_keeps_the_people(w, b):
     assert final["type"] == "find" and b.used("find") == 1
     found = final["find"]
     assert (found["status"], found["goal"], found["candidates"], found["cards"]) == ("ready", GOAL, PEOPLE, {})
-    assert found["purpose_hint"] == "research"                  # the one most candidates suggest
+    assert (found["ask"], found["purpose_hint"]) == ("call", "informational")   # nothing named: a short call
+    assert final["left_out"] == 0
     (row,) = w.db.t["outreach_finds"]
     assert (row["user_id"], row["status"], row["candidates"]) == (U, "ready", PEOPLE)
     # The record is the first checklist line, then the search's own lines.
@@ -465,17 +483,81 @@ def test_a_find_spends_one_search_and_keeps_the_people(w, b):
     call = b.calls["discover"][0]
     assert call["goal"] == GOAL
     assert "Ada" not in call["record_text"]                     # the search's models never see the name
+    assert "full_name" not in call["record"]["profile"] and call["names"] == ["Ada"]
+    assert call["record"]["profile"]["grade_level"] == 11 and call["age_band"] == "16_17"
+    assert call["record"]["profile"]["location_general"] == "Tampa, Florida"     # where to look when the goal says nowhere
     # Everyone on the board and every mailbox already written to is left out.
     assert call["exclude"] == {"names": {"kim lo"}, "emails": {"kim@ut.edu"}}
     json.dumps(final)
 
 
-def test_a_find_renumbers_caps_and_takes_the_purpose_asked_for(w, b):
-    b.people = [{**PEOPLE[0], "index": 7}] + [{**PEOPLE[1], "index": i} for i in range(20)] + ["junk"]
-    final = run(svc.find(U, {"goal": GOAL, "purpose": "mentorship"}, Events()))
+def test_a_find_renumbers_and_caps_its_people(w, b):
+    b.people = [{**PEOPLE[0], "index": 7}] + [{**PEOPLE[1], "index": i} for i in range(80)] + ["junk"]
+    final = run(svc.find(U, {"goal": GOAL}, Events()))
     kept = final["find"]["candidates"]
-    assert len(kept) == svc.FIND_MAX and [c["index"] for c in kept] == list(range(svc.FIND_MAX))
-    assert final["find"]["purpose_hint"] == "mentorship"
+    assert len(kept) == svc.FIND_MAX == 60 and [c["index"] for c in kept] == list(range(svc.FIND_MAX))
+
+
+@pytest.mark.parametrize("body, ask, hint", [
+    ({"ask": "shadow"}, "shadow", "internship"),
+    ({"ask": "research", "purpose": "internship"}, "research", "research"),     # the student's tap wins
+    ({"purpose": "research"}, "research", "research"),                          # the chat advisor sends a purpose
+    ({"purpose": "internship"}, "shadow", "internship"),
+    ({"purpose": "mentorship"}, "call", "informational"),
+    ({"ask": "a job", "purpose": ["research"]}, "call", "informational"),
+    ({"ask": ["call"]}, "call", "informational"),
+])
+def test_a_find_takes_the_ask_or_the_purpose_named(w, b, body, ask, hint):
+    found = run(svc.find(U, {"goal": GOAL, **body}, Events()))["find"]
+    assert (found["ask"], found["purpose_hint"]) == (ask, hint)
+    assert b.calls["discover"][0]["ask"] == ask and w.db.t["outreach_finds"][0]["ask"] == ask
+
+
+@pytest.mark.parametrize("grade, body, band", [
+    (9, {}, "under_16"), ("10", {}, "under_16"), (11, {}, "16_17"), (12, {}, "16_17"), (None, {}, "16_17"),
+    (9, {"age_band": "18_plus"}, "18_plus"), (12, {"age_band": "under_16"}, "under_16"),
+    (10, {"age_band": "15"}, "under_16"),
+])
+def test_a_find_takes_the_age_tapped_or_the_grades(w, b, grade, body, band):
+    w.profile["grade_level"] = grade
+    found = run(svc.find(U, {"goal": GOAL, **body}, Events()))["find"]
+    assert found["age_band"] == band and b.calls["discover"][0]["age_band"] == band
+
+
+def test_a_find_keeps_the_depth_and_the_programs_and_says_once_who_was_left_out(w, b):
+    program = {"name": "Reef Camp", "organization": "Mote", "url": "https://mote.org/camp", "why": "", "ages": "",
+               "deadline": ""}
+    b.extra = {"depth": "some", "depth_items": ["Reef Club"] * 12, "programs": [program] * 9, "left_out": 7}
+    final = run(svc.find(U, {"goal": GOAL}, Events()))
+    found = final["find"]
+    assert (found["depth"], found["depth_items"], found["programs"]) == ("some", ["Reef Club"] * 8, [program] * 6)
+    assert final["left_out"] == 7 and "left_out" not in found
+    assert "left_out" not in run(svc.get_find(U, found["id"]))["find"]
+
+
+def test_the_default_picks_stop_at_two_to_a_department(w, b):
+    b.people = [{**PEOPLE[0], "name": f"Dr. Person {n}", "unit": "Biology" if n < 4 else f"Unit {n}"}
+                for n in range(7)]
+    found = run(svc.find(U, {"goal": GOAL}, Events()))["find"]
+    assert found["default_picks"] == [0, 1, 4, 5, 6]
+    err = refused(svc.draft_batch(U, found["id"], batch_body(0, 1, 3), Events()))
+    assert (err.status, err.code, err.message) == (400, "bad_picks", svc.TOO_MANY_IN_DEPARTMENT)
+    assert b.used("draft") == 0
+    assert run(svc.draft_batch(U, found["id"], batch_body(0, 3, 4), Events()))["drafted"] == 3
+
+
+def test_a_find_from_before_v3_still_loads_and_drafts(w, b):
+    old = {"id": str(uuid.uuid4()), "user_id": U, "status": "ready", "goal": GOAL, "purpose_hint": "research",
+           "candidates": copy.deepcopy(PEOPLE), "picks": [], "created_at": NOW.isoformat(),
+           "updated_at": NOW.isoformat()}                        # none of the new columns
+    w.db.t["outreach_finds"].append(old)
+    found = run(svc.get_find(U, old["id"]))["find"]
+    assert (found["ask"], found["depth"], found["depth_items"], found["programs"]) == (None, None, [], [])
+    assert found["default_picks"] == [0, 1, 2, 3]
+    old.update(ask=None, depth=None, depth_items=[], programs=[])      # as the migration leaves it
+    assert run(svc.draft_batch(U, old["id"], batch_body(0, 2), Events()))["drafted"] == 2
+    # Its people were listed before anyone's reach was judged: senior is not a reason to drop one now.
+    assert b.calls["research_candidate"][0]["allowed"] == match.allowed_reach("some")
 
 
 @pytest.mark.parametrize("outcome, code", [(None, "search_failed"), ([], "no_candidates"),
@@ -502,11 +584,11 @@ def test_a_find_past_its_deadline_is_stopped_and_given_back(w, b, monkeypatch):
 
 def test_a_find_left_searching_is_given_back_once_by_the_sweep(w, b):
     assert run(svc._spend(U, "find"))
-    row = run(svc._new_find(U, GOAL, None))
+    row = run(svc._new_find(U, GOAL, "call"))
     out = run(svc.status(U, None))                              # in its first minutes it may still be running
-    assert out["finds_left"] == 1 and w.db.t["outreach_finds"][0]["status"] == "searching"
+    assert out["finds_left"] == FINDS - 1 and w.db.t["outreach_finds"][0]["status"] == "searching"
     b.now = NOW + timedelta(minutes=6)
-    assert run(svc.status(U, None))["finds_left"] == 2
+    assert run(svc.status(U, None))["finds_left"] == FINDS
     assert w.db.t["outreach_finds"][0]["status"] == "refunded"
     run(svc.find(U, {"goal": GOAL}, Events()))
     for _ in range(3):
@@ -578,7 +660,7 @@ def test_a_batch_drafts_every_pick_and_lands_each_as_a_card(w, b):
     assert lee["research"]["find_index"] == 0 and lee["body"] == BODY
     assert (trust["name"], trust["email"], trust["address_kind"]) == ("Reef Trust", "info@reeftrust.org", "inbox")
     assert cards["3"] == {"contact_id": trust["id"], "status": "drafted", "address_kind": "inbox", "message": "",
-                          "sent": False, "verified": True}
+                          "sent": False, "verified": True, "flags": trust["flags"]}
     # One card event per pick, then the final one; progress lines per pick.
     landed = [e for e in events.items if e.get("type") == "card"]
     assert sorted(e["index"] for e in landed) == [0, 1, 3] and {e["status"] for e in landed} == {"drafted"}
@@ -660,18 +742,18 @@ def test_a_batch_refuses_before_any_draft_is_spent(w, b):
     found = run(svc.find(U, {"goal": GOAL}, Events()))["find"]
     fid = found["id"]
     for picks in ([], [{"index": 99}], [{"index": 0}, {"index": 0}], [{"index": True}], [{"index": "0"}],
-                  [{"index": 0, "choice": "both"}], [{"index": i} for i in range(11)], "0", None):
+                  [{"index": 0, "choice": "both"}], [{"index": i} for i in range(51)], "0", None):
         err = refused(svc.draft_batch(U, fid, {**batch_body(0), "picks": picks}, Events()))
         assert (err.status, err.code) == (400, "bad_picks"), picks
     err = refused(svc.draft_batch(U, fid, batch_body(0, purpose="bribery"), Events()))
     assert (err.status, err.code) == (400, "bad_purpose")
-    b.spend_all(kind="draft", n=18)
+    b.spend_all(kind="draft", n=DRAFTS - 2)
     err = refused(svc.draft_batch(U, fid, batch_body(0, 1, 2), Events()))
     assert (err.status, err.code, err.message) == (429, "NO_DRAFTS", svc.NO_DRAFTS)
-    assert b.used("draft") == 18 and not b.calls["research_candidate"]
+    assert b.used("draft") == DRAFTS - 2 and not b.calls["research_candidate"]
     assert w.db.t["outreach_finds"][0]["status"] == "ready"
     assert run(svc.draft_batch(U, fid, batch_body(0, 1), Events()))["drafted"] == 2
-    assert b.used("draft") == 20
+    assert b.used("draft") == DRAFTS
 
 
 def test_one_batch_at_a_time_per_find(w, b):
@@ -917,15 +999,15 @@ def test_contact_payload_hides_the_research_and_counts_what_is_left():
     assert "research" not in out and "user_id" not in out and out["name"] == "Dr. Maria Lee"
     assert out["email_verified"] is True
     assert (out["rewrites_left"], out["followup_drafts_left"], out["followups_left"]) == (1, 0, 1)
-    assert out["next_followup_on"] == "2026-10-12"
+    assert out["next_followup_on"] == "2026-10-09"
     # 03:00 UTC on October 2 is still October 1 in Los Angeles.
-    assert svc.contact_payload(row, "America/Los_Angeles")["next_followup_on"] == "2026-10-11"
+    assert svc.contact_payload(row, "America/Los_Angeles")["next_followup_on"] == "2026-10-08"
     assert svc.contact_payload({**row, "email": "someone@usf.edu"})["email_verified"] is False
     assert svc.contact_payload({**row, "research": {}})["email_verified"] is False
     assert svc.contact_payload({**row, "follow_ups_sent": 2})["next_followup_on"] is None
     assert svc.contact_payload({**row, "sent_at": None})["next_followup_on"] is None
     manual = svc.contact_payload({**row, "sent_at": None, "manual_sent_at": "2026-10-05T12:00:00Z"})
-    assert manual["next_followup_on"] == "2026-10-15"
+    assert manual["next_followup_on"] == "2026-10-12"
 
 
 # ── Rewrites ──────────────────────────────────────────────────────────────────
@@ -1018,7 +1100,7 @@ def test_the_first_email_goes_out_and_lands_on_the_card(w, b):
     assert (row["stage"], row["sent_via"], row["email"]) == ("sent", "gmail", "mlee@usf.edu")
     assert row["sent_at"] == row["last_sent_at"] == NOW.isoformat()
     assert (row["gmail_thread_id"], row["message_id_header"]) == ("thread-1", "<m1@mail.gmail.com>")
-    assert (row["subject"], row["body"], row["follow_up_on"]) == (SUBJECT, BODY, "2026-10-11")
+    assert (row["subject"], row["body"], row["follow_up_on"]) == (SUBJECT, BODY, "2026-10-08")
     sends = w.db.t["outreach_sends"]
     assert len(sends) == 1
     assert {k: sends[0][k] for k in ("user_id", "contact_id", "to_email", "to_key", "from_email", "kind", "status",
@@ -1028,11 +1110,11 @@ def test_the_first_email_goes_out_and_lands_on_the_card(w, b):
         "gmail_message_id": "msg-1", "gmail_thread_id": "thread-1"}
     assert b.used("send") == 1
     assert w.db.t["agent_usage"][-1]["bucket"] == "2026-10-01"  # the UTC date
-    assert out["contact"]["next_followup_on"] == "2026-10-11" and out["contact"]["email_verified"] is True
+    assert out["contact"]["next_followup_on"] == "2026-10-08" and out["contact"]["email_verified"] is True
     assert "research" not in out["contact"]
 
 
-def test_follow_ups_reply_in_the_thread_ten_days_apart_at_most_twice(w, b):
+def test_follow_ups_reply_in_the_thread_a_week_apart_at_most_twice(w, b):
     card = b.sent_card()
     b.card(card["id"])["followup_body"] = FOLLOWUP
     fu = send_body(kind="followup", subject="anything", body=FOLLOWUP)
@@ -1040,11 +1122,11 @@ def test_follow_ups_reply_in_the_thread_ten_days_apart_at_most_twice(w, b):
     b.now = NOW + timedelta(days=5)
     err = refused(svc.send(U, card["id"], fu, NY))
     assert (err.status, err.code) == (409, "too_soon")
-    assert "October 11" in err.message
+    assert "October 8" in err.message
     err = refused(svc.send(U, card["id"], {**fu, "to": "someone.else@usf.edu"}, NY))
     assert (err.status, err.code) == (422, "bad_address")
 
-    b.now = NOW + timedelta(days=10)
+    b.now = NOW + timedelta(days=7)
     out = run(svc.send(U, card["id"], {**fu, "to": "MLEE@usf.edu"}, NY))
     call = b.calls["send"][-1]
     assert (call["thread_id"], call["in_reply_to"]) == ("thread-1", "<m1@mail.gmail.com>")
@@ -1053,19 +1135,19 @@ def test_follow_ups_reply_in_the_thread_ten_days_apart_at_most_twice(w, b):
     assert (row["follow_ups_sent"], row["last_sent_at"], row["followup_body"]) == (1, b.now.isoformat(), "")
     assert row["sent_at"] == NOW.isoformat() and row["body"] == BODY    # the first email is kept as it was
     assert row["message_id_header"] == "<m1@mail.gmail.com>"
-    assert out["contact"]["followups_left"] == 1 and out["contact"]["next_followup_on"] == "2026-10-21"
+    assert out["contact"]["followups_left"] == 1 and out["contact"]["next_followup_on"] == "2026-10-15"
     assert [s["kind"] for s in w.db.t["outreach_sends"]] == ["first", "followup"]
 
-    b.now = NOW + timedelta(days=19)
+    b.now = NOW + timedelta(days=13)
     assert refused(svc.send(U, card["id"], fu, NY)).code == "too_soon"
-    b.now = NOW + timedelta(days=20)
+    b.now = NOW + timedelta(days=14)
     run(svc.send(U, card["id"], fu, NY))
     b.now = NOW + timedelta(days=40)
     err = refused(svc.send(U, card["id"], fu, NY))
     assert (err.status, err.code) == (409, "followups_spent")
     assert b.used("send") == 3                                   # one a day, each in its own UTC day's bucket
     assert sorted(r["bucket"] for r in w.db.t["agent_usage"] if r["kind"] == "send") == [
-        "2026-10-01", "2026-10-11", "2026-10-21"]
+        "2026-10-01", "2026-10-08", "2026-10-15"]
 
 
 def test_a_gmail_follow_up_needs_a_first_gmail_send(w, b):
@@ -1189,12 +1271,12 @@ def test_gmail_is_checked_first(w, b):
     assert not b.calls["send"]
 
 
-def test_ten_sends_a_day_and_a_failed_send_is_given_back(w, b):
+def test_fifty_sends_a_day_and_a_failed_send_is_given_back(w, b):
     b.connect()
     card = b.drafted()
-    b.spend_all(kind="send", bucket="2026-10-01", n=10)
+    b.spend_all(kind="send", bucket="2026-10-01", n=SENDS)
     err = refused(svc.send(U, card["id"], send_body(), NY))
-    assert (err.status, err.code, err.message) == (429, "SEND_LIMIT", "That's 10 today. Send the rest tomorrow.")
+    assert (err.status, err.code, err.message) == (429, "SEND_LIMIT", "That's 50 today. Send the rest tomorrow.")
     assert b.used("send_total") == 0                             # the lifetime unit went back with it
     b.now = NOW + timedelta(days=1)                              # a new local day
 
@@ -1203,24 +1285,24 @@ def test_ten_sends_a_day_and_a_failed_send_is_given_back(w, b):
         b.send_errors = [error]
         err = refused(svc.send(U, card["id"], send_body(), NY))
         assert (err.status, err.code) == (status, code)
-        assert b.used("send") == 10 and b.used("send_total") == 0   # only yesterday's ten
+        assert b.used("send") == SENDS and b.used("send_total") == 0   # only yesterday's
         assert w.db.t["outreach_sends"] == []                    # the reservation is gone
         assert b.card(card["id"])["stage"] == "drafted" and b.card(card["id"])["sent_at"] is None
 
     out = run(svc.send(U, card["id"], send_body(), NY))
-    assert out["contact"]["stage"] == "sent" and b.used("send") == 11 and b.used("send_total") == 1
+    assert out["contact"]["stage"] == "sent" and b.used("send") == SENDS + 1 and b.used("send_total") == 1
 
 
-def test_ten_first_emails_in_all_and_follow_ups_do_not_count(w, b):
+def test_a_hundred_first_emails_in_all_and_follow_ups_do_not_count(w, b):
     card = b.sent_card()
     assert b.used("send_total") == 1
     b.now = NOW + timedelta(days=10)
     run(svc.send(U, card["id"], send_body(kind="followup", body=FOLLOWUP), NY))
     assert b.used("send_total") == 1 and b.used("send") == 2     # a second day's send, no new first email
-    b.spend_all(kind="send_total", n=10)
+    b.spend_all(kind="send_total", n=100)
     other = b.drafted()
     err = refused(svc.send(U, other["id"], send_body(to="prof@usf.edu"), NY))
-    assert (err.status, err.code, err.message) == (429, "SEND_LIMIT", "That's the 10 emails this demo allows.")
+    assert (err.status, err.code, err.message) == (429, "SEND_LIMIT", "That's the 100 emails this demo allows.")
     assert b.used("send") == 2 and len(b.calls["send"]) == 2     # refused before the daily cap or Gmail
     b.now = NOW + timedelta(days=20)                             # a follow-up still goes
     run(svc.send(U, card["id"], send_body(kind="followup", body=FOLLOWUP), NY))
@@ -1446,7 +1528,7 @@ def test_the_budget_route_answers_503(w, b, client, monkeypatch):
 
 # ── The write budget ──────────────────────────────────────────────────────────
 
-def test_rewrites_and_follow_up_drafts_share_a_write_budget_failures_spend(w, b):
+def test_rewrites_have_a_write_budget_failures_spend(w, b):
     card = b.drafted()
     b.rewrites = [DraftFailed(writer.COULD_NOT_WRITE)] * 5
     for _ in range(5):
@@ -1462,19 +1544,22 @@ def test_rewrites_and_follow_up_drafts_share_a_write_budget_failures_spend(w, b)
 
 
 def test_hand_made_cards_cannot_buy_unlimited_follow_up_drafts(w, b):
+    limit = registry.get_agent("outreach").budgets["nudge"][1]
     ids = [w.db.from_("outreach_contacts").insert({
         "user_id": U, "name": f"Coach {i}", "stage": "sent", "manual_sent_at": NOW.isoformat(),
         "body": "Hi Coach, could I shadow one of your practices this month?"}).execute().data[0]["id"]
         for i in range(10)]
+    b.spend_all(kind="nudge", n=limit - 20)
     refusals = []
     for cid in ids:
         for _ in range(3):
             try:
                 run(svc.followup(U, cid))
             except AgentError as exc:
-                refusals.append(exc.code)
-    assert len(b.calls["write_followup"]) == 20
-    assert set(refusals) == {"no_writes"} and len(refusals) == 10
+                refusals.append((exc.status, exc.code, exc.message))
+    assert len(b.calls["write_followup"]) == 20 and b.used("nudge") == limit
+    assert refusals == [(409, "no_writes", svc.NO_NUDGES)] * 10
+    assert b.used("write") == 0                                  # follow-ups never use up the rewrites
 
 
 def test_a_shorter_rewrite_of_an_email_at_the_floor_is_refused_for_free(w, b):
@@ -1597,7 +1682,7 @@ def test_a_follow_up_draft_is_not_saved_over_a_follow_up_sent_meanwhile(w, b, mo
     assert (err.status, err.code) == (409, "changed")
     row = b.card(card["id"])
     assert (row["follow_ups_sent"], row["followup_body"], row["followup_drafts_used"]) == (1, "", 0)
-    assert b.used("write") == 0
+    assert b.used("nudge") == 0 and b.used("write") == 0
 
 
 # ── The student's own day on every payload ────────────────────────────────────
@@ -1609,7 +1694,7 @@ def test_follow_up_payloads_use_the_students_day(w, b):
     b.card(card["id"]).update(stage="sent", manual_sent_at="2026-10-02T01:00:00+00:00")
     b.now = datetime(2026, 10, 11, 18, 0, tzinfo=timezone.utc)
     out = run(svc.followup(U, card["id"], "Europe/Paris"))           # a stored zone wins over the header
-    assert out["contact"]["next_followup_on"] == "2026-10-11"
+    assert out["contact"]["next_followup_on"] == "2026-10-08"
 
 
 def test_the_follow_up_route_passes_the_browsers_zone(w, b, client):
@@ -1617,7 +1702,7 @@ def test_the_follow_up_route_passes_the_browsers_zone(w, b, client):
     b.card(card["id"]).update(stage="sent", manual_sent_at="2026-10-02T01:00:00+00:00")
     res = client.post(f"/agents/outreach/contacts/{card['id']}/followup",
                       headers={"X-Timezone": "America/Los_Angeles"})
-    assert res.status_code == 200 and res.json()["contact"]["next_followup_on"] == "2026-10-11"
+    assert res.status_code == 200 and res.json()["contact"]["next_followup_on"] == "2026-10-08"
     assert w.profile["timezone"] == "America/Los_Angeles"
 
 
@@ -1634,13 +1719,13 @@ def test_a_second_account_on_the_same_gmail_does_not_start_the_rules_over(w, b):
     assert len(b.calls["send"]) == 1
     assert not [r for r in w.db.t["agent_usage"] if r["user_id"] == V and r["kind"] == "send"]   # refused first
 
-    # Nine more from U today, then V would be the eleventh from that Gmail address.
-    for i in range(9):
+    # The rest of the day's from U, then V would be one past them from that Gmail address.
+    for i in range(SENDS - 1):
         card = w.db.from_("outreach_contacts").insert({"user_id": U, "name": f"Dr. {i}"}).execute().data[0]
         run(svc.send(U, card["id"], send_body(to=f"prof{i}@usf.edu"), NY))
     err = refused(svc.send(V, theirs["id"], send_body(to="someone.new@usf.edu"), NY))
     assert (err.status, err.code) == (429, "SEND_LIMIT") and "Gmail address" in err.message
-    assert b.used("send", uid=V) == 0 and b.used("send_total", uid=V) == 0 and len(b.calls["send"]) == 10
+    assert b.used("send", uid=V) == 0 and b.used("send_total", uid=V) == 0 and len(b.calls["send"]) == SENDS
     assert not [s for s in w.db.t["outreach_sends"] if s["user_id"] == V]
     b.now = NOW + timedelta(days=1)                              # a new UTC day
     run(svc.send(V, theirs["id"], send_body(to="someone.new@usf.edu"), NY))
@@ -1649,10 +1734,10 @@ def test_a_second_account_on_the_same_gmail_does_not_start_the_rules_over(w, b):
 def test_dev_accounts_skip_the_daily_caps_as_elsewhere(w, b):
     w.db.emails[U] = "kwu.1600@gmail.com"
     b.connect()
-    for i in range(12):
+    for i in range(SENDS + 2):
         card = w.db.from_("outreach_contacts").insert({"user_id": U, "name": f"Dr. {i}"}).execute().data[0]
         run(svc.send(U, card["id"], send_body(to=f"prof{i}@usf.edu"), NY))
-    assert len(b.calls["send"]) == 12
+    assert len(b.calls["send"]) == SENDS + 2
 
 
 def test_one_first_email_per_mailbox_whatever_the_spelling(w, b):
@@ -1682,7 +1767,7 @@ def test_a_follow_up_may_use_another_spelling_of_the_same_mailbox(w, b):
 def test_the_daily_cap_is_counted_in_utc_whatever_zone_the_profile_says(w, b):
     b.connect()
     card = b.drafted()
-    b.spend_all(kind="send", bucket="2026-10-01", n=10)
+    b.spend_all(kind="send", bucket="2026-10-01", n=SENDS)
     for zone in ("Pacific/Kiritimati", "Etc/GMT+12", NY):
         w.profile["timezone"] = zone                           # a new local date in each
         err = refused(svc.send(U, card["id"], send_body(), zone))
@@ -1745,7 +1830,7 @@ def test_refusals_before_the_stream_are_plain_http(w, b, client):
     fid = frames(client.post("/agents/outreach/find", json={"goal": GOAL}).text)[-2]["find"]["id"]
     res = client.post(f"/agents/outreach/finds/{fid}/draft", json=batch_body(9))
     assert res.status_code == 400 and res.json()["detail"]["error"] == "bad_picks"
-    b.spend_all(kind="find", n=2)
+    b.spend_all(kind="find", n=FINDS)
     b.spend_all()
     res = client.post("/agents/outreach/find", json={"goal": GOAL})
     assert res.status_code == 429
@@ -2107,3 +2192,229 @@ def test_a_pick_whose_draft_failed_does_not_block_another_with_the_same_address(
     assert cards["2"]["status"] == "drafted"
     assert not cards["1"]["message"].startswith(svc.SAME_ADDRESS_PICK)
     assert b.used("draft") == 1
+
+
+# ── Beaker v3: within reach, flags, follow-ups for the whole list ────────────
+
+def test_the_batch_passes_reach_role_and_variant_and_saves_what_it_learned(w, b):
+    b.extra["depth"] = "none"
+    b.people = [{**p, "reach": "approachable", "role": "member", "unit": "Marine Science"} for p in PEOPLE]
+    b.facts["Dr. Sam Ortiz"] = {**found_for(PEOPLE[1], "person"), "reach": "approachable", "role": "lead",
+                                "unit": "Department of Reefs"}
+    found = run(svc.find(U, {"goal": GOAL}, Events()))["find"]
+    final = run(svc.draft_batch(U, found["id"], batch_body(0, 1), Events()))
+    assert {c["allowed"] for c in b.calls["research_candidate"]} == {frozenset({"approachable"})}
+    by_name = {c["research"]["person"]["name"]: (c["role"], c["variant"]) for c in b.calls["write_draft"]}
+    assert by_name == {"Dr. Maria Lee": ("member", 0), "Dr. Sam Ortiz": ("lead", 1)}
+    lee, sam = (b.card(final["find"]["cards"][i]["contact_id"]) for i in "01")
+    assert (lee["reach"], lee["unit"]) == ("approachable", "Marine Science")        # the list's, when the page has none
+    assert (sam["reach"], sam["unit"]) == ("approachable", "Department of Reefs")
+    assert sam["research"]["unit_key"] == match.unit_key("mote.org", "Reefs")
+
+
+def test_someone_out_of_reach_on_their_page_costs_nothing_and_is_never_read_again(w, b):
+    found = run(svc.find(U, {"goal": GOAL}, Events()))["find"]
+    b.facts["Dr. Sam Ortiz"] = {"status": "not_found", "out_of_reach": True, "message": facts.OUT_OF_REACH}
+    out = run(svc.draft_batch(U, found["id"], batch_body(1), Events()))
+    assert (out["drafted"], out["refunded"], out["find"]["status"]) == (0, 1, "ready")
+    assert b.used("draft") == 0 and b.used("draft_back") == 0   # outright: Beaker picked them, not the student
+    assert run(svc.get_find(U, found["id"]))["find"]["default_picks"] == [0, 2, 3]
+    out = run(svc.draft_batch(U, found["id"], batch_body(1, 0), Events()))
+    assert (out["drafted"], out["refunded"]) == (1, 1) and b.used("draft") == 1
+    assert out["find"]["cards"]["1"]["message"].startswith(facts.OUT_OF_REACH)
+    assert [c["name"] for c in b.calls["research_candidate"]] == ["Dr. Sam Ortiz", "Dr. Maria Lee"]
+
+
+def test_flags_are_saved_when_a_batch_settles(w, b):
+    found = run(svc.find(U, {"goal": GOAL}, Events()))["find"]
+    two_facts = {"facts": FOUND["facts"] * 2}
+    b.facts["Dr. Maria Lee"] = {**found_for(PEOPLE[0], "person"), **two_facts}
+    b.facts["Dr. Sam Ortiz"] = {**found_for(PEOPLE[1], "person"), "verified_email": None, "address_kind": None}
+    b.facts["Dr. Ana Ruiz"] = {**found_for(PEOPLE[2], "person"), **two_facts}
+    b.facts["Reef Trust"] = {**found_for(PEOPLE[3], "inbox"), **two_facts}
+    other = "\n\n".join(["Dear team,", "Your seagrass surveys in the bay caught my eye because my school club counts "
+                         "birds at the same marsh every other Saturday and keeps the tallies.", "Thanks,\nAda"])
+    usual = ["Check the spelling of their name", "Confirm you are a junior"]
+
+    async def draft(**kw):
+        name = kw["research"]["person"]["name"]
+        if name == "Reef Trust":
+            return {**DRAFT, "body": other, "facts_to_verify": usual}
+        return {**copy.deepcopy(DRAFT), "facts_to_verify": usual, **({"claims": []} if name == "Dr. Ana Ruiz" else {})}
+    b.write_draft = draft
+    final = run(svc.draft_batch(U, found["id"], batch_body(0, 1, 2, (3, "inbox")), Events()))
+    flags = {i: [f["kind"] for f in c["flags"]] for i, c in final["find"]["cards"].items()}
+    # Every draft comes with things to check (the prompt asks for them), so those are no flag. One fact
+    # behind it is (Ortiz), and so is an email with nothing tied to a source (Ruiz).
+    assert flags == {"0": ["shared_phrase"], "1": ["no_address", "weak_source", "shared_phrase"],
+                     "2": ["weak_source", "shared_phrase"], "3": ["team_inbox"]}
+    assert all(f["reason"] and "\u2014" not in f["reason"] for c in final["find"]["cards"].values() for f in c["flags"])
+    # An address the student adds clears its flag at once.
+    card = b.card(final["find"]["cards"]["1"]["contact_id"])
+    card["email"] = "ortiz@mote.org"
+    assert [f["kind"] for f in svc.contact_payload(card)["flags"]] == ["weak_source", "shared_phrase"]
+
+
+def test_flags_that_cannot_be_worked_out_never_fail_the_batch(w, b, monkeypatch):
+    found = run(svc.find(U, {"goal": GOAL}, Events()))["find"]
+
+    def broken(*_a, **_k):
+        raise RuntimeError("no")
+    monkeypatch.setattr(match, "shared_flags", broken)
+    out = run(svc.draft_batch(U, found["id"], batch_body(0, 1), Events()))
+    assert (out["drafted"], out["find"]["status"]) == (2, "done")
+
+
+def test_a_long_batch_keeps_its_find_fresh_so_no_other_process_settles_it(w, b, monkeypatch):
+    monkeypatch.setattr(svc, "BEAT_EVERY", 0.01)
+    found = run(svc.find(U, {"goal": GOAL}, Events()))["find"]
+    b.slow["Dr. Maria Lee"] = 0.15
+
+    async def scenario():
+        task = asyncio.create_task(svc.draft_batch(U, found["id"], batch_body(0), Events()))
+        await REAL_SLEEP(0.03)
+        b.now = NOW + timedelta(minutes=14)                  # the batch has run for 14 minutes
+        await REAL_SLEEP(0.05)
+        svc._WORKING.clear()                                 # as another process sees it: not its own batch
+        svc._sweep_finds(U)
+        assert b.used("draft") == 1                          # not given back while it is still being written
+        return await task
+    assert run(scenario())["drafted"] == 1
+    assert b.used("draft") == 1
+
+
+def test_a_famous_person_is_said_once_and_the_student_decides(w, b):
+    b.reach = "out_of_reach"
+    final = run(svc.draft(U, person_body(student_note="I log water quality"), Events()))
+    assert final == {"type": "reach", "try_id": final["try_id"], "name": "Dr. Maria Lee",
+                     "message": svc.VERY_WELL_KNOWN.format(name="Dr. Maria Lee")}
+    assert b.used("draft") == 1 and not b.calls["write_draft"]
+    card = w.db.t["outreach_contacts"][0]
+    assert (card["stage"], card["reach"], card["body"]) == ("to_contact", "out_of_reach", "")
+    open_try = run(svc.status(U, None))["open_try"]
+    assert open_try["reach"] is True and open_try["pending_question"] == final["message"]
+
+    err = refused(svc.draft(U, {"try_id": final["try_id"], "answer": "yes"}, Events()))
+    assert (err.status, err.code) == (422, "go_ahead_needed")
+    drafted = run(svc.draft(U, {"try_id": final["try_id"], "go_ahead": True, "answer": "ignored"}, Events()))
+    assert drafted["type"] == "draft" and drafted["contact"]["id"] == card["id"]
+    assert b.calls["write_draft"][0]["student_note"] == "I log water quality"       # nothing added to it
+    assert b.used("draft") == 1 and len(b.calls["research_person"]) == 1
+    assert b.card(card["id"])["reach"] == "out_of_reach"
+
+
+def test_letting_a_famous_person_go_gives_the_draft_back_with_the_card(w, b):
+    b.reach = "out_of_reach"
+    tid = run(svc.draft(U, person_body(), Events()))["try_id"]
+    final = run(svc.draft(U, {"try_id": tid, "go_ahead": False}, Events()))
+    assert final == {"type": "closed", "try_id": tid, "refunded": True,
+                     "message": svc.LET_GO + svc.GAVE_BACK["draft"]}
+    assert b.used("draft") == 0 and w.db.t["outreach_contacts"] == []
+    assert refused(svc.draft(U, {"try_id": tid, "go_ahead": True}, Events())).code == "try_closed"
+    assert b.used("draft") == 0
+
+
+@pytest.mark.parametrize("word", [None, "senior", "nonsense", RuntimeError("down")])
+def test_only_out_of_reach_holds_up_a_named_person(w, b, word):
+    b.reach = word
+    assert run(svc.draft(U, person_body(), Events()))["type"] == "draft"
+
+
+def test_a_go_ahead_with_the_name_skips_the_question(w, b):
+    b.reach = "out_of_reach"
+    assert run(svc.draft(U, person_body(go_ahead=True), Events()))["type"] == "draft"
+
+
+def test_the_chat_hand_off_treats_reach_like_a_question():
+    from app.nodes.chat import handoff
+    told, event = handoff._summary({"type": "reach", "try_id": "t", "name": "Dr. Star", "message": "Well known."}, {})
+    assert told["outcome"] == event["outcome"] == "question" and told["success"] is True
+    assert event["question"] == "Well known." and event["link"] == handoff.NEW
+
+
+def sent_cards(w, n, **over) -> list[str]:
+    """n cards whose first email went out through Gmail eight days ago."""
+    then = (NOW - timedelta(days=8)).isoformat()
+    ids = []
+    for i in range(n):
+        card = w.db.from_("outreach_contacts").insert({
+            "user_id": U, "name": f"Dr. Sent {i}", "stage": "sent", "email": f"s{i}@usf.edu", "subject": SUBJECT,
+            "body": BODY, "research": copy.deepcopy(FOUND), "sent_at": then, "last_sent_at": then,
+            "gmail_thread_id": f"t{i}", "message_id_header": f"<s{i}@mail.gmail.com>", **over}).execute().data[0]
+        w.db.from_("outreach_sends").insert({
+            "user_id": U, "contact_id": card["id"], "to_email": f"s{i}@usf.edu", "to_key": f"s{i}@usf.edu",
+            "from_email": "ada@gmail.com", "kind": "first", "status": "sent", "sent_at": then}).execute()
+        ids.append(card["id"])
+    return ids
+
+
+def test_due_follow_ups_are_the_ones_beaker_can_send_now(w, b):
+    ids = sent_cards(w, 9)
+    cards = [b.card(i) for i in ids]
+    cards[1]["stage"] = "heard_back"
+    cards[2]["last_sent_at"] = (NOW - timedelta(days=6)).isoformat()
+    cards[3]["follow_ups_sent"] = 2
+    cards[4].update(sent_at=None, manual_sent_at=cards[4]["last_sent_at"])
+    cards[5]["gmail_thread_id"] = None
+    cards[6]["message_id_header"] = None
+    w.db.from_("outreach_queue").insert({
+        "batch_id": "b", "user_id": U, "contact_id": ids[7], "kind": "followup", "from_email": "ada@gmail.com",
+        "to_email": "x@usf.edu", "body": "x", "send_after": NOW.isoformat()}).execute()
+    assert {c["id"] for c in svc.due_followups(U, NY)} == {ids[0], ids[8]}
+    assert svc.due_followups(V, NY) == []
+    out = run(svc.status(U, NY))
+    assert out["followups_due"] == 2
+    assert {c["id"]: c["queue"] for c in out["contacts"]}[ids[7]]["status"] == "queued"
+
+
+def test_the_whole_lists_follow_ups_are_drafted_and_one_failure_stops_nothing(w, b):
+    ids = sent_cards(w, 6)
+    b.card(ids[0])["followup_body"] = "Already written."
+    b.card(ids[1])["followup_drafts_used"] = 3
+    b.followups = [DraftFailed(writer.COULD_NOT_FOLLOW_UP), RuntimeError("down")]
+    events = Events()
+    final = run(svc.draft_followups(U, events, NY))
+    assert final["type"] == "followups" and final["failed"] == 3
+    assert {c["id"] for c in final["contacts"]} == set(ids)             # the whole list, for the page
+    assert sum(bool(c["followup_body"]) for c in final["contacts"]) == 3
+    said = {e["contact_id"]: (e["status"], e["message"]) for e in events.items if e["type"] == "card"}
+    assert set(said) == set(ids[1:]) and said[ids[1]][0] == "failed" and "3 follow-up drafts" in said[ids[1]][1]
+    assert sorted(s for s, _ in said.values()) == ["drafted"] * 2 + ["failed"] * 3
+    # A failed one costs no nudge here; the card's own use stays counted instead (the next test).
+    assert b.used("nudge") == 2 and b.used("write") == 0
+    assert sorted(b.card(i)["followup_drafts_used"] for i in ids[2:]) == [1, 1, 1, 1]
+    assert b.card(ids[0])["followup_body"] == "Already written."
+    assert all("research" not in c for c in final["contacts"])
+    json.dumps(final)
+
+
+def test_opening_the_follow_up_list_while_the_model_is_down_costs_no_nudges_and_stops(w, b):
+    ids = sent_cards(w, 3)
+    b.followups = [DraftFailed(writer.COULD_NOT_FOLLOW_UP) if n % 2 else RuntimeError("down") for n in range(40)]
+    for opened in range(1, 6):                                          # the page asks each time it loads
+        final = run(svc.draft_followups(U, Events(), NY))
+        assert final["failed"] == 3 and b.used("nudge") == 0
+        assert {b.card(i)["followup_drafts_used"] for i in ids} == {min(opened, 3)}
+    assert len(b.calls["write_followup"]) == 9                          # three tries a card, then none
+
+
+def test_running_out_of_nudges_fails_those_cards_only(w, b):
+    sent_cards(w, 3)
+    b.spend_all(kind="nudge", n=199)
+    final = run(svc.draft_followups(U, Events(), NY))
+    assert final["failed"] == 2 and b.used("nudge") == 200
+    assert sum(bool(c["followup_body"]) for c in final["contacts"]) == 1
+
+
+def test_follow_ups_past_the_deadline_are_not_started(w, b, monkeypatch):
+    sent_cards(w, 3)
+    monkeypatch.setattr(svc, "FOLLOWUPS_DEADLINE", -1.0)
+    final = run(svc.draft_followups(U, Events(), NY))
+    assert final["failed"] == 3 and b.used("nudge") == 0 and not b.calls["write_followup"]
+
+
+def test_the_follow_ups_route_streams_a_card_each_then_the_list(w, b, client):
+    ids = sent_cards(w, 2)
+    got = frames(client.post("/agents/outreach/followups/draft", headers={"X-Timezone": NY}).text)
+    assert got[-1] == "[DONE]" and got[-2]["type"] == "followups" and got[-2]["failed"] == 0
+    assert {e["contact_id"] for e in got[:-2]} == set(ids) and {e["status"] for e in got[:-2]} == {"drafted"}

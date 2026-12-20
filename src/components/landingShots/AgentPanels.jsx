@@ -20,7 +20,7 @@ const EASE = "cubic-bezier(.33,0,.2,1)";   // gentle in, long soft settle
 const AGENTS = [
   {
     id: "beaker", name: "Beaker", role: "Outreach pelican", scene: BEACH_SCENE, ink: "#ffffff",
-    says: "I find the right professors and professionals for you to reach, read up on each one, and draft a short email where every fact links to its source. You read it, change it, and send it yourself.",
+    says: "I find professors and professionals who are within reach for you, up to 60 at a time, and draft each one a short email where every fact links to its source. You skim the list, change what you like, and press Send all.",
   },
   {
     id: "talon", name: "Talon", role: "Opportunity hawk", scene: RIDGE_SCENE, ink: "#ffffff",

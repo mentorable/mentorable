@@ -14,7 +14,7 @@ const mocks = (n) => `${n === 1 ? "mock" : "mocks"}`;
 
 /** Beaker, the outreach pelican. Every line the outreach screens show. */
 export const BEAKER_LINES = {
-  hubTagline: "I'm your cold emailing tool. Most research spots, internships and mentors for high schoolers are never posted, so a short email to the right person is often the way in. Give me a goal and I find real people to write to, read up on each one, and help you write to the ones you pick.",
+  hubTagline: "I'm your cold emailing tool. Most research spots, internships and mentors for high schoolers are never posted, so a short email to the right person is often the way in. Give me a goal and I find up to 60 real people within reach for you, read up on each one, and draft the emails. You skim one list and press Send all.",
 
   boardHello: "Welcome to the mail room. Cold emails are how students land research spots and mentors that are never posted. Everyone you're writing to lives here.",
   boardEmpty: "Nothing in my pouch yet. A cold email is a short note to someone you haven't met, asking for one small thing, like advice or a spot in their lab. Give me a goal and I'll find people to write to, or name someone you have in mind.",
@@ -22,9 +22,18 @@ export const BEAKER_LINES = {
 
   who: "Who should your cold emails go to? Give me a goal and I'll find people to choose from, or name someone you have in mind.",
   shortlist: "I found a few people who fit. Pick the one you'd most like to hear from.",
-  pick: "Here's who I found, each with the page I found them on. Tick everyone you'd like to write to, and I'll draft each email.",
+  pick: "Here's who I found, each with the page I found them on. Untick anyone you'd rather not write to, and I'll draft the rest.",
   details: "A few quick choices so the email says what you mean, in a voice that sounds like you.",
   drafting: "Writing your emails now. Each one shows up here the moment it's ready, so you can start reading.",
+
+  listWriting: "I'm still writing. Each email lands here as soon as it's ready, so you can start reading now.",
+  listEmpty: "Nothing is left to send on this list.",
+  followList: "No reply yet from these people, and that's normal. Tell me who did write back, and I'll nudge the rest in the same thread.",
+  followListEmpty: "No follow-ups are due right now. I'll tell you on your board when one is fair.",
+  /** After Send all, on the board. */
+  queued: (n) => (n === 1
+    ? "Your email is in the pouch. It goes out in a minute or so, even if you close this page."
+    : `${n} emails are in the pouch. I send about one a minute, even if you close this page.`),
   researching: [
     "Flying over to their corner of the internet.",
     "Reading about their recent work.",
@@ -42,7 +51,7 @@ export const BEAKER_LINES = {
   sentNext: "Sent! Your letter is on its way. Bringing up the next one.",
   allSent: "All sent! Every letter in this batch is on its way. Replies often take a week or two, and that's normal.",
 
-  gmailPitch: "Connect Gmail and I'll send emails for you, only when you press Send. I can't read your inbox.",
+  gmailPitch: "Connect Gmail and I'll send emails for you, only when you press Send or Send all. I can't read your inbox.",
   safety: "A few ground rules. Use your school email or one your family approves. Tell a parent or teacher who you're writing to. Meet only in public or on campus. Never share your phone number or home address.",
 
   followupCountdown: (n) => (n > 0
@@ -50,7 +59,7 @@ export const BEAKER_LINES = {
     : "No reply yet? That's normal. You can send one short follow-up now."),
   followupReady: "It's been a while, and a gentle nudge is fair. I can draft a short follow-up in the same thread.",
 
-  /** "2 searches left, 10 emails left to send". `todayOnly`: the day's cap is
+  /** "2 searches left, 50 emails left to send today". `todayOnly`: the day's cap is
    *  the tighter one, so the count is for today. */
   budgetLeft: (finds, sends, todayOnly = false) =>
     `${finds} ${finds === 1 ? "search" : "searches"} left, ${sends} ${sends === 1 ? "email" : "emails"} left to send${todayOnly ? " today" : ""}`,

@@ -33,9 +33,13 @@ const list = (names) => (Array.isArray(names) ? names.filter((n) => typeof n ===
 /** A find from chat: the people Beaker found, and the way to the pick. */
 function findCopy(o) {
   const people = list(o.people);
+  // The names are only the first few of the list; `count` is how many it holds.
+  const n = Number.isInteger(o.count) ? Math.max(o.count, people.length) : people.length;
+  const rest = n - people.length;
   return {
-    title: `Beaker found ${people.length ? count(people.length, "person", "people") : "people"} for you`,
-    detail: people.length ? people.join(", ") : "Tick the ones you'd like to write to, and Beaker drafts them all.",
+    title: `Beaker found ${n ? count(n, "person", "people") : "people"} for you`,
+    detail: people.length ? `${people.join(", ")}${rest > 0 ? `, and ${rest} more` : ""}`
+      : "Keep the ones you'd like to write to, and Beaker drafts them all.",
     action: "Pick who to write to",
   };
 }
@@ -58,6 +62,12 @@ const COPY = {
       title: "Beaker has one question before it writes",
       detail: o.question || "Answer it on the Agents page and Beaker will finish the draft.",
       action: "Answer Beaker",
+    }),
+    // The person named is very well known: write anyway, or look for others.
+    reach: (o) => ({
+      title: o.name ? `${o.name} may be hard to reach` : "This person may be hard to reach",
+      detail: o.message || o.question || "Beaker can look for people doing similar work who are easier to reach.",
+      action: "Choose what to do",
     }),
   },
   finder: {

@@ -35,6 +35,7 @@ from app.models import (
     OUTREACH_REWRITE_MODEL,
 )
 from app.nodes.agents.outreach import prompts
+from app.nodes.agents.outreach.match import LEAD, OTHER, ROLES
 from app.nodes.agents.outreach.research import Emit, progress_line
 from app.nodes.agents.outreach.voices import (
     DEFAULT_LENGTH, DEFAULT_VOICE, FOLLOWUP_MAX_WORDS, LENGTHS, MAX_WORDS, VOICES, valid_length, valid_purpose,
@@ -514,15 +515,22 @@ async def _send(system: list[dict], prompt: str, *, fallback: bool) -> Optional[
 
 
 async def write_batch_draft(*, research: dict, record_text: str, student_name: str, grade: str, purpose: str,
-                            voice: str, length: str, student_note: str, emit: Optional[Emit] = None) -> dict:
+                            voice: str, length: str, student_note: str, emit: Optional[Emit] = None,
+                            role: str = LEAD, variant: int = 0) -> dict:
     """The first email in one pass: {"subject", "body", "claims",
     "facts_to_verify"}, as write_draft returns it, never a question. One
     structured call; one repair call, told what was wrong, only when a check
     fails. Raises DraftFailed.
 
+    role (match.role_of) fits the ask to the recipient: a postdoc is asked
+    about the work and who to ask, never to host the student. variant (the
+    pick's place in the batch) picks one of prompts.VARIANTS, so the emails of
+    one batch do not all open the same way.
+
     The shared system blocks (batch_system) come first and are cached; the
-    recipient's research follows in the message, so drafts in one batch share
-    a cached prefix. Progress goes to `emit` on the one line "draft"."""
+    recipient's research, their ask and the variant follow in the message, so
+    every draft in one batch shares a byte-identical cached prefix. Progress
+    goes to `emit` on the one line "draft"."""
     if not valid_purpose(purpose):
         raise DraftFailed("Pick what you would like from this person first.")
     voice = voice if valid_voice(voice) else DEFAULT_VOICE
@@ -531,7 +539,9 @@ async def write_batch_draft(*, research: dict, record_text: str, student_name: s
     allowed = research_urls(research)
     system = batch_system(record_text=record_text, first=first, grade=grade, purpose=purpose, voice=voice,
                           length=length, student_note=clean_text(student_note, 300))
-    prompt = prompts.batch_recipient_prompt(research)
+    prompt = prompts.batch_recipient_prompt(
+        research, role=role if role in ROLES else OTHER, purpose=purpose,
+        variant=variant if isinstance(variant, int) and not isinstance(variant, bool) else 0)
     what = f"Writing a {LENGTHS[length]['label'].lower()} email in a {VOICES[voice]['label'].lower()} voice"
     await progress_line(emit, "draft", what, "active")
 

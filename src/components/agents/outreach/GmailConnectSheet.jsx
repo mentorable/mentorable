@@ -87,7 +87,7 @@ export default function GmailConnectSheet({
           <ul style={{ listStyle: "disc", margin: "14px 0 0", padding: "0 0 0 1.25rem", fontFamily: SANS, fontSize: "0.98rem", color: TEXT_MID,
             lineHeight: 1.55, display: "flex", flexDirection: "column", gap: 4 }}>
             <li>Mentorable only asks Google for permission to send. It can't read, search or delete your email.</li>
-            <li>Nothing goes out until you read the email and press Send.</li>
+            <li>Nothing goes out until you press Send or Send all, and the last step always names the address it goes from.</li>
             <li>You can disconnect any time in Profile.</li>
           </ul>
           {/* Google's consent screen lists the send permission as its own

@@ -1,8 +1,10 @@
 """
 Beaker's service: the database, the unit accounting, and the order of checks
-around every model call and every send. discover.py, facts.py, research.py
-and draft.py make the model calls and know nothing of the database; google.py
-talks to Gmail; usage.py keeps the budgets. The endpoints in
+around every model call and every send. discover.py, facts.py, reach.py,
+research.py and draft.py make the model calls and know nothing of the
+database; match.py holds the rules for who is within the student's reach;
+google.py talks to Gmail; usage.py keeps the budgets; queue.py owns the emails
+approved with "Send all" and sends them through send() here. The endpoints in
 app/routers/agents.py only translate HTTP and SSE.
 
 Every query filters on user_id as well as the row id: the backend runs as the
@@ -13,13 +15,14 @@ Nothing here logs a name, an address, a goal or an email's words: counts, ids
 and error types only.
 
 The units (registry.py): a find is one search pass for a goal, a draft is one
-person researched and written to, a write is a rewrite or a follow-up draft,
-and a send is one email through Gmail (send per UTC day, send_total for first
-emails over the whole demo). Every unit is taken before the paid work it pays
-for, so two clicks cannot share one, and given back at most once, only when
-that work failed.
+person researched and written to, a write is a rewrite, a nudge is a follow-up
+draft, and a send is one email through Gmail (send per UTC day, send_total for
+first emails over the whole demo). Every unit is taken before the paid work it
+pays for, so two clicks cannot share one, and given back at most once, only
+when that work failed.
 
-A find (outreach_finds) turns a goal into 10 to 15 real people:
+A find (outreach_finds) turns a goal, what the student would ask for and their
+age band into up to 60 real people within their reach (discover.py, match.py):
   searching  spent; discover.py is running
   ready      the candidates are saved and wait for the student's picks
   drafting   a batch is running (or one died with picks still to draft)
@@ -39,17 +42,25 @@ lands is a card on the board at once; each one that fails gives its draft
 back. Past BATCH_DEADLINE, or when the stream's task is cancelled, the picks
 still running are stopped, any card already being saved is waited for, and
 every pick without a card gives its draft back. One batch at a time per find
-(a lock on the find), so a double click cannot draft the same picks twice.
+(a lock on the find), so a double click cannot draft the same picks twice. At
+most match.PER_DEPARTMENT people of one department are written to from a find.
+Someone whose own page shows they are out of reach is left out and their draft
+goes back outright; the find remembers it, so they are never researched again.
+A batch may run longer than STUCK_AFTER, so it touches its find every
+BEAT_EVERY: the sweep settles only one nobody is running. When it settles, each
+unsent draft gets its flags: what to look at before sending.
 
 A try (outreach_tries) is one named person, start to finish, and costs one
 draft. It is spent before any paid work.
   open      spent, and waiting on the student: a pick from the look-alikes,
-            or (from before pass 1) an answer to Beaker's one question
+            a go-ahead for someone very well known, or (from before pass 1) an
+            answer to Beaker's one question
   drafted   the draft was delivered on a card; never refunded after this
   refunded  the research failed, the person could not be found, the draft
             could not be written, the run passed its deadline, or the try was
             left where nobody could finish it, and the draft went back
-Picking from the look-alikes costs nothing more. Every run has an overall
+Picking from the look-alikes costs nothing more, and neither does the
+go-ahead: the research is already on a card, waiting. Every run has an overall
 deadline (RUN_DEADLINE); one that passes it ends with a "timed_out" error and
 the draft given back. A try nobody can finish is closed and given back when
 the status call or the student's next start sees it: one with nothing to pick
@@ -58,13 +69,17 @@ open try once it is OPEN_FOR old. Closing is conditional on the row still
 being open, so a try is given back at most once, and "given back" is only
 said when the refund really went through.
 
-Rewrites and follow-up drafts take a "write" from the student's budget before
-the model is called and do not give it back when the model fails (registry.py).
-Their result is only saved on a card nobody has sent or rewritten meanwhile.
+Rewrites take a "write", and follow-up drafts a "nudge", from the student's
+budget before the model is called and do not give it back when the model fails
+(registry.py), except a follow-up of the whole list, which the page asks for by
+itself: there the nudge goes back and the card's own use stays counted. Their result is only saved on a card nobody has sent or
+rewritten meanwhile, and a card waiting in the send queue takes neither.
 
 A send runs its checks in the contract's order: Gmail, content, address, one
 first email per address (or the follow-up rules), then the caps: the lifetime
-cap on first emails, then the daily cap. The daily cap is counted per UTC
+cap on first emails, then the daily cap. The checks before the caps
+(_email_of, _allowed_to_send) are the ones "Send all" runs too, on every card
+before it queues any. The daily cap is counted per UTC
 day, for the student and for the Gmail address it goes out from (a second
 Mentorable account on the same Gmail does not start it over), and the
 one-first-email rule holds per student and per Gmail address on the
@@ -86,7 +101,6 @@ import json
 import logging
 import re
 import uuid
-from collections import Counter
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
@@ -96,8 +110,10 @@ from app.db.supabase import get_supabase
 from app.nodes.agents import screen
 from app.nodes.agents import google, usage
 from app.nodes.agents.google import GoogleError
-from app.nodes.agents.outreach import discover, facts
+from app.nodes.agents.outreach import discover, facts, match, reach
 from app.nodes.agents.outreach import draft as writer
+# queue.py imports this module too, so neither uses the other while importing.
+from app.nodes.agents.outreach import queue as outbox
 from app.nodes.agents.names import research_record
 from app.nodes.agents.outreach import research, voices
 from app.nodes.agents.outreach.draft import DraftFailed
@@ -112,7 +128,10 @@ AGENT = "outreach"
 REWRITES_PER_CARD = 3
 FOLLOWUP_DRAFTS_PER_CARD = 3
 FOLLOWUPS_PER_CARD = 2
-FOLLOWUP_AFTER_DAYS = 10
+FOLLOWUP_AFTER_DAYS = 7
+FOLLOWUP_PARALLEL = 4          # follow-ups drafted at once for the whole list
+FOLLOWUP_BATCH_MAX = 50        # and at most this many in one go
+FOLLOWUPS_DEADLINE = 240.0     # none is started after this; the ones running finish
 
 GOAL_MIN, GOAL_MAX = 8, 300     # one limit everywhere, chat included
 NOTE_MAX = 300
@@ -126,18 +145,23 @@ MAX_SUBJECT_CHARS = 200        # outreach_contacts.subject
 # PICK_MAX of them, DRAFT_PARALLEL at a time.
 FIND_MIN, FIND_MAX = discover.FIND_MIN, discover.FIND_MAX
 FIND_KEEP_MIN = discover.FIND_KEEP_MIN
-PICK_MAX = 10
-DRAFT_PARALLEL = 4
-CANDIDATES_BYTES = 55000       # under outreach_finds.candidates' 60000 cap
+PICK_MAX = 50
+DRAFT_PARALLEL = 6
+CANDIDATES_BYTES = 110000      # under outreach_finds.candidates' 120000 cap
+PROGRAMS_BYTES = 7600          # and programs' 8000
+DEPTH_ITEMS_MAX, DEPTH_ITEMS_BYTES = 8, 1900    # and depth_items' 8 and 2000
 
 # How long a run may take in all (research, draft and every check), and when an
 # open try or a searching find counts as one nobody will finish.
 RUN_DEADLINE = 150.0           # one named person
 FIND_DEADLINE = discover.FIND_DEADLINE   # discover.py, from the queries to the cleaned list
-BATCH_DEADLINE = 240.0         # every pick of one batch, researched and drafted
+BATCH_DEADLINE = 900.0         # every pick of one batch, researched and drafted
+BEAT_EVERY = 60.0              # how often a running batch touches its find, well inside STUCK_AFTER
 CACHE_WAIT = 30.0              # the longest a pick waits for the first pick's cached prompt
 STUCK_AFTER = timedelta(minutes=5)   # nothing to pick or answer: the run died
 OPEN_FOR = timedelta(hours=1)        # anything still open this long
+
+AGE_BANDS = ("under_16", "16_17", "18_plus")
 
 # Personal mailboxes. A first email goes to one of these only when the research
 # found that exact address on a page the search itself returned: a student
@@ -173,11 +197,11 @@ GMAIL_DOMAINS = frozenset({"gmail.com", "googlemail.com"})
 
 # ── Copy (plain, no em dashes: the student reads every one) ───────────────────
 
-NO_FINDS = ("You have used both of your searches. Your board still works: add people by hand, or write to someone "
+NO_FINDS = ("You have used all your searches. Your board still works: add people by hand, or write to someone "
             "you have in mind.")
 NO_DRAFTS = "You have used all the drafts this demo allows."
-NO_WRITES = ("You have used all the rewrites and follow-up drafts this demo allows. "
-             "You can still edit the email yourself.")
+NO_WRITES = "You have used all the rewrites this demo allows. You can still edit the email yourself."
+NO_NUDGES = "You have used all the follow-up drafts this demo allows. You can still write one yourself."
 SEND_TOTAL_SPENT = "That's the {limit} emails this demo allows."
 SEND_DAY_SPENT = "That's {limit} today. Send the rest tomorrow."
 BUDGET_UNAVAILABLE = "Beaker couldn't check your limits just now. Try again in a minute."
@@ -197,6 +221,22 @@ ALREADY_EMAILED_PICK = "You have already emailed this address. Beaker sends one 
 SAME_ADDRESS_PICK = "Another pick in this batch has the same address, so Beaker wrote to it once."
 GAVE_BACK = {"draft": " Your draft was given back.", "find": " Your search was given back."}
 SERVER_ERROR = "Something went wrong. Try again."
+TOO_MANY_IN_DEPARTMENT = (f"Beaker writes to at most {match.PER_DEPARTMENT} people in one department. "
+                          "Untick one and try again.")
+QUEUED = "This email is already waiting to be sent. Cancel it on the board first."
+FROM_CHANGED = "Your connected Gmail changed. Check the address and press Send all again."
+NO_ADDRESS = "There is no email address on this one yet."
+VERY_WELL_KNOWN = ("{name} is very well known, so a reply to a high school student is unlikely. Beaker can look for "
+                   "people doing similar work who are easier to reach.")
+GO_AHEAD_FIRST = "Tell Beaker whether to write to them anyway."
+LET_GO = "Beaker left this one out."
+FLAG_REASONS = {
+    "no_address": "Beaker found no address it could check for this one.",
+    "team_inbox": "This goes to a shared inbox, so it may take longer to reach the right person.",
+    "one_fact": "Beaker could check only one fact about them.",
+    "no_claims": "Beaker could not tie what this one says about them to a page it read. Read it before it goes.",
+    "shared_phrase": "Much of this one reads the same as another email on your list.",
+}
 
 
 class AgentError(Exception):
@@ -397,10 +437,38 @@ def _batch_key(find_id: str) -> str:
 HIDDEN_COLUMNS = ("user_id", "research")
 
 
-def contact_payload(row: dict, tz_name: Optional[str] = None) -> dict:
+def _next_followup_on(row: dict, tz_name: Optional[str]) -> Optional[date]:
+    """The first day a follow-up may go, or None: nothing sent, or both sent."""
+    last = _last_sent(row)
+    if not last or _int(row.get("follow_ups_sent")) >= FOLLOWUPS_PER_CARD:
+        return None
+    return _local_date(last, tz_name) + timedelta(days=FOLLOWUP_AFTER_DAYS)
+
+
+def _live_flags(row: dict) -> list[dict]:
+    """The card's flags that still hold: an address the student has added
+    since clears "no address"."""
+    flags = row.get("flags") if isinstance(row.get("flags"), list) else []
+    return [f for f in flags if isinstance(f, dict) and not (f.get("kind") == "no_address" and row.get("email"))]
+
+
+def _queue_note(row: dict, waiting: Optional[dict]) -> Optional[dict]:
+    """What the card says about the send queue, from its newest row there: one
+    still on its way, or one that failed and has not been sent since."""
+    if not waiting or waiting.get("status") not in (*outbox.LIVE, "failed"):
+        return None
+    if waiting["status"] == "failed":
+        sent, queued = _last_sent(row), _instant(waiting.get("created_at"))
+        if sent and queued and sent > queued:
+            return None
+    return {"status": waiting["status"], "send_after": waiting.get("send_after"), "message": waiting.get("message")}
+
+
+def contact_payload(row: dict, tz_name: Optional[str] = None, waiting: Optional[dict] = None) -> dict:
     """A card as the page sees it: every column except user_id and research,
     plus what is left of each per-card allowance. tz_name only sets the day
-    next_followup_on falls on (UTC when not given)."""
+    next_followup_on falls on (UTC when not given); waiting is the card's
+    newest row in the send queue."""
     row = row or {}
     out = {k: v for k, v in row.items() if k not in HIDDEN_COLUMNS}
     verified = _research_of(row).get("verified_email")
@@ -409,21 +477,26 @@ def contact_payload(row: dict, tz_name: Optional[str] = None) -> dict:
                                  and email.strip().lower() == verified.strip().lower())
     out["rewrites_left"] = max(0, REWRITES_PER_CARD - _int(row.get("rewrites_used")))
     out["followup_drafts_left"] = max(0, FOLLOWUP_DRAFTS_PER_CARD - _int(row.get("followup_drafts_used")))
-    followups_left = max(0, FOLLOWUPS_PER_CARD - _int(row.get("follow_ups_sent")))
-    out["followups_left"] = followups_left
-    last = _last_sent(row)
-    out["next_followup_on"] = (
-        (_local_date(last, tz_name) + timedelta(days=FOLLOWUP_AFTER_DAYS)).isoformat()
-        if last and followups_left > 0 else None
-    )
+    out["followups_left"] = max(0, FOLLOWUPS_PER_CARD - _int(row.get("follow_ups_sent")))
+    due = _next_followup_on(row, tz_name)
+    out["next_followup_on"] = due.isoformat() if due else None
+    out["flags"] = _live_flags(row)
+    out["queue"] = _queue_note(row, waiting)
     return out
 
 
-def _try_payload(row: dict) -> dict:
+def _awaits_go_ahead(try_row: dict, card: Optional[dict]) -> bool:
+    """Whether an open try waits on "write to them anyway?" (its card holds
+    the research on someone out of reach), not on an older question."""
+    return bool(try_row.get("pending_question") and (card or {}).get("reach") == match.OUT_OF_REACH)
+
+
+def _try_payload(row: dict, card: Optional[dict] = None) -> dict:
     return {
         "id": row["id"], "mode": row.get("mode"), "goal": row.get("goal") or "",
         "candidates": row.get("candidates") if isinstance(row.get("candidates"), list) else [],
         "pending_question": row.get("pending_question"), "contact_id": row.get("contact_id"),
+        "reach": _awaits_go_ahead(row, card),
     }
 
 
@@ -438,8 +511,13 @@ def _sent(row: dict) -> bool:
     return bool((row or {}).get("sent_at") or (row or {}).get("manual_sent_at"))
 
 
+def _list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
 def find_payload(row: dict, contacts: Optional[list] = None) -> dict:
-    """A find as the page sees it. cards, keyed by the candidate's index: one
+    """A find as the page sees it. default_picks are the people who start
+    ticked. cards, keyed by the candidate's index: one
     per card drafted from this find ("drafted" while it holds an email, with
     "sent" once it went out and "verified" while it has an address), and,
     only while a batch runs, the picks that failed in it ("failed", with the
@@ -454,16 +532,23 @@ def find_payload(row: dict, contacts: Optional[list] = None) -> dict:
         cards[str(index)] = {
             "contact_id": card["id"], "status": "drafted" if has_body else (card.get("stage") or "drafted"),
             "address_kind": card.get("address_kind"), "message": "", "sent": _sent(card),
-            "verified": bool(card.get("email")),
+            "verified": bool(card.get("email")), "flags": _live_flags(card),
         }
+    drafted = set(cards)
     for index, message in (_FAILURES.get(str(row.get("id"))) or {}).items():
         cards.setdefault(str(index), {"contact_id": None, "status": "failed", "address_kind": None,
-                                      "message": message, "sent": False, "verified": False})
-    candidates = row.get("candidates")
+                                      "message": message, "sent": False, "verified": False, "flags": []})
+    candidates = [c for c in _list(row.get("candidates")) if isinstance(c, dict)]
+    open_to = [c for c in candidates if str(c.get("index")) not in drafted and c.get("reach") != match.OUT_OF_REACH]
     return {
         "id": row.get("id"), "status": row.get("status"), "goal": row.get("goal") or "",
         "purpose_hint": row.get("purpose_hint"),
-        "candidates": [c for c in candidates if isinstance(c, dict)] if isinstance(candidates, list) else [],
+        # NULL or missing on a find from before v3.
+        "ask": row.get("ask"), "age_band": row.get("age_band"), "depth": row.get("depth"),
+        "depth_items": _list(row.get("depth_items")),
+        "programs": [p for p in _list(row.get("programs")) if isinstance(p, dict)],
+        "default_picks": match.default_picks(open_to, PICK_MAX),
+        "candidates": candidates,
         "cards": cards,
     }
 
@@ -511,7 +596,8 @@ async def status(user_id: str, tz_hint: Optional[str]) -> dict:
     """What the board and the flow need before anything is spent. Settles any
     try or find nobody can finish first, so what it shows is spendable.
     open_find is the newest find still waiting on picks or being drafted;
-    open_try the newest named-person try still open."""
+    open_try the newest named-person try still open; queue the emails on their
+    way (queue.py)."""
     def load() -> dict:
         tz = _resolve_tz(user_id, tz_hint)  # saved the first time, for the dates the page shows
         if user_id not in _WORKING:        # a run in progress owns its try or its find
@@ -523,12 +609,16 @@ async def status(user_id: str, tz_hint: Optional[str]) -> dict:
         )
         cards = (_sb().from_("outreach_contacts").select("*").eq("user_id", user_id).order("position")
                  .limit(500).execute().data or [])
+        queue_rows = outbox.rows_of(user_id)
+        waiting = outbox.newest_by_card(queue_rows)
+        tried = next((c for c in cards if latest and c.get("id") == latest.get("contact_id")), None)
         return {
             "finds_left": usage.left(user_id, AGENT, "find"),
             "drafts_left": usage.left(user_id, AGENT, "draft"),
             "sends_left_today": usage.left(user_id, AGENT, "send"),
             "sends_left_total": usage.left(user_id, AGENT, "send_total"),
             "writes_left": usage.left(user_id, AGENT, "write"),
+            "nudges_left": usage.left(user_id, AGENT, "nudge"),
             "limits": {
                 "rewrites_per_card": REWRITES_PER_CARD,
                 "followup_drafts_per_card": FOLLOWUP_DRAFTS_PER_CARD,
@@ -536,11 +626,14 @@ async def status(user_id: str, tz_hint: Optional[str]) -> dict:
                 "followup_after_days": FOLLOWUP_AFTER_DAYS,
                 "max_words": voices.MAX_WORDS,
                 "pick_max": PICK_MAX,
+                "per_department": match.PER_DEPARTMENT,
             },
             "gmail": _gmail_status(user_id),
             "open_find": _open_find(user_id),
-            "open_try": _try_payload(latest) if latest else None,
-            "contacts": [contact_payload(c, tz) for c in cards],
+            "open_try": _try_payload(latest, tried) if latest else None,
+            "followups_due": sum(_followup_due(c, waiting.get(c.get("id")), tz) for c in cards),
+            "queue": outbox.payload(queue_rows, {c.get("id"): c.get("name") for c in cards}),
+            "contacts": [contact_payload(c, tz, waiting.get(c.get("id"))) for c in cards],
         }
     return await asyncio.to_thread(load)
 
@@ -567,15 +660,16 @@ async def _spend_draft(user_id: str) -> None:
         raise AgentError(429, "NO_DRAFTS", NO_DRAFTS)
 
 
-async def _spend_write(user_id: str) -> None:
-    """A rewrite or a follow-up draft: one paid model call, never given back
-    when the model fails (see registry.py)."""
-    if not await _spend(user_id, "write"):
-        raise AgentError(409, "no_writes", NO_WRITES)
+async def _spend_call(user_id: str, kind: str) -> None:
+    """A rewrite ("write") or a follow-up draft ("nudge"): one paid model
+    call, not given back when the model fails (see registry.py, and followup
+    for the one exception)."""
+    if not await _spend(user_id, kind):
+        raise AgentError(409, "no_writes", NO_WRITES if kind == "write" else NO_NUDGES)
 
 
-def _refund_write(user_id: str) -> None:
-    usage.refund(user_id, AGENT, "write")
+def _refund_call(user_id: str, kind: str) -> None:
+    usage.refund(user_id, AGENT, kind)
 
 
 def _give_back_unit(user_id: str, kind: str) -> bool:
@@ -789,10 +883,30 @@ def _batch_choices(body: dict) -> dict:
     }
 
 
+def _ask(body: dict) -> str:
+    """What the student would ask for: their tap, else the one that goes with
+    the purpose the request names (the chat advisor sends only that)."""
+    ask = body.get("ask")
+    if isinstance(ask, str) and ask in voices.ASKS:
+        return ask
+    purpose = body.get("purpose")
+    return next((a for a in voices.ASKS if voices.purpose_of(a) == purpose), "call")
+
+
+def _age_band(body: dict, record: dict) -> str:
+    """The student's tap, else what their grade suggests."""
+    if body.get("age_band") in AGE_BANDS:
+        return body["age_band"]
+    grade = _int((record.get("profile") or {}).get("grade_level"))
+    return "under_16" if grade in (9, 10) else "16_17"
+
+
 def _picks(body: dict, candidates: list, drafted: set[int]) -> list[tuple[int, str]]:
     """The batch's picks as [(index, "person" | "inbox")], in the order the
     student ticked them: 1 to PICK_MAX distinct candidates of this find that
-    have no card yet. A pick without a choice takes Beaker's suggestion."""
+    have no card yet, at most match.PER_DEPARTMENT to a department counting
+    the ones already drafted. A pick without a choice takes Beaker's
+    suggestion."""
     raw = body.get("picks")
     if not isinstance(raw, list) or not 1 <= len(raw) <= PICK_MAX:
         raise AgentError(400, "bad_picks", BAD_PICKS)
@@ -811,6 +925,9 @@ def _picks(body: dict, candidates: list, drafted: set[int]) -> list[tuple[int, s
             raise AgentError(400, "bad_picks", BAD_PICKS)
         seen.add(index)
         out.append((index, choice))
+    people = [c for c in candidates if isinstance(c, dict)]
+    if seen & set(match.over_department(people, [*sorted(drafted), *(index for index, _ in out)])):
+        raise AgentError(400, "bad_picks", TOO_MANY_IN_DEPARTMENT)
     return out
 
 
@@ -855,8 +972,10 @@ async def _record(user_id: str, emit: Emit, find_id: Optional[str] = None) -> tu
     return record_text, record
 
 
-def _card_fields(found: dict, choice: dict, why: str) -> dict:
-    """The card's columns that come from the research and the student's picks."""
+def _card_fields(found: dict, choice: dict, why: str, seniority: Optional[str] = None) -> dict:
+    """The card's columns that come from the research and the student's picks.
+    seniority is how senior a named person is (a batch's research says so itself)."""
+    seniority = seniority or found.get("reach")
     person = found.get("person") if isinstance(found.get("person"), dict) else {}
     verified = found.get("verified_email")
     email = verified.strip().lower() if isinstance(verified, str) and google.valid_address(verified.strip()) else None
@@ -874,6 +993,8 @@ def _card_fields(found: dict, choice: dict, why: str) -> dict:
         "why": _clip(why, 600),
         "sources": found.get("sources") if isinstance(found.get("sources"), list) else [],
         "research": found,
+        "reach": seniority if seniority in (match.APPROACHABLE, match.SENIOR, match.OUT_OF_REACH) else None,
+        "unit": _clip(found.get("unit"), 160),
     }
 
 
@@ -991,7 +1112,8 @@ def _deliver(user_id: str, try_id: str, card: Optional[dict], new_card: dict, dr
 
 
 async def _write(user_id: str, try_row: dict, found: dict, choice: dict, *, why: str, record_text: str,
-                 record: dict, emit: Emit, answer: Optional[str] = None, card: Optional[dict] = None) -> dict:
+                 record: dict, emit: Emit, answer: Optional[str] = None, card: Optional[dict] = None,
+                 seniority: Optional[str] = None) -> dict:
     """Draft from research that checked out, in one structured call with the
     code checks and at most one repair (draft.write_batch_draft: no question,
     no second reader). The final event: a draft, or an error (refunded). The
@@ -1009,6 +1131,7 @@ async def _write(user_id: str, try_row: dict, found: dict, choice: dict, *, why:
             grade=str(profile.get("grade_level") or ""),
             purpose=choice["purpose"], voice=choice["voice"], length=choice["length"],
             student_note=note, emit=emit,
+            role=match.role_of((found.get("person") or {}).get("title") or ""),
         )
     except DraftFailed as exc:
         return await _give_back(user_id, try_id, "draft_failed", exc.message,
@@ -1023,7 +1146,7 @@ async def _write(user_id: str, try_row: dict, found: dict, choice: dict, *, why:
 
     written = _draft_fields(result)
     saved = await asyncio.to_thread(_deliver, user_id, try_id, card,
-                                    {**_card_fields(found, choice, why), **written}, written)
+                                    {**_card_fields(found, choice, why, seniority), **written}, written)
     if not saved:
         return await _give_back(user_id, try_id, "draft_failed", COULD_NOT_SAVE,
                                 drop_card=card["id"] if card else None)
@@ -1033,8 +1156,40 @@ async def _write(user_id: str, try_row: dict, found: dict, choice: dict, *, why:
     return {"type": "draft", "contact": contact_payload(saved, tz)}
 
 
+async def _seniority(found: dict) -> str:
+    """How senior a named person is, from the page Beaker read: the model's
+    word settled by the rules in match.py. Only out of reach changes anything
+    here: the student asked for this person, so they are told once and decide."""
+    person = found.get("person") if isinstance(found.get("person"), dict) else {}
+    checked = [f for f in _list(found.get("facts")) if isinstance(f, dict)]
+    try:
+        word = await reach.judge_reach(person, checked)
+    except Exception as exc:
+        logger.warning(f"[outreach] could not judge a named person's reach: {type(exc).__name__}")
+        word = None
+    return match.settle_reach(word, title=str(person.get("title") or ""),
+                              organization=str(person.get("organization") or ""),
+                              texts=[str(f.get("text") or "") for f in checked])
+
+
+async def _ask_first(user_id: str, try_row: dict, found: dict, choice: dict, why: str) -> dict:
+    """Someone very well known: the research waits on a to_contact card and the
+    try stays open until the student says to write anyway (no new charge) or
+    to let it go. The final "reach" event, or an error (given back)."""
+    try_id = try_row["id"]
+    fields = _card_fields(found, choice, why, match.OUT_OF_REACH)
+    message = VERY_WELL_KNOWN.format(name=_clip(fields["name"], 80))
+    card = await asyncio.to_thread(_insert_card, user_id, {**fields, "stage": "to_contact"})
+    if not card:
+        return await _give_back(user_id, try_id, "draft_failed", COULD_NOT_SAVE)
+    if not await asyncio.to_thread(_update_open_try, user_id, try_id,
+                                   {"pending_question": message, "contact_id": card["id"]}):
+        return await _give_back(user_id, try_id, "draft_failed", COULD_NOT_SAVE, drop_card=card["id"])
+    return {"type": "reach", "try_id": try_id, "name": fields["name"], "message": message}
+
+
 async def _research_and_draft(user_id: str, try_row: dict, target: dict, choice: dict, *, why: str,
-                              emit: Emit, may_be_ambiguous: bool) -> dict:
+                              emit: Emit, may_be_ambiguous: bool, go_ahead: bool = False) -> dict:
     try_id = try_row["id"]
     try:
         record_text, record = await _record(user_id, emit)
@@ -1060,17 +1215,29 @@ async def _research_and_draft(user_id: str, try_row: dict, target: dict, choice:
         message = found.get("message") if isinstance(found.get("message"), str) and found.get("reason") else None
         return await _give_back(user_id, try_id, "not_found", message or NOT_FOUND.format(name=target["name"]))
     await screen.notes(emit, "notes", found.get("facts"), title=f"What checked out about {target['name']}")
+    seniority = await _seniority(found)
+    if seniority == match.OUT_OF_REACH and not go_ahead:
+        return await _ask_first(user_id, try_row, found, choice, why)
     return await _write(user_id, try_row, found, choice, why=why, record_text=record_text, record=record,
-                        emit=emit)
+                        emit=emit, seniority=seniority)
 
 
 async def _answer(user_id: str, try_row: dict, body: dict, emit: Emit) -> dict:
-    """Beaker asked its one question (only tries from before pass 1 have one);
-    draft from the research saved on the card, with the student's answer. No
-    search, no charge."""
-    answer = body.get("answer")
-    answer = " ".join(answer.split())[:ANSWER_MAX] if isinstance(answer, str) else ""
+    """Beaker is waiting on the student: whether to write to someone very well
+    known (go_ahead), or the answer to its one question (only tries from
+    before pass 1 have one). Draft from the research saved on the card, with
+    the answer when there is one. No search, no charge."""
     card = await asyncio.to_thread(_card_row, user_id, try_row["contact_id"])
+    answer = None
+    if _awaits_go_ahead(try_row, card):
+        if body.get("go_ahead") is False:
+            closed = await _give_back(user_id, try_row["id"], "closed", "", drop_card=card["id"])
+            return {"type": "closed", "try_id": try_row["id"], "refunded": closed["refunded"],
+                    "message": LET_GO + (GAVE_BACK["draft"] if closed["refunded"] else "")}
+        if body.get("go_ahead") is not True:
+            raise AgentError(422, "go_ahead_needed", GO_AHEAD_FIRST)
+    elif isinstance(body.get("answer"), str):
+        answer = " ".join(body["answer"].split())[:ANSWER_MAX]
     found = _research_of(card)
     if not card or found.get("status") != "found":
         # The student deleted the card, and the research with it.
@@ -1089,13 +1256,13 @@ async def _answer(user_id: str, try_row: dict, body: dict, emit: Emit) -> dict:
         logger.error(f"[outreach] could not read the record for {user_id}: {type(exc).__name__}")
         return await _give_back(user_id, try_row["id"], "draft_failed", SERVER_ERROR, drop_card=card["id"])
     return await _write(user_id, try_row, found, choice, why=card.get("why") or "", record_text=record_text,
-                        record=record, emit=emit, answer=answer, card=card)
+                        record=record, emit=emit, answer=answer, card=card, seniority=card.get("reach"))
 
 
 async def draft(user_id: str, body: dict, emit: Emit) -> dict:
     """Research a named person and draft the email. A new person spends one
-    draft; a pick from the look-alikes, or an answer to a question Beaker
-    asked before pass 1, does not."""
+    draft; a pick from the look-alikes, the go-ahead for someone very well
+    known, or an answer to a question Beaker asked before pass 1, does not."""
     _require_enabled()
     body = body if isinstance(body, dict) else {}
     with _busy(user_id):
@@ -1106,7 +1273,8 @@ async def draft(user_id: str, body: dict, emit: Emit) -> dict:
             await _spend_draft(user_id)
             try_row = await _new_try(user_id, mode="person", goal="")
             return await _in_time(user_id, try_row["id"], _research_and_draft(
-                user_id, try_row, target, choice, why="", emit=emit, may_be_ambiguous=True))
+                user_id, try_row, target, choice, why="", emit=emit, may_be_ambiguous=True,
+                go_ahead=body.get("go_ahead") is True))
 
         try_row = await _open_try(user_id, body.get("try_id"))
         if try_row.get("pending_question"):
@@ -1131,10 +1299,11 @@ async def draft(user_id: str, body: dict, emit: Emit) -> dict:
         if not target["name"]:
             raise AgentError(422, "bad_candidate", "Pick one of the people on the list.")
         return await _in_time(user_id, try_row["id"], _research_and_draft(
-            user_id, try_row, target, choice, why=picked.get("why") or "", emit=emit, may_be_ambiguous=False))
+            user_id, try_row, target, choice, why=picked.get("why") or "", emit=emit, may_be_ambiguous=False,
+            go_ahead=body.get("go_ahead") is True))
 
 
-# ── Finds: a goal becomes 10 to 15 people ─────────────────────────────────────
+# ── Finds: a goal becomes up to 60 people ─────────────────────────────────────
 
 def _name_key(name) -> str:
     """research.py's key for a person's name (its words sorted, titles and
@@ -1157,13 +1326,13 @@ def _exclusions(user_id: str) -> dict:
     return {"names": names, "emails": _sent_keys(user_id)}
 
 
-async def _new_find(user_id: str, goal: str, hint: Optional[str]) -> dict:
+async def _new_find(user_id: str, goal: str, ask: str) -> dict:
     """The ledger row for a find just spent. If it cannot be written the find
     goes straight back: nothing was searched with it."""
     def insert():
         return _first(_sb().from_("outreach_finds").insert({
-            "user_id": user_id, "status": "searching", "goal": goal, "purpose_hint": hint, "candidates": [],
-            "updated_at": _iso_now(),
+            "user_id": user_id, "status": "searching", "goal": goal, "ask": ask,
+            "purpose_hint": voices.purpose_of(ask), "candidates": [], "updated_at": _iso_now(),
         }).execute().data or [])
     try:
         row = await asyncio.to_thread(insert)
@@ -1211,8 +1380,9 @@ async def _give_back_find(user_id: str, find_id: str, code: str, message: str) -
 def _settle_batch(user_id: str, row: dict) -> int:
     """Settle a find left drafting by a batch that is no longer running (the
     process stopped mid-batch): done when a card landed, else ready to pick
-    from again, and the draft of every pick the batch spent (outreach_finds
-    .picks, written with the "drafting" status) that has no card goes back.
+    from again, and the draft of every pick the batch still owed (outreach_finds
+    .picks, written with the "drafting" status and shortened as each pick
+    lands or gives its draft back) that has no card goes back.
     Only the call that moves the row out of "drafting" refunds, so the drafts
     never go back twice. Outright, not through the give-backs: a restart is
     not the student's to repeat. Raises when the cards cannot be read (the
@@ -1223,7 +1393,49 @@ def _settle_batch(user_id: str, row: dict) -> int:
     owed = [i for i in spent if isinstance(i, int) and not isinstance(i, bool) and i not in carded]
     if not _update_find(user_id, row["id"], {"status": "done" if cards else "ready", "picks": []}, ("drafting",)):
         return 0
+    _save_flags(user_id, str(row["id"]), cards)
     return _refund_drafts(user_id, len(owed)) if owed else 0
+
+
+def _flags_of(card: dict, alike: dict) -> list[dict]:
+    """What to look at on one draft before it goes: [{"kind", "reason"}].
+    facts_to_verify is no sign of a weak one: the prompt asks for two to five
+    things to check on every draft. One fact behind it, or not one phrase of
+    it tied to a source (draft.ground_claims), is."""
+    flags = []
+
+    def flag(kind: str, reason: str) -> None:
+        flags.append({"kind": kind, "reason": FLAG_REASONS[reason]})
+    if not card.get("email"):
+        flag("no_address", "no_address")
+    elif card.get("address_kind") == "inbox":
+        flag("team_inbox", "team_inbox")
+    if len(_list(_research_of(card).get("facts"))) <= 1:
+        flag("weak_source", "one_fact")
+    elif not _list(card.get("claims")):
+        flag("weak_source", "no_claims")
+    if card.get("id") in alike:
+        flag("shared_phrase", "shared_phrase")
+    return flags
+
+
+def _save_flags(user_id: str, find_id: str, cards: Optional[list] = None) -> None:
+    """Work out the flags of every unsent draft of a find and save the ones
+    that changed. Sync, and never raises: the drafts are on the board either
+    way, and a flag is only a pointer. updated_at stays as it was, so an edit
+    or a rewrite under way is not mistaken for a changed card."""
+    try:
+        cards = [c for c in (_find_cards(user_id, find_id) if cards is None else cards)
+                 if not _sent(c) and str(c.get("body") or "").strip()]
+        note = next((c["student_note"] for c in cards if c.get("student_note")), "")
+        alike = match.shared_flags({c["id"]: c["body"] for c in cards}, ignore=note)
+        for card in cards:
+            flags = _flags_of(card, alike)
+            if flags != _list(card.get("flags")):
+                _sb().from_("outreach_contacts").update({"flags": flags}).eq("id", card["id"]) \
+                    .eq("user_id", user_id).execute()
+    except Exception as exc:
+        logger.warning(f"[outreach] could not save the flags of find {find_id} for {user_id}: {type(exc).__name__}")
 
 
 def _sweep_finds(user_id: str) -> int:
@@ -1263,25 +1475,41 @@ def _kept_candidates(people) -> list[dict]:
     kept = [dict(c) for c in people if isinstance(c, dict)][:FIND_MAX] if isinstance(people, list) else []
     for index, candidate in enumerate(kept):
         candidate["index"] = index
-    while kept and len(json.dumps(kept, ensure_ascii=False).encode("utf-8")) > CANDIDATES_BYTES:
-        kept.pop()
-    return kept
+    return _small_enough(kept, CANDIDATES_BYTES)
 
 
-def _purpose_hint(body: dict, kept: list[dict]) -> Optional[str]:
-    """The purpose the Details step starts on: the one the request named (the
-    questionnaire, or the chat advisor), else the one most candidates suggest."""
-    if voices.valid_purpose(body.get("purpose")):
-        return body["purpose"]
-    hints = Counter(c.get("purpose_hint") for c in kept if voices.valid_purpose(c.get("purpose_hint")))
-    return hints.most_common(1)[0][0] if hints else None
+def _small_enough(items: list, limit: int) -> list:
+    """The list without its last items until it fits `limit` bytes as JSON
+    (the column's CHECK would refuse the whole row)."""
+    while items and len(json.dumps(items, ensure_ascii=False).encode("utf-8")) > limit:
+        items.pop()
+    return items
+
+
+def _nameless(record: dict) -> dict:
+    """The record without the student's name, for work that has no use for it."""
+    profile = {k: v for k, v in (record.get("profile") or {}).items() if k != "full_name"}
+    return {**record, "profile": profile}
+
+
+def _general_area(user_id: str) -> str:
+    """The city or state on the student's profile, so a goal that names no
+    place is searched near them. The record leaves it out, and a search runs
+    fine without it, so a failed read is only logged."""
+    try:
+        rows = _sb().from_("profiles").select("location_general").eq("id", user_id).limit(1).execute().data or []
+    except Exception as exc:
+        logger.warning(f"[outreach] could not read the area of {user_id}: {type(exc).__name__}")
+        return ""
+    return _clip((_first(rows) or {}).get("location_general"), discover.AREA_CHARS)
 
 
 async def find(user_id: str, body: dict, emit: Emit) -> dict:
-    """A goal becomes 10 to 15 real people to pick from. Spends a find before
-    the search and gives it back once when the search fails, runs out of time
-    or keeps fewer than FIND_KEEP_MIN people. Returns {"type": "find", "find"}
-    or an error event."""
+    """A goal becomes up to FIND_MAX real people within the student's reach.
+    Spends a find before the search and gives it back once when the search
+    fails, runs out of time or keeps fewer than FIND_KEEP_MIN people. Returns
+    {"type": "find", "find", "left_out"} (how many were out of reach, said
+    here and nowhere else) or an error event."""
     _require_enabled()
     body = body if isinstance(body, dict) else {}
     goal = _goal(body)
@@ -1289,8 +1517,7 @@ async def find(user_id: str, body: dict, emit: Emit) -> dict:
         await asyncio.to_thread(_sweep_finds, user_id)
         if not await _spend(user_id, "find"):
             raise AgentError(429, "NO_FINDS", NO_FINDS)
-        hint = body.get("purpose") if voices.valid_purpose(body.get("purpose")) else None
-        row = await _new_find(user_id, goal, hint)
+        row = await _new_find(user_id, goal, _ask(body))
         try:
             return await _search(user_id, row, body, emit)
         except asyncio.CancelledError:
@@ -1309,28 +1536,37 @@ async def _search(user_id: str, row: dict, body: dict, emit: Emit) -> dict:
         # in the record (its "Name:" line goes), and not in the goal, which
         # discover takes the name out of (names: the profile's).
         names = [(record.get("profile") or {}).get("full_name") or ""]
-        people = await asyncio.wait_for(
-            discover.discover(row["goal"], record_text=research_record(record_text), exclude=exclude, emit=emit,
-                              names=names),
+        age_band = _age_band(body, record)
+        known = _nameless(record)
+        known["profile"]["location_general"] = await asyncio.to_thread(_general_area, user_id)
+        got = await asyncio.wait_for(
+            discover.discover(row["goal"], record_text=research_record(record_text), record=known,
+                              ask=row["ask"], age_band=age_band, exclude=exclude, emit=emit, names=names),
             FIND_DEADLINE)
     except asyncio.TimeoutError:
         logger.warning(f"[outreach] find {find_id} for {user_id} passed {FIND_DEADLINE:.0f} s; stopping it")
         return await _give_back_find(user_id, find_id, "timed_out", TIMED_OUT)
     except Exception as exc:
         logger.error(f"[outreach] find {find_id} for {user_id} failed: {type(exc).__name__}")
-        people = None
-    if people is None:
+        got = None
+    if not isinstance(got, dict):
         return await _give_back_find(user_id, find_id, "search_failed", SEARCH_FAILED)
-    kept = _kept_candidates(people)
+    kept = _kept_candidates(got.get("candidates"))
     if len(kept) < FIND_KEEP_MIN:
         return await _give_back_find(user_id, find_id, "no_candidates", NO_CANDIDATES)
     saved = await asyncio.to_thread(_update_find, user_id, find_id, {
-        "status": "ready", "candidates": kept, "purpose_hint": _purpose_hint(body, kept),
+        "status": "ready", "candidates": kept, "age_band": age_band,
+        "depth": "some" if got.get("depth") == "some" else "none",
+        "depth_items": _small_enough([i for i in _list(got.get("depth_items")) if isinstance(i, str)]
+                                     [:DEPTH_ITEMS_MAX], DEPTH_ITEMS_BYTES),
+        "programs": _small_enough([p for p in _list(got.get("programs")) if isinstance(p, dict)]
+                                  [:discover.PROGRAMS_MAX], PROGRAMS_BYTES),
     }, ("searching",))
     if not saved:
         return await _give_back_find(user_id, find_id, "search_failed", COULD_NOT_SAVE)
-    logger.info(f"[outreach] find {find_id} for {user_id} kept {len(kept)} people")
-    return {"type": "find", "find": find_payload(saved, [])}
+    left_out = max(0, _int(got.get("left_out")))
+    logger.info(f"[outreach] find {find_id} for {user_id} kept {len(kept)} people and left out {left_out}")
+    return {"type": "find", "find": find_payload(saved, []), "left_out": left_out}
 
 
 async def get_find(user_id: str, find_id) -> dict:
@@ -1469,8 +1705,15 @@ class _Batch:
         self.picks = picks
         self.choice = choice
         self.emit = emit
+        # A find from before v3 has no depth: its people were listed without
+        # it, so nobody on it is refused for being senior.
+        self.allowed = match.allowed_reach(find["depth"] if find.get("depth") in ("none", "some") else "some")
+        self.too_senior: set[int] = set()           # out of reach on their own page
         self.drafted: dict[int, dict] = {}          # index -> the card saved
+        self.started: set[int] = set()              # research began: a paid run
         self.settled: set[int] = set()              # drafted, or failed and given back: never twice
+        self.books = asyncio.Lock()                 # one write of the row's picks at a time
+        self.settling: set[asyncio.Task] = set()    # give-backs and notes under way: a stop waits for them
         self.refunded: set[int] = set()             # failed picks whose draft really went back
         self.failures = _FAILURES.setdefault(self.find_id, {})
         self.saving: dict[int, asyncio.Future] = {}
@@ -1485,6 +1728,7 @@ class _Batch:
 
     async def run(self) -> dict:
         tasks: list[asyncio.Task] = []
+        beat = asyncio.ensure_future(self._beat())
         try:
             try:
                 self.record_text, record = await _record(self.user_id, self.emit)
@@ -1510,12 +1754,32 @@ class _Batch:
             await asyncio.shield(self._abandon(tasks))
             raise
         finally:
+            beat.cancel()
             _FAILURES.pop(self.find_id, None)
+
+    async def _beat(self) -> None:
+        """Touch the find while the batch runs. Another process (two run during
+        a deploy) settles a find left drafting for STUCK_AFTER, and a batch of
+        50 can take longer than that: untouched, its drafts would go back
+        while they were still being written."""
+        while True:
+            await asyncio.sleep(BEAT_EVERY)
+            await asyncio.to_thread(_update_find, self.user_id, self.find_id, {}, ("drafting",))
+
+    def _settled_fields(self) -> dict:
+        """The find's columns once every pick has landed or given its draft
+        back: nothing is owed, and whoever turned out to be out of reach is
+        marked, so a later pick of them is refused without research."""
+        fields = {"status": "done" if self.drafted else "ready", "picks": []}
+        if self.too_senior:
+            fields["candidates"] = [{**c, "reach": match.OUT_OF_REACH} if n in self.too_senior else c
+                                    for n, c in enumerate(self.candidates)]
+        return fields
 
     async def _abandon(self, tasks: list[asyncio.Task]) -> None:
         await self._stop({t for t in tasks if not t.done()})
-        await asyncio.to_thread(_update_find, self.user_id, self.find_id,
-                                {"status": "done" if self.drafted else "ready", "picks": []}, ("drafting",))
+        await asyncio.to_thread(_update_find, self.user_id, self.find_id, self._settled_fields(), ("drafting",))
+        await asyncio.to_thread(_save_flags, self.user_id, self.find_id)
 
     async def _stop(self, pending) -> None:
         """Stop the picks still running: no card is saved from here, a card
@@ -1536,14 +1800,18 @@ class _Batch:
             if saved:
                 await self._landed(index, saved)
         for index, _ in self.picks:
-            await self._fail(index, TIMED_OUT)
+            # A pick still waiting for its turn cost nothing but its draft.
+            await self._fail(index, TIMED_OUT, paid=index in self.started)
+        if self.settling:
+            await asyncio.gather(*self.settling, return_exceptions=True)
 
     async def _finish(self) -> dict:
-        status = "done" if self.drafted else "ready"
+        # The flags first: a page that sees the find done sees them too.
+        await asyncio.to_thread(_save_flags, self.user_id, self.find_id)
         # Every pick is settled here (landed, or its draft went back), so the
         # row's picks are cleared with the status: nothing is owed after.
-        row = await asyncio.to_thread(_update_find, self.user_id, self.find_id, {"status": status, "picks": []},
-                                      ("drafting",))
+        fields = self._settled_fields()
+        row = await asyncio.to_thread(_update_find, self.user_id, self.find_id, fields, ("drafting",))
         try:
             cards = await asyncio.to_thread(_find_cards, self.user_id, self.find_id)
         except Exception as exc:
@@ -1552,7 +1820,7 @@ class _Batch:
         failed = sum(1 for index, _ in self.picks if index not in self.drafted)
         logger.info(f"[outreach] batch on find {self.find_id} for {self.user_id}: {len(self.drafted)} drafted, "
                     f"{failed} failed, {len(self.refunded)} given back")
-        return {"type": "batch", "find": find_payload(row or {**self.find, "status": status}, cards),
+        return {"type": "batch", "find": find_payload(row or {**self.find, **fields}, cards),
                 "drafted": len(self.drafted), "failed": failed, "refunded": len(self.refunded)}
 
     async def _send(self, event: dict) -> None:
@@ -1583,6 +1851,24 @@ class _Batch:
                 continue
             await self._ended(owner).wait()
 
+    async def _finish_it(self, work) -> None:
+        """Run a pick's bookkeeping to its end even when the pick is stopped
+        half way: what is marked settled here must also be settled on the
+        row and in the budget. _stop waits for what is still running."""
+        task = asyncio.ensure_future(work)
+        self.settling.add(task)
+        task.add_done_callback(self.settling.discard)
+        await asyncio.shield(task)
+
+    async def _note_settled(self) -> None:
+        """Keep the row's picks to the ones still owed, so a batch cut off by a
+        restart gives back only those (_settle_batch). One write at a time,
+        each from the picks as they stand then: a late write never puts back
+        a pick already settled."""
+        async with self.books:
+            owed = [index for index, _ in self.picks if index not in self.settled]
+            await asyncio.to_thread(_update_find, self.user_id, self.find_id, {"picks": owed}, ("drafting",))
+
     async def _landed(self, index: int, saved: dict) -> None:
         if index in self.settled:
             return
@@ -1592,6 +1878,7 @@ class _Batch:
         await self._send({"type": "card", "event": "card", "index": index, "status": "drafted",
                           "contact_id": saved.get("id"), "name": saved.get("name") or "",
                           "address_kind": saved.get("address_kind"), "verified": bool(saved.get("email"))})
+        await self._finish_it(self._note_settled())
 
     async def _fail(self, index: int, message: str, *, paid: bool = True) -> None:
         """A pick that will not get a card: its draft goes back, once. After a
@@ -1601,6 +1888,13 @@ class _Batch:
             return
         self.settled.add(index)
         self._ended(index).set()
+        await self._finish_it(self._return(index, message, paid))
+
+    async def _return(self, index: int, message: str, paid: bool) -> None:
+        # Off the row before the refund: cut off in between, the student is
+        # one draft short, never one up. A pick whose give-back is refused
+        # below is off it too: it is not owed.
+        await self._note_settled()
         if paid:
             refunded = await asyncio.to_thread(_give_back_unit, self.user_id, "draft")
         else:
@@ -1629,10 +1923,15 @@ class _Batch:
         candidate = self.candidates[index]
         who = _clip(candidate.get("name") or candidate.get("organization"), 80) or "this person"
         research_line, draft_line = f"{index}:research", f"{index}:draft"
+        if candidate.get("reach") == match.OUT_OF_REACH:
+            # Found out by an earlier batch on this find. Nothing is read again.
+            return await self._fail(index, facts.OUT_OF_REACH, paid=False)
+        self.started.add(index)
         await progress_line(self.emit, research_line, f"Reading about {who}", "active")
         try:
             found = await facts.research_candidate(candidate, choice=kind,
-                                                   emit_line=_line_emitter(self.emit, research_line))
+                                                   emit_line=_line_emitter(self.emit, research_line),
+                                                   allowed=self.allowed)
         except Exception as exc:
             logger.error(f"[outreach] research for pick {index} of find {self.find_id} failed: "
                          f"{type(exc).__name__}")
@@ -1644,10 +1943,21 @@ class _Batch:
             # facts.py has closed the line; a refusal (a school student, a
             # private person) says why in its own words.
             said = found.get("message")
-            return await self._fail(index, said if isinstance(said, str) and said.strip()
-                                    else NOT_FOUND.format(name=who))
+            said = said if isinstance(said, str) and said.strip() else NOT_FOUND.format(name=who)
+            if found.get("out_of_reach"):
+                # Beaker's own pick, not the student's: outright, and only
+                # once per person (they are marked on the find).
+                self.too_senior.add(index)
+                return await self._fail(index, said, paid=False)
+            return await self._fail(index, said)
 
-        fields = _card_fields({**found, "find_index": index}, self.choice, candidate.get("why") or "")
+        # The department travels with the research, so a Send all can keep two
+        # emails to one department apart.
+        unit = found.get("unit") or candidate.get("unit") or ""
+        found = {**found, "unit": unit, "find_index": index,
+                 "unit_key": match.unit_key(candidate.get("org_domain") or "", unit)}
+        fields = _card_fields(found, self.choice, candidate.get("why") or "",
+                              found.get("reach") or candidate.get("reach"))
         if fields["name"] == "Unknown":
             # A team inbox with nobody named: the card is the organisation's.
             fields["name"] = _clip(candidate.get("name") or candidate.get("organization"), 120) or "Unknown"
@@ -1676,6 +1986,7 @@ class _Batch:
                 student_name=self.profile.get("full_name") or "", grade=str(self.profile.get("grade_level") or ""),
                 purpose=self.choice["purpose"], voice=self.choice["voice"], length=self.choice["length"],
                 student_note=self.choice["student_note"],
+                role=found.get("role") or candidate.get("role") or match.LEAD, variant=index,
                 emit=_draft_emitter(self.emit, index, self.answered if first else None),
             )
         except DraftFailed as exc:
@@ -1705,9 +2016,11 @@ class _Batch:
 
 # ── Rewrites and follow-up drafts (no find or draft, capped per card) ─────────
 # Each takes a per-card use (given back when the model's answer is unusable, so
-# the card's "2 left" stays true) and a write from the student's budget (kept:
-# see registry.py). A result that comes back to a card sent or changed
-# meanwhile is not saved.
+# the card's "2 left" stays true) and a write or a nudge from the student's
+# budget (kept: see registry.py; the whole list's follow-ups are the other way
+# round). A result that comes back to a card sent or
+# changed meanwhile is not saved. Neither runs on a card waiting in the send
+# queue: what was approved is what goes, so new words there would mislead.
 
 def _take(user_id: str, contact_id: str, column: str, current: int) -> bool:
     """Count one use of a per-card allowance, only if nobody else did first."""
@@ -1725,13 +2038,18 @@ def _give(user_id: str, contact_id: str, column: str, current: int) -> None:
         logger.warning(f"[outreach] could not give back {column} on {contact_id} for {user_id}: {exc}")
 
 
-async def _take_with_write(user_id: str, contact_id: str, column: str, used: int, busy: str) -> None:
-    """A per-card use, then a write from the student's budget (the per-card use
-    goes back if the write is refused)."""
+async def _refuse_if_queued(user_id: str, contact_id: str) -> None:
+    if await asyncio.to_thread(outbox.waiting_row, user_id, contact_id):
+        raise AgentError(409, "queued", QUEUED)
+
+
+async def _take_with(user_id: str, kind: str, contact_id: str, column: str, used: int, busy: str) -> None:
+    """A per-card use, then a write or a nudge from the student's budget (the
+    per-card use goes back if that is refused)."""
     if not await asyncio.to_thread(_take, user_id, contact_id, column, used):
         raise AgentError(409, "busy", busy)
     try:
-        await _spend_write(user_id)
+        await _spend_call(user_id, kind)
     except AgentError:
         await asyncio.to_thread(_give, user_id, contact_id, column, used)
         raise
@@ -1753,6 +2071,7 @@ async def rewrite(user_id: str, contact_id: str, body: dict, tz_hint: Optional[s
         raise AgentError(409, "no_research", "Beaker can only rewrite an email it researched.")
     if card.get("sent_at") or card.get("manual_sent_at"):
         raise AgentError(409, "already_sent", "This email has already been sent.")
+    await _refuse_if_queued(user_id, card["id"])
     if not text:
         raise AgentError(422, "empty", "There is no email to rewrite yet.")
     if style == "shorter" and writer.word_count(text) <= writer.MIN_REWRITE_WORDS:
@@ -1761,7 +2080,7 @@ async def rewrite(user_id: str, contact_id: str, body: dict, tz_hint: Optional[s
     used = _int(card.get("rewrites_used"))
     if used >= REWRITES_PER_CARD:
         raise AgentError(409, "rewrites_spent", f"You have used all {REWRITES_PER_CARD} rewrites for this email.")
-    await _take_with_write(user_id, card["id"], "rewrites_used", used, "Beaker is already rewriting this one.")
+    await _take_with(user_id, "write", card["id"], "rewrites_used", used, "Beaker is already rewriting this one.")
 
     try:
         record_text, record = await asyncio.to_thread(student_context, user_id)
@@ -1790,7 +2109,7 @@ async def rewrite(user_id: str, contact_id: str, body: dict, tz_hint: Optional[s
             raise AgentError(409, "changed", "The email changed while Beaker was rewriting it, so Beaker kept "
                                              "your version. Try the rewrite again if you still want it.")
         # A send or a delete cannot be repeated on this card: the write goes back.
-        await asyncio.to_thread(_refund_write, user_id)
+        await asyncio.to_thread(_refund_call, user_id, "write")
         if why == "sent":
             raise AgentError(409, "already_sent", "This email was sent while Beaker was rewriting it, "
                                                   "so the rewrite was not saved.")
@@ -1808,9 +2127,14 @@ def _save_followup(user_id: str, contact_id: str, text: str, sent_before: int) -
     )
 
 
-async def followup(user_id: str, contact_id: str, tz_hint: Optional[str] = None) -> dict:
+async def followup(user_id: str, contact_id: str, tz_hint: Optional[str] = None, *, listed: bool = False) -> dict:
     """A short follow-up for the same thread, saved as followup_body (section
-    4.5). The first email must have gone out, by Gmail or by hand."""
+    4.5). The first email must have gone out, by Gmail or by hand.
+
+    listed: drafted for the whole list, which the page starts by itself each
+    time it opens, so a failure must not cost a nudge every time. The nudge
+    goes back and the card's own use stays counted: at most
+    FOLLOWUP_DRAFTS_PER_CARD tries, then Beaker leaves that card alone."""
     card = await _card_or_404(user_id, contact_id)
     last = _last_sent(card)
     if not last:
@@ -1825,8 +2149,9 @@ async def followup(user_id: str, contact_id: str, tz_hint: Optional[str] = None)
                          f"You have used all {FOLLOWUP_DRAFTS_PER_CARD} follow-up drafts for this contact.")
     if not str(card.get("body") or "").strip():
         raise AgentError(409, "no_email", "Add the email you sent to this card first, so Beaker can follow up on it.")
-    await _take_with_write(user_id, card["id"], "followup_drafts_used", used,
-                           "Beaker is already writing this follow-up.")
+    await _refuse_if_queued(user_id, card["id"])
+    await _take_with(user_id, "nudge", card["id"], "followup_drafts_used", used,
+                     "Beaker is already writing this follow-up.")
 
     found = _research_of(card)
     if not isinstance(found.get("person"), dict):
@@ -1839,25 +2164,89 @@ async def followup(user_id: str, contact_id: str, tz_hint: Optional[str] = None)
             research=found, student_name=name, subject=card.get("subject") or "", body_sent=card.get("body") or "",
             days_since=max(0, (_now() - last).days),
         )
-    except DraftFailed as exc:
-        await asyncio.to_thread(_give, user_id, card["id"], "followup_drafts_used", used)
-        raise AgentError(502, "followup_failed", exc.message)
-    except Exception:
-        await asyncio.to_thread(_give, user_id, card["id"], "followup_drafts_used", used)
+    except Exception as exc:
+        if listed:
+            await asyncio.to_thread(_refund_call, user_id, "nudge")
+        else:
+            await asyncio.to_thread(_give, user_id, card["id"], "followup_drafts_used", used)
+        if isinstance(exc, DraftFailed):
+            raise AgentError(502, "followup_failed", exc.message)
         raise
 
     saved = await asyncio.to_thread(_save_followup, user_id, card["id"], str(text or "")[:1500], sent_before)
     if not saved:
         # Deleted, or a follow-up went out meanwhile. Neither repeats at will
-        # (follow-ups sent are counted by the backend), so the write goes back.
+        # (follow-ups sent are counted by the backend), so the nudge goes back.
         await asyncio.to_thread(_give, user_id, card["id"], "followup_drafts_used", used)
-        await asyncio.to_thread(_refund_write, user_id)
+        await asyncio.to_thread(_refund_call, user_id, "nudge")
         if not await asyncio.to_thread(_card_row, user_id, card["id"]):
             raise AgentError(404, "no_contact", "That contact was not found.")
         raise AgentError(409, "changed", "A follow-up went out while Beaker was writing this one, "
                                          "so this draft was not saved.")
     tz = await asyncio.to_thread(_resolve_tz, user_id, tz_hint)
     return {"contact": contact_payload(saved, tz)}
+
+
+def _followup_due(card: dict, waiting: Optional[dict], tz_name: Optional[str]) -> bool:
+    """Whether it is time to nudge this one through Gmail: no reply marked, the
+    first email went out in a thread Beaker can answer, a follow-up is left,
+    its day has come, and none is waiting in the send queue."""
+    if card.get("stage") != "sent" or not (card.get("sent_at") and card.get("gmail_thread_id")
+                                           and card.get("message_id_header")):
+        return False
+    if waiting and waiting.get("status") in outbox.LIVE:
+        return False
+    due = _next_followup_on(card, tz_name)
+    return bool(due and due <= _local_today(tz_name))
+
+
+def due_followups(user_id: str, tz_name: Optional[str]) -> list[dict]:
+    """The cards due a follow-up, the longest waiting first. Sync."""
+    cards = (_sb().from_("outreach_contacts").select("*").eq("user_id", user_id).eq("stage", "sent")
+             .limit(500).execute().data or [])
+    waiting = outbox.newest_by_card(outbox.rows_of(user_id))
+    due = [c for c in cards if _followup_due(c, waiting.get(c["id"]), tz_name)]
+    return sorted(due, key=lambda c: (str(c.get("last_sent_at") or c.get("sent_at") or ""), str(c["id"])))
+
+
+async def draft_followups(user_id: str, emit: Emit, tz_hint: Optional[str] = None) -> dict:
+    """Draft a follow-up for every due card that has none, FOLLOWUP_PARALLEL
+    at a time, through followup() and its budgets. One card event each; one
+    that fails never stops the rest. The final event has every due card, so
+    the page can show the whole list: {"type": "followups", "contacts",
+    "failed"}."""
+    _require_enabled()
+    with _busy(f"followups:{user_id}", "Beaker is already writing your follow-ups. Give it a moment."):
+        tz = await asyncio.to_thread(_resolve_tz, user_id, tz_hint)
+        due = (await asyncio.to_thread(due_followups, user_id, tz))[:FOLLOWUP_BATCH_MAX]
+        todo = [c["id"] for c in due if not str(c.get("followup_body") or "").strip()]
+        gate = asyncio.Semaphore(FOLLOWUP_PARALLEL)
+        stop_at = asyncio.get_running_loop().time() + FOLLOWUPS_DEADLINE
+        written: dict[str, dict] = {}
+
+        async def one(contact_id: str) -> None:
+            async with gate:
+                status, message = "failed", SERVER_ERROR
+                try:
+                    if asyncio.get_running_loop().time() >= stop_at:
+                        raise AgentError(504, "timed_out", TIMED_OUT)
+                    written[contact_id] = (await followup(user_id, contact_id, tz_hint, listed=True))["contact"]
+                    status, message = "drafted", ""
+                except AgentError as exc:
+                    message = exc.message
+                except Exception as exc:
+                    logger.error(f"[outreach] follow-up draft on {contact_id} for {user_id} failed: "
+                                 f"{type(exc).__name__}")
+            try:
+                await emit({"type": "card", "contact_id": contact_id, "status": status, "message": message})
+            except Exception as exc:
+                logger.warning(f"[outreach] card event failed: {type(exc).__name__}")
+
+        await asyncio.gather(*(one(contact_id) for contact_id in todo))
+        failed = len(todo) - len(written)
+        logger.info(f"[outreach] follow-ups for {user_id}: {len(written)} drafted, {failed} failed")
+        return {"type": "followups", "failed": failed,
+                "contacts": [written.get(c["id"]) or contact_payload(c, tz) for c in due]}
 
 
 # ── Sending through Gmail ─────────────────────────────────────────────────────
@@ -1904,6 +2293,16 @@ def _first_sent_from(from_email: str, to_key: str) -> bool:
     return bool(rows)
 
 
+def _first_sent_among(from_email: str, to_keys: list[str]) -> set[str]:
+    """_first_sent_from for a list: which of these mailboxes this Gmail address
+    already sent a first email to. Only keys the caller asked about come back."""
+    if not to_keys:
+        return set()
+    rows = (_sb().from_("outreach_sends").select("to_key").eq("from_email", from_email).in_("to_key", to_keys)
+            .eq("kind", "first").execute().data or [])
+    return {r.get("to_key") for r in rows} & set(to_keys)
+
+
 def _sender_sends_today(from_email: str) -> int:
     """How many emails this Gmail address has sent (or is sending) through
     Beaker since midnight UTC, from any student's account. A count only."""
@@ -1937,7 +2336,7 @@ def _release(user_id: str, send_id: Optional[str]) -> None:
         _sb().from_("outreach_sends").delete().eq("id", send_id).eq("user_id", user_id) \
             .eq("status", "sending").execute()
     except Exception as exc:
-        logger.error(f"[outreach] could not remove send reservation {send_id} for {user_id}: {exc}")
+        logger.error(f"[outreach] could not remove send reservation {send_id} for {user_id}: {type(exc).__name__}")
 
 
 def _duplicate(exc: Exception) -> bool:
@@ -1964,33 +2363,43 @@ def _already_emailed(to: str) -> AgentError:
                       f"You have already emailed {to}. Beaker sends one first email to each person.")
 
 
-async def send(user_id: str, contact_id: str, body: dict, tz_hint: Optional[str]) -> dict:
-    """Send the first email or a follow-up from the student's Gmail (section
-    4.6). Returns {"contact": ...}."""
-    body = body if isinstance(body, dict) else {}
-    kind = body.get("kind")
-    if kind not in ("first", "followup"):
-        raise AgentError(422, "bad_kind", "Say whether this is the first email or a follow-up.")
-    try:
-        key = (user_id, str(uuid.UUID(str(contact_id))))
-    except ValueError:
-        key = (user_id, str(contact_id))
-    if key in _SENDING:
-        raise AgentError(409, "busy", "Already sending this one.")
-    _SENDING.add(key)
-    try:
-        return await _send(user_id, contact_id, kind, body, tz_hint)
-    finally:
-        _SENDING.discard(key)
+class _Ledger:
+    """What outreach_sends already holds, as the checks before a send ask for
+    it. One email asks as it goes; a Send all reads it once for its whole
+    list (load)."""
+
+    def __init__(self, user_id: str, from_email: str):
+        self.user_id = user_id
+        self.from_email = from_email
+        self.firsts: Optional[list[dict]] = None
+        self.taken: set[str] = set()
+
+    async def load(self, to_keys: list[str]) -> None:
+        self.firsts = await asyncio.to_thread(_first_sends, self.user_id)
+        self.taken = await asyncio.to_thread(_first_sent_among, self.from_email, to_keys) if self.from_email else set()
+
+    async def emailed(self, to_key: str) -> bool:
+        """Whether this mailbox already got a first email, from this student or
+        from this Gmail address whichever account sent it."""
+        earlier = self.firsts if self.firsts is not None else await asyncio.to_thread(_first_sends, self.user_id)
+        if any(_sent_key(r) == to_key for r in earlier):
+            return True
+        if not self.from_email:
+            return False
+        if self.firsts is not None:
+            return to_key in self.taken
+        return await asyncio.to_thread(_first_sent_from, self.from_email, to_key)
+
+    async def first_of(self, contact_id: str) -> Optional[dict]:
+        """The card's own first email, once it was sent."""
+        if self.firsts is None:
+            return await asyncio.to_thread(_first_send_of, self.user_id, contact_id)
+        return next((r for r in self.firsts if r.get("contact_id") == contact_id and r.get("status") == "sent"), None)
 
 
-async def _send(user_id: str, contact_id: str, kind: str, body: dict, tz_hint: Optional[str]) -> dict:
-    card = await _card_or_404(user_id, contact_id)
-    cid = card["id"]
-
-    # 1. Gmail.
-    from_email = await _gmail_ready(user_id)
-
+def _email_of(card: dict, kind: str, body: dict) -> dict:
+    """Checks 2 and 3 of a send, the words and the address. The email as it
+    would go: {"subject", "text", "to", "to_email", "to_key"}."""
     # 2. Content.
     text = body.get("body") if isinstance(body.get("body"), str) else ""
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -2021,12 +2430,11 @@ async def _send(user_id: str, contact_id: str, kind: str, body: dict, tz_hint: O
         raise AgentError(422, "personal_address",
                          "That looks like a personal address. Beaker only sends to a school or work address, "
                          "or to one published on the person's own page.")
+    return {"subject": subject, "text": text, "to": to, "to_email": to_email, "to_key": to_key}
 
-    tz = await asyncio.to_thread(_resolve_tz, user_id, tz_hint)
-    today = _local_today(tz)
-    thread_id = in_reply_to = None
-    followups_before = _int(card.get("follow_ups_sent"))
 
+async def _allowed_to_send(card: dict, kind: str, email: dict, ledger: _Ledger, tz: Optional[str]) -> None:
+    """Checks 4 and 5 of a send: whether this card may send this email now."""
     if kind == "first":
         # 4. One first email per person, ever: from this student, and from
         # this Gmail address whichever account sends it.
@@ -2034,31 +2442,77 @@ async def _send(user_id: str, contact_id: str, kind: str, body: dict, tz_hint: O
             raise AgentError(409, "already_emailed", "You already sent this email with Gmail.")
         if card.get("manual_sent_at"):
             raise AgentError(409, "already_emailed", "You marked this email as sent, so Beaker will not send it again.")
-        earlier = await asyncio.to_thread(_first_sends, user_id)
-        if any(_sent_key(r) == to_key for r in earlier):
-            raise _already_emailed(to)
-        if from_email and await asyncio.to_thread(_first_sent_from, from_email, to_key):
-            raise _already_emailed(to)
-    else:
-        # 5. The follow-up rules: in the first email's thread, to the same
-        # address, at most two, ten days apart.
-        first = await asyncio.to_thread(_first_send_of, user_id, cid)
-        if not (card.get("sent_at") and card.get("gmail_thread_id") and card.get("message_id_header") and first):
-            if card.get("manual_sent_at"):
-                raise AgentError(409, "not_sent", "You sent the first email yourself, so send this follow-up the "
-                                                  "same way: copy it or open it in your mail app.")
-            raise AgentError(409, "not_sent", "Send the first email with Gmail before sending a follow-up.")
-        if to_key != _sent_key(first):
-            first_to = str(first.get("to_email") or "").lower()
-            raise AgentError(422, "bad_address", f"A follow-up goes to the same address as your first email, {first_to}.")
-        if followups_before >= FOLLOWUPS_PER_CARD:
-            raise AgentError(409, "followups_spent",
-                             f"You have sent both follow-ups for {card.get('name') or 'this contact'}.")
-        last = _instant(card.get("last_sent_at")) or _instant(card.get("sent_at")) or _now()
-        due = _local_date(last, tz) + timedelta(days=FOLLOWUP_AFTER_DAYS)
-        if today < due:
-            raise AgentError(409, "too_soon", f"It is too soon to follow up. You can send one on {_day_label(due)}.")
+        if await ledger.emailed(email["to_key"]):
+            raise _already_emailed(email["to"])
+        return
+    # 5. The follow-up rules: in the first email's thread, to the same
+    # address, at most two, FOLLOWUP_AFTER_DAYS apart.
+    first = await ledger.first_of(card["id"])
+    if not (card.get("sent_at") and card.get("gmail_thread_id") and card.get("message_id_header") and first):
+        if card.get("manual_sent_at"):
+            raise AgentError(409, "not_sent", "You sent the first email yourself, so send this follow-up the "
+                                              "same way: copy it or open it in your mail app.")
+        raise AgentError(409, "not_sent", "Send the first email with Gmail before sending a follow-up.")
+    if email["to_key"] != _sent_key(first):
+        first_to = str(first.get("to_email") or "").lower()
+        raise AgentError(422, "bad_address", f"A follow-up goes to the same address as your first email, {first_to}.")
+    if _int(card.get("follow_ups_sent")) >= FOLLOWUPS_PER_CARD:
+        raise AgentError(409, "followups_spent",
+                         f"You have sent both follow-ups for {card.get('name') or 'this contact'}.")
+    last = _instant(card.get("last_sent_at")) or _instant(card.get("sent_at")) or _now()
+    due = _local_date(last, tz) + timedelta(days=FOLLOWUP_AFTER_DAYS)
+    if _local_today(tz) < due:
+        raise AgentError(409, "too_soon", f"It is too soon to follow up. You can send one on {_day_label(due)}.")
+
+
+async def send(user_id: str, contact_id: str, body: dict, tz_hint: Optional[str], *, queued: bool = False) -> dict:
+    """Send the first email or a follow-up from the student's Gmail (section
+    4.6). Returns {"contact": ...}. queued: the send queue is calling for a row
+    it claimed, with the text the student approved and the from_email the
+    confirm named; a card with a row waiting there is refused to anyone else."""
+    body = body if isinstance(body, dict) else {}
+    kind = body.get("kind")
+    if kind not in ("first", "followup"):
+        raise AgentError(422, "bad_kind", "Say whether this is the first email or a follow-up.")
+    try:
+        key = (user_id, str(uuid.UUID(str(contact_id))))
+    except ValueError:
+        key = (user_id, str(contact_id))
+    if key in _SENDING:
+        raise AgentError(409, "busy", "Already sending this one.")
+    _SENDING.add(key)
+    try:
+        return await _send(user_id, contact_id, kind, body, tz_hint, queued)
+    finally:
+        _SENDING.discard(key)
+
+
+async def _send(user_id: str, contact_id: str, kind: str, body: dict, tz_hint: Optional[str], queued: bool) -> dict:
+    card = await _card_or_404(user_id, contact_id)
+    cid = card["id"]
+    if not queued:
+        await _refuse_if_queued(user_id, cid)
+
+    # 1. Gmail, and for a queued email the very address the student confirmed.
+    from_email = await _gmail_ready(user_id)
+    if queued and from_email != str(body.get("from_email") or "").strip().lower():
+        raise AgentError(409, "from_changed", FROM_CHANGED)
+
+    if queued and kind == "followup":
+        # The thread's subject as approved, whatever the card says by now.
+        approved = str(body.get("subject") or "").strip()
+        card = {**card, "subject": approved[3:].strip() if approved.lower().startswith("re:") else approved}
+
+    # 2 to 5. The same checks Send all ran before it queued anything.
+    email = _email_of(card, kind, body)
+    subject, text, to, to_email, to_key = (email[k] for k in ("subject", "text", "to", "to_email", "to_key"))
+    tz = await asyncio.to_thread(_resolve_tz, user_id, tz_hint)
+    today = _local_today(tz)
+    await _allowed_to_send(card, kind, email, _Ledger(user_id, from_email), tz)
+    thread_id = in_reply_to = None
+    if kind == "followup":
         thread_id, in_reply_to = card["gmail_thread_id"], card["message_id_header"]
+    followups_before = _int(card.get("follow_ups_sent"))
 
     # 6. The caps: first emails over the whole demo (follow-ups do not
     # count), then every email per UTC day (the student cannot move it by
@@ -2118,7 +2572,8 @@ async def _send(user_id: str, contact_id: str, kind: str, body: dict, tz_hint: O
         try:
             sender_today = await asyncio.to_thread(_sender_sends_today, from_email)
         except Exception as exc:
-            logger.warning(f"[outreach] could not count today's sends from {user_id}'s Gmail: {exc}")
+            logger.warning(f"[outreach] could not count today's sends from {user_id}'s Gmail: "
+                           f"{type(exc).__name__}")
             await asyncio.to_thread(undo)
             raise AgentError(503, "budget_unavailable", BUDGET_UNAVAILABLE)
         if sender_today > limit:
@@ -2128,8 +2583,10 @@ async def _send(user_id: str, contact_id: str, kind: str, body: dict, tz_hint: O
                              f"from one address in a day. You can send more after {_reset_label(tz)}.")
 
     # 9. Send.
+    called = False
     try:
         from_name = await asyncio.to_thread(_full_name, user_id)
+        called = True
         sent = await google.send(user_id, to=to, subject=subject, body=text, thread_id=thread_id,
                                  in_reply_to=in_reply_to, from_name=from_name or None)
     except GoogleError as exc:
@@ -2140,7 +2597,14 @@ async def _send(user_id: str, contact_id: str, kind: str, body: dict, tz_hint: O
             raise AgentError(502, "send_unconfirmed", exc.message)
         await asyncio.to_thread(undo)
         raise _gmail_refusal(exc)
-    except Exception:
+    except Exception as exc:
+        if queued and called:
+            # Nobody is watching a queued email, and the queue would try it
+            # again: an error nobody expected, once Gmail may have been
+            # reached, counts as a lost answer.
+            logger.error(f"[outreach] send {reservation['id']} for {user_id} stopped: {type(exc).__name__}; "
+                         f"keeping it as unconfirmed")
+            raise AgentError(502, "send_unconfirmed", google.MESSAGES["send_unconfirmed"])
         await asyncio.to_thread(undo)
         raise
 
@@ -2155,7 +2619,8 @@ async def _send(user_id: str, contact_id: str, kind: str, body: dict, tz_hint: O
                 "gmail_thread_id": (sent.get("gmail_thread_id") or None),
             }).eq("id", reservation["id"]).eq("user_id", user_id).execute()
         except Exception as exc:
-            logger.error(f"[outreach] sent {reservation['id']} for {user_id} but could not mark it: {exc}")
+            logger.error(f"[outreach] sent {reservation['id']} for {user_id} but could not mark it: "
+                         f"{type(exc).__name__}")
         patch = {"stage": "sent", "sent_via": "gmail", "last_sent_at": now_iso,
                  "follow_up_on": (today + timedelta(days=FOLLOWUP_AFTER_DAYS)).isoformat()}
         if kind == "first":
@@ -2167,10 +2632,15 @@ async def _send(user_id: str, contact_id: str, kind: str, body: dict, tz_hint: O
         else:
             # Sent: clear it, so the page cannot offer the same words again.
             patch["followup_body"] = ""
+            if queued:
+                # It was "sent" when the queue checked. If the student marked
+                # a reply while this was on its way, that stands.
+                patch.pop("stage")
         try:
             return _update_card(user_id, cid, patch)
         except Exception as exc:
-            logger.error(f"[outreach] sent from card {cid} for {user_id} but could not update it: {exc}")
+            logger.error(f"[outreach] sent from card {cid} for {user_id} but could not update it: "
+                         f"{type(exc).__name__}")
             return _card_row(user_id, cid)
 
     saved = await asyncio.to_thread(record)

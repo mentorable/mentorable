@@ -149,9 +149,9 @@ async def settle_background():
 def test_the_registry_holds_beaker_with_its_budgets():
     spec = registry.get_agent("outreach")
     assert (spec.id, spec.name, spec.enabled) == ("outreach", "Beaker", True)
-    assert spec.budgets == {"find": ("total", 2), "draft": ("total", 20), "write": ("total", 20),
-                            "send": ("day", 10), "send_total": ("total", 10),
-                            "find_back": ("total", 2), "draft_back": ("total", 20)}
+    assert spec.budgets == {"find": ("total", 3), "draft": ("total", 110), "write": ("total", 20),
+                            "nudge": ("total", 200), "send": ("day", 50), "send_total": ("total", 100),
+                            "find_back": ("total", 3), "draft_back": ("total", 60)}
     with pytest.raises(KeyError):
         registry.get_agent("nobody")
 
@@ -691,19 +691,19 @@ def test_no_token_ever_reaches_the_logs(g, caplog):
 # ── Budgets ───────────────────────────────────────────────────────────────────
 
 def test_finds_are_spent_refunded_and_counted(g):
-    assert usage.left(U, "outreach", "find") == 2
-    assert usage.spend(U, "outreach", "find") and usage.spend(U, "outreach", "find")
+    assert usage.left(U, "outreach", "find") == 3
+    assert all(usage.spend(U, "outreach", "find") for _ in range(3))
     assert not usage.spend(U, "outreach", "find")
     assert usage.left(U, "outreach", "find") == 0
-    assert usage.summary(U, "outreach", "find") == {"used": 2, "limit": 2, "left": 0}
+    assert usage.summary(U, "outreach", "find") == {"used": 3, "limit": 3, "left": 0}
     usage.refund(U, "outreach", "find")
     assert usage.left(U, "outreach", "find") == 1
     (row,) = g.db.t["agent_usage"]
-    assert (row["agent"], row["kind"], row["bucket"], row["used"]) == ("outreach", "find", "all", 1)
-    usage.refund(U, "outreach", "find")
-    usage.refund(U, "outreach", "find")
-    assert usage.left(U, "outreach", "find") == 2         # never below zero used
-    assert usage.left(V, "outreach", "find") == 2         # per student
+    assert (row["agent"], row["kind"], row["bucket"], row["used"]) == ("outreach", "find", "all", 2)
+    for _ in range(3):
+        usage.refund(U, "outreach", "find")
+    assert usage.left(U, "outreach", "find") == 3         # never below zero used
+    assert usage.left(V, "outreach", "find") == 3         # per student
 
 
 def test_a_budget_that_cannot_be_checked_is_unavailable_not_spent(g, monkeypatch):
@@ -728,7 +728,7 @@ def test_a_refund_is_retried_once_and_says_whether_it_went_back(g, monkeypatch, 
         return real(fn, params)
     monkeypatch.setattr(g.db, "rpc", flaky)
     assert usage.refund(U, "outreach", "find") is True
-    assert usage.left(U, "outreach", "find") == 2
+    assert usage.left(U, "outreach", "find") == 3
 
     def down(fn, params):
         if fn == "agent_refund_usage":
@@ -738,7 +738,7 @@ def test_a_refund_is_retried_once_and_says_whether_it_went_back(g, monkeypatch, 
     assert usage.spend(U, "outreach", "find")
     caplog.set_level(logging.ERROR)
     assert usage.refund(U, "outreach", "find") is False
-    assert "REFUND LOST" in caplog.text and usage.left(U, "outreach", "find") == 1
+    assert "REFUND LOST" in caplog.text and usage.left(U, "outreach", "find") == 2
 
 
 def test_an_unknown_agent_or_kind_is_a_bug_not_an_empty_budget(g):
@@ -760,7 +760,7 @@ def test_the_daily_bucket_is_the_utc_date_whatever_the_profile_says(g, monkeypat
     assert usage.student_tz(U) is None
     g.db.t["profiles"][0]["timezone"] = "America/Los_Angeles"
     assert usage.student_tz(U) == "America/Los_Angeles"
-    for zone in ("America/Los_Angeles", "Pacific/Kiritimati", "Etc/GMT+12", None, None) * 2:
+    for zone in ("America/Los_Angeles", "Pacific/Kiritimati", "Etc/GMT+12", None, None) * 10:
         g.db.t["profiles"][0]["timezone"] = zone
         assert usage.spend(U, "outreach", "send")
     assert not usage.spend(U, "outreach", "send")
@@ -770,17 +770,17 @@ def test_the_daily_bucket_is_the_utc_date_whatever_the_profile_says(g, monkeypat
     assert usage.left(U, "outreach", "send") == 1
 
     monkeypatch.setattr(usage, "_now", lambda: datetime(2026, 10, 1, 0, 0, tzinfo=timezone.utc))
-    assert usage.left(U, "outreach", "send") == 10         # a new UTC day
+    assert usage.left(U, "outreach", "send") == 50         # a new UTC day
 
 
 def test_dev_emails_bypass_the_budget_like_the_sql(g):
     g.db.emails[U] = "kwu.1600@gmail.com"
-    for _ in range(4):
+    for _ in range(5):
         assert usage.spend(U, "outreach", "find")
-    assert usage.left(U, "outreach", "find") == 2
+    assert usage.left(U, "outreach", "find") == 3
     assert usage.unmetered(usage.bump(U, "outreach", "send"))      # other caps can honour the bypass
     g.db.emails[V] = "someone@example.com"
-    assert usage.spend(V, "outreach", "find") and usage.spend(V, "outreach", "find")
+    assert all(usage.spend(V, "outreach", "find") for _ in range(3))
     assert not usage.spend(V, "outreach", "find")
     assert not usage.unmetered(usage.bump(V, "outreach", "send"))
     assert not usage.unmetered(usage.bump(V, "outreach", "find"))    # refused is not unmetered

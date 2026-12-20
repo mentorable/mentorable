@@ -243,8 +243,8 @@ function finalError(final) {
 /** The find a reply carries, whether wrapped ({find}) or not. */
 const findOf = (r) => (r?.find && typeof r.find === "object" ? r.find : r && typeof r === "object" && r.id ? r : null);
 
-async function findPeople(goal, { onEvent, signal } = {}) {
-  const final = await stream("/agents/outreach/find", { goal }, onEvent,
+async function findPeople(goal, { ask, ageBand, onEvent, signal } = {}) {
+  const final = await stream("/agents/outreach/find", { goal, ask, age_band: ageBand }, onEvent,
     { signal, isFinal: isBatchFinal });
   const find = final?.find && typeof final.find === "object" ? final.find : null;
   if (find) return { ...final, find };
@@ -269,7 +269,27 @@ async function draftBatch(findId, { picks, purpose, voice, length, note } = {}, 
   throw finalError(final);
 }
 
+// ── Beaker's sends: one Send all, then the server's queue ────────────────────
+
+/** Follow-ups for every card that is due, streamed: a card event as each one
+ *  lands ({type: "card", contact_id, status: "drafted" | "failed", message}),
+ *  then {type: "followups", contacts, failed}. */
+async function draftFollowups({ onEvent, signal } = {}) {
+  const final = await stream("/agents/outreach/followups/draft", {}, onEvent, { signal, isFinal: isBatchFinal });
+  if (final?.type === "followups") return { ...final, contacts: Array.isArray(final.contacts) ? final.contacts : [] };
+  throw finalError(final);
+}
+
+/** The student's own grade from their profile ("11"), or "" when it is not
+ *  there or cannot be read: the age question then starts with nothing picked. */
+async function studentGrade(userId) {
+  const { data, error } = await supabase.from("profiles").select("grade_level").eq("id", userId).maybeSingle();
+  return error || data?.grade_level == null ? "" : String(data.grade_level);
+}
+
 export const agentsApi = {
+  /** The grade on the student's profile, read to prefill the age question. */
+  studentGrade,
   /** What is left to spend (finds, drafts, sends today and in all, writes),
    *  the per-card limits, Gmail, the open find and any open try. */
   status:           ()                 => call("/agents/outreach/status"),
@@ -279,26 +299,44 @@ export const agentsApi = {
   googleDisconnect: ()                 => post("/agents/google/disconnect"),
   /** Saves the connection Google just granted, as the signed-in student. */
   googleFinish:     (code)             => post("/agents/google/finish", { code }),
-  /** SSE: search for 10 to 15 people who fit a goal. Resolves to {find}
-   *  (the find as getFind gives it); a find that failed or found too few
-   *  throws AgentApiError with the server's code, message and `refunded`, as
-   *  a refusal before the stream does (with its HTTP status). `opts`:
-   *  { onEvent, signal }. */
+  /** SSE: search for up to 60 people within reach who fit a goal. `ask`:
+   *  "call" | "shadow" | "research"; `ageBand`: "under_16" | "16_17" |
+   *  "18_plus". Resolves to {find} (the find as getFind gives it); a find
+   *  that failed or found too few throws AgentApiError with the server's code,
+   *  message and `refunded`, as a refusal before the stream does (with its
+   *  HTTP status). `opts`: { ask, ageBand, onEvent, signal }. */
   findPeople,
-  /** One of the student's finds: {id, status, goal, purpose_hint,
-   *  candidates, cards: {"<index>": {contact_id, status, address_kind, message}}}. */
+  /** One of the student's finds: {id, status, goal, ask, age_band, depth,
+   *  depth_items, programs, default_picks, purpose_hint, candidates,
+   *  cards: {"<index>": {contact_id, status, address_kind, message, flags}}}. */
   getFind,
   /** SSE: draft the picks ([{index, choice: "person" | "inbox"}]) with one
    *  purpose, voice, length and note. Card events go to `onEvent` as each
    *  lands. Resolves to {find, drafted, failed, refunded}; throws as findPeople
    *  does. `opts`: { onEvent, signal }. */
   draftBatch,
-  /** SSE. Resolves to {type: "draft" | "question" | "ambiguous" | "error"}.
+  /** SSE. Resolves to {type: "draft" | "question" | "reach" | "ambiguous" |
+   *  "error"}. "reach": the named person is out of reach ({try_id, name,
+   *  message}), and a body of {try_id, go_ahead} says whether to write anyway.
    *  `opts`: { signal }. */
   draft:            (body, onEvent, opts) => stream("/agents/outreach/draft", body, onEvent, opts),
   rewrite:          (id, body)         => post(`/agents/outreach/contacts/${encodeURIComponent(id)}/rewrite`, body),
   followup:         (id)               => post(`/agents/outreach/contacts/${encodeURIComponent(id)}/followup`),
   send:             (id, body)         => post(`/agents/outreach/contacts/${encodeURIComponent(id)}/send`, body),
+  /** Queue every email the student just approved. `kind`: "first" |
+   *  "followup"; `fromEmail`: the address the confirm named. -> { queued,
+   *  skipped: [{contact_id, name, message}], queue }. */
+  sendAll:          ({ kind, contactIds, fromEmail }) =>
+    post("/agents/outreach/send-all", { kind, contact_ids: contactIds, from_email: fromEmail }),
+  /** -> { queue }: the newest batch of sends and where it stands, or null. */
+  getQueue:         ()                 => call("/agents/outreach/queue"),
+  /** Everything still waiting is cancelled. -> { cancelled, queue }. */
+  cancelQueue:      ()                 => post("/agents/outreach/queue/cancel"),
+  /** Paused sends go back in line. -> { queue }. */
+  resumeQueue:      ()                 => post("/agents/outreach/queue/resume"),
+  /** SSE: draft a follow-up for every card that is due. Resolves to
+   *  {contacts, failed}. `opts`: { onEvent, signal }. */
+  draftFollowups,
 
   // Talon, the opportunity finder.
   /** Finds, searches and rechecks left, the limits, the prefill, and any open find. */
@@ -368,11 +406,11 @@ const COPY = {
   too_short: "That email is already short. Try another rewrite, or edit it yourself.",
 
   // Starting an outreach
-  NO_FINDS: "You have used both of your searches. Your board still works: add people by hand, or write to someone you have in mind.",
+  NO_FINDS: "You have used all of your searches. Your board still works: add people by hand, or write to someone you have in mind.",
   NO_DRAFTS: "You have used all the drafts this demo allows.",
-  bad_picks: "Pick between 1 and 10 people from the list who don't have a draft yet.",
+  bad_picks: "Pick between 1 and 50 people who don't have a draft yet, and at most 2 in one department.",
   find_not_ready: "That list isn't ready for drafts right now. Open it again from your board in a moment.",
-  no_tries: "You have used both of your tries. Your board still works: add people by hand, edit drafts and send what's ready.",
+  no_tries: "You have used all of your tries. Your board still works: add people by hand, edit drafts and send what's ready.",
   no_searches: "Beaker has run all the searches this demo allows. Your board still works: add people by hand, edit your drafts and send what's ready.",
   bad_goal: "Describe your goal in 8 to 300 characters.",
   bad_person: "Add the name of the person you want to write to.",
@@ -380,6 +418,7 @@ const COPY = {
   bad_candidate: "Pick one of the people on the list.",
   no_try: "That outreach was not found. Start a new one.",
   try_closed: "That outreach is already finished. Start a new one.",
+  go_ahead_needed: "Tell Beaker whether to write to them anyway.",
   card_deleted: "That card was deleted, so Beaker cannot finish this one.",
   search_failed: "Beaker could not finish searching just now. Please try again in a minute.",
   no_candidates: "Beaker could not find anyone who fits that goal. Try describing it another way.",
@@ -401,8 +440,8 @@ const COPY = {
   followups_spent: "You've sent both follow-ups for this contact.",
   followup_drafts_spent: "You've used all 3 follow-up drafts for this contact. You can still write one yourself.",
   no_email: "Add the email you sent to this card first, so Beaker can follow up on it.",
-  followup_failed: "Beaker couldn't write a follow-up just now. It wasn't counted, so try again in a minute.",
-  too_soon: "It's too soon to follow up. Give them at least 10 days after your last email.",
+  followup_failed: "Beaker couldn't write a follow-up just now. Try again in a minute.",
+  too_soon: "It's too soon to follow up. Give them about a week after your last email.",
 
   // Sending
   gmail_not_connected: "Connect Gmail to send from your own address.",
@@ -413,9 +452,15 @@ const COPY = {
   bad_address: "That email address does not look right. Check it and try again.",
   personal_address: "That looks like a personal address. Beaker only sends to a school or work address, or to one published on the person's own page.",
   already_emailed: "You've already emailed this person. Beaker sends one first email to each address.",
-  SEND_LIMIT: "That's 10 today. Send the rest tomorrow.",
+  SEND_LIMIT: "That's more than you can send right now. Send fewer, or wait until tomorrow.",
   send_failed: "Gmail didn't send the email. Nothing went out, so try again in a minute.",
   send_unconfirmed: "Gmail didn't confirm the send, so it may have gone out. Beaker won't send this one again. Check your Gmail Sent folder, and if it isn't there, copy the email or open it in your mail app, then press Mark as sent.",
+
+  // Send all
+  bad_list: "Pick between 1 and 50 emails to send.",
+  from_changed: "Your connected Gmail changed. Check the address and press Send all again.",
+  nothing_to_send: "None of these can be sent right now. Check each one and try again.",
+  queued: "This email is already waiting to be sent. Cancel it on the board first.",
 
   // Connecting Gmail
   expired: "That Gmail connection took too long to finish. Connect again.",
@@ -457,6 +502,7 @@ const SERVER_WORDS = new Set([
   "not_sent", "card_deleted", "followups_spent", "search_failed", "no_candidates", "not_found", "draft_failed",
   "timed_out", "no_searches", "changed", "too_short", "already_sent", "budget_unavailable",
   "NO_FINDS", "NO_DRAFTS", "bad_picks", "find_not_ready", "busy", "bad_purpose",
+  "bad_list", "from_changed", "nothing_to_send", "queued", "no_writes",
 ]);
 
 /** The copy to show for an AgentApiError, a final {type: "error"} event, or

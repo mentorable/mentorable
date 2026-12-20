@@ -15,6 +15,35 @@ export const PURPOSES = [
     hint: "One piece of advice on what to learn or read next." },
 ];
 
+/** What a whole batch asks for (voices.ASKS). Each one is written with the
+ *  purpose beside it. `asking`: the ask in a line about the emails. */
+export const ASKS = [
+  { key: "call", label: "A 15-minute call", hint: "Ask about their work and how they got there.",
+    asking: "Asking for a 15-minute call", purpose: "informational" },
+  { key: "shadow", label: "Shadow for a day", hint: "See what the job is like in person.",
+    asking: "Asking to shadow for a day", purpose: "internship" },
+  { key: "research", label: "Join research", hint: "Help or learn in a lab or on a project.",
+    asking: "Asking to join research", purpose: "research" },
+];
+
+export const purposeOf = (ask) => ASKS.find((a) => a.key === ask)?.purpose || null;
+/** The ask a purpose belongs to, or null. A mentorship note asks for a call. */
+export const askOf = (purpose) => (purpose === "mentorship" ? "call" : ASKS.find((a) => a.purpose === purpose)?.key || null);
+
+export const AGE_BANDS = [
+  { key: "under_16", label: "Under 16" },
+  { key: "16_17", label: "16 or 17" },
+  { key: "18_plus", label: "18 or older" },
+];
+
+/** The age range a grade points to, the same guess the backend makes, or null
+ *  when there is no grade to go by (the student then picks). */
+export function ageBandOf(grade) {
+  const g = parseInt(grade, 10);
+  if (g === 9 || g === 10) return "under_16";
+  return g === 11 || g === 12 ? "16_17" : null;
+}
+
 export const VOICES = [
   { key: "formal", label: "Formal and polished",
     hint: "Full sentences and titles, no contractions. Good for senior professors and program offices.",
@@ -66,7 +95,7 @@ export const FOLLOWUP_MAX_WORDS = 70;
 export const labelOf = (list, key) => list.find((o) => o.key === key)?.label || "";
 
 // ── What is left to spend (GET /agents/outreach/status) ──────────────────────
-// A find is one search for a goal: it shows 10 to 15 real people, and costs
+// A find is one search for a goal: it shows up to 60 real people, and costs
 // nothing more however many of them the student picks. A draft is one email
 // Beaker researches and writes, from a pick or for a named person. A find
 // that turns up too few people, and a draft that fails, are given back.
@@ -77,7 +106,10 @@ export function budgetOf(b) {
 }
 
 /** The most picks one batch drafts (service.PICK_MAX). */
-export const PICK_MAX = 10;
+export const PICK_MAX = 50;
+
+/** The most people one find writes to in one department (match.PER_DEPARTMENT). */
+export const PER_DEPARTMENT = 2;
 
 /** What is left of a unit ("finds" or "drafts") as { left, limit }, from
  *  status's `<unit>_left` (a number, or a { used, limit, left } count) or its
@@ -112,7 +144,7 @@ export function researchBlock(status, opts) {
 export const BLOCK_COPY = {
   finds: {
     title: "No searches left",
-    line: "You've used both of your searches, so I can't look for new people. You can still write to someone you have in mind, add people to your board by hand, and send what's ready.",
+    line: "You've used all of your searches, so I can't look for new people. You can still write to someone you have in mind, add people to your board by hand, and send what's ready.",
     short: "No searches left. You can still write to someone you have in mind.",
   },
   drafts: {

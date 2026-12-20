@@ -10,10 +10,11 @@ calls in the student's browser: the signed state it carries says whose
 connection it is. The browser sends its time zone in an X-Timezone header,
 used only while none is stored.
 
-The long calls (Beaker's find, batch and draft, Talon's find) are Server-Sent
-Events: a checklist of progress events, then one final event, then [DONE].
+The long calls (Beaker's find, batch, draft and follow-ups, Talon's find) are
+Server-Sent Events: a checklist of progress events, then one final event, then [DONE].
 Beaker's batch also sends one card event per pick as it lands or fails
-({"type": "card", "event": "card", ...}), before its final event. The work
+({"type": "card", "event": "card", ...}), before its final event, and its
+follow-ups one per card the same way. The work
 runs as a task that keeps going if the browser goes away, so a paid find or
 draft always ends on the board or refunded. The service stops a run at its
 own deadline and gives the unit back ("timed_out"); the stream has a later
@@ -47,6 +48,7 @@ from app.nodes.agents.essay import service as essay
 from app.nodes.agents.finder import service as finder
 from app.nodes.agents.google import GoogleError
 from app.nodes.agents.interview import service as interview
+from app.nodes.agents.outreach import queue as outbox
 from app.nodes.agents.outreach import service as svc
 from app.nodes.agents.outreach.service import AgentError
 from app.posthog_client import posthog_client
@@ -290,6 +292,43 @@ async def outreach_send(contact_id: str, raw: Request, user_id: str = Depends(ve
     return result
 
 
+# The send queue (outreach/queue.py). "Send all" queues the emails and answers
+# at once; the sender in this process sends them about a minute apart.
+# PostHog hears how many and of which kind, and nothing about who or what.
+
+@router.post("/outreach/send-all")
+async def outreach_send_all(raw: Request, user_id: str = Depends(verify_jwt)):
+    body = await _body(raw)
+    result = await _run(user_id, "send_all", lambda: outbox.send_all(user_id, body, _tz(raw)), private=True)
+    _track(user_id, "outreach_send_all", kind=body.get("kind"), queued=result["queued"],
+           skipped=len(result["skipped"]))
+    return result
+
+
+@router.get("/outreach/queue")
+async def outreach_queue(user_id: str = Depends(verify_jwt)):
+    return await _run(user_id, "queue", lambda: outbox.queue_status(user_id), private=True)
+
+
+@router.post("/outreach/queue/cancel")
+async def outreach_queue_cancel(user_id: str = Depends(verify_jwt)):
+    return await _run(user_id, "queue_cancel", lambda: outbox.cancel(user_id), private=True)
+
+
+@router.post("/outreach/queue/resume")
+async def outreach_queue_resume(user_id: str = Depends(verify_jwt)):
+    return await _run(user_id, "queue_resume", lambda: outbox.resume(user_id), private=True)
+
+
+@router.post("/outreach/followups/draft")
+async def outreach_draft_followups(raw: Request, user_id: str = Depends(verify_jwt)):
+    tz = _tz(raw)
+    # The service starts nothing past its deadline, and a draft already being
+    # written then may take one model call's time more.
+    return await _sse(user_id, "followups", lambda emit: svc.draft_followups(user_id, emit, tz),
+                      deadline=svc.FOLLOWUPS_DEADLINE + svc.RUN_DEADLINE, private=True)
+
+
 # ── Talon ─────────────────────────────────────────────────────────────────────
 # The brief never goes to PostHog: only the lane, and only when it is a real one.
 
@@ -519,6 +558,11 @@ async def google_finish(raw: Request, user_id: str = Depends(verify_jwt)):
         raise HTTPException(status_code=500, detail={"error": "server_error",
                                                      "message": "Could not save your Gmail connection. Connect again."})
     _track(user_id, "gmail_connected")
+    # Emails paused because Gmail had stopped working go on, when this is the
+    # address the student approved them from.
+    task = asyncio.get_running_loop().create_task(outbox.resume_after_connect(user_id))
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
     return result
 
 

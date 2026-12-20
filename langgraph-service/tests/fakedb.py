@@ -2,16 +2,17 @@
 
 Implements the query-builder subset the code uses, the unique constraints that
 matter (one memory per dedupe key, one first email per address, per canonical
-recipient and per sending Gmail address, and the primary keys in KEYS), the
-outreach tables' CHECK constraints, interview_mocks' (and its unique
-conversation_id), ON DELETE SET NULL for an outreach card, and Python mirrors
-of the memory SQL functions (recall_memories through rank.py, and the guarded
-saves) and of the agents' budget ones. These are mirrors: they let the Python around the database be
+recipient and per sending Gmail address, one live queue row per card and kind,
+and the primary keys in KEYS), the outreach tables' CHECK constraints, interview_mocks' (and its unique
+conversation_id), ON DELETE SET NULL (and, for the send queue, CASCADE) for an
+outreach card, and Python mirrors of the memory SQL functions (recall_memories
+through rank.py, and the guarded saves), of the agents' budget ones and of the
+send queue's claim. These are mirrors: they let the Python around the database be
 tested, and say nothing about the SQL itself.
 """
 import copy
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 
 DEFAULTS = {
@@ -23,7 +24,13 @@ DEFAULTS = {
                           "research": {}, "facts_to_verify": [], "followup_body": "", "notes": "",
                           "follow_up_on": None, "position": 0, "rewrites_used": 0, "followup_drafts_used": 0,
                           "follow_ups_sent": 0, "sent_via": None, "sent_at": None, "last_sent_at": None,
-                          "manual_sent_at": None, "gmail_thread_id": None, "message_id_header": None},
+                          "manual_sent_at": None, "gmail_thread_id": None, "message_id_header": None,
+                          # 20261220_beaker_v3.sql
+                          "reach": None, "unit": "", "flags": []},
+    "outreach_finds": {"status": "searching", "purpose_hint": None, "candidates": [], "picks": [], "ask": None,
+                       "age_band": None, "depth": None, "depth_items": [], "programs": []},
+    "outreach_queue": {"subject": "", "status": "queued", "attempts": 0, "code": None, "message": None,
+                       "claimed_at": None, "settled_at": None},
     "outreach_tries": {"status": "open", "goal": "", "candidates": [], "pending_question": None, "contact_id": None},
     "outreach_sends": {"contact_id": None, "status": "sending", "gmail_message_id": None, "gmail_thread_id": None,
                        "from_email": None, "to_key": None},
@@ -35,6 +42,7 @@ DEFAULTS = {
 # Columns whose SQL default is now().
 NOW_DEFAULTS = {
     "outreach_contacts": ("updated_at",),
+    "outreach_finds": ("updated_at",),
     "outreach_tries": ("updated_at",),
     "outreach_sends": ("sent_at",),
     "interview_mocks": ("started_at", "updated_at"),
@@ -59,6 +67,13 @@ def _at_most(n):
 
 def _one_of(*values, nullable=False):
     return lambda v: (nullable and v is None) or v in values
+
+
+def _json_list(items, size):
+    """A JSONB array of at most `items` items and `size` bytes as text."""
+    import json
+    return lambda v: (isinstance(v, list) and (items is None or len(v) <= items)
+                      and (size is None or len(json.dumps(v, ensure_ascii=False).encode()) <= size))
 
 
 def _email_ok(v):
@@ -86,6 +101,26 @@ OUTREACH_CHECKS = {
         "follow_ups_sent": lambda v: isinstance(v, int) and v >= 0,
         "sent_via": _one_of("gmail", "manual", nullable=True),
         "gmail_thread_id": _at_most(200), "message_id_header": _at_most(300),
+        "reach": _one_of("approachable", "senior", "out_of_reach", nullable=True),
+        "unit": lambda v: v is None or _within(0, 160)(v), "flags": lambda v: v is None or _json_list(6, 3000)(v),
+    },
+    # 20261209_beaker_v2.sql and 20261220_beaker_v3.sql
+    "outreach_finds": {
+        "status": _one_of("searching", "ready", "drafting", "done", "refunded", "failed"),
+        "goal": _within(8, 300), "candidates": lambda v: _json_list(None, 120000)(v),
+        "picks": lambda v: _json_list(50, None)(v),
+        "purpose_hint": _one_of("research", "informational", "internship", "mentorship", nullable=True),
+        "ask": _one_of("call", "shadow", "research", nullable=True),
+        "age_band": _one_of("under_16", "16_17", "18_plus", nullable=True),
+        "depth": _one_of("none", "some", nullable=True),
+        "depth_items": lambda v: _json_list(8, 2000)(v), "programs": lambda v: _json_list(6, 8000)(v),
+    },
+    "outreach_queue": {
+        "kind": _one_of("first", "followup"), "from_email": _within(3, 254), "to_email": _within(3, 254),
+        "subject": _within(0, 200), "body": _within(1, 4000), "batch_id": lambda v: bool(v),
+        "send_after": lambda v: bool(v), "attempts": lambda v: isinstance(v, int) and v >= 0,
+        "status": _one_of("queued", "sending", "sent", "failed", "cancelled", "paused"),
+        "code": _at_most(60), "message": _at_most(300),
     },
     "outreach_tries": {
         "status": _one_of("open", "drafted", "refunded"), "mode": _one_of("person", "goal"),
@@ -155,8 +190,10 @@ class FakeDB:
         self.t = {k: [] for k in ["profiles", "student_activities", "student_awards",
                                   "student_courses", "student_test_scores", "student_memories",
                                   "chat_sessions", "agent_usage", "google_connections",
-                                  "outreach_contacts", "outreach_tries", "outreach_sends",
-                                  "interview_mocks"]}
+                                  "outreach_contacts", "outreach_tries", "outreach_sends", "outreach_finds",
+                                  "outreach_queue", "interview_mocks"]}
+        # The database's now(), for the functions that read it (the claim).
+        self.clock = lambda: datetime.now(timezone.utc)
         self.emails = {}
         self.calls = []
 
@@ -191,6 +228,14 @@ class FakeDB:
             for col, ok in OUTREACH_CHECKS[table].items():
                 if not ok(row.get(col)):
                     raise Violation(f"new row for relation {table} violates check constraint on {col}")
+        if table == "outreach_queue":
+            live = ("queued", "sending", "paused")
+            if row.get("status") in live and any(
+                    (r.get("contact_id"), r.get("kind")) == (row.get("contact_id"), row.get("kind"))
+                    and r.get("status") in live for r in rows):
+                raise Violation("duplicate key value violates unique constraint outreach_queue_live_key")
+            if not any(c.get("id") == row.get("contact_id") for c in self.t["outreach_contacts"]):
+                raise Violation("insert violates foreign key constraint outreach_queue_contact_id_fkey")
         if table == "interview_mocks":
             for col, ok in INTERVIEW_CHECKS.items():
                 if not ok(row.get(col)):
@@ -222,6 +267,8 @@ class FakeDB:
                 for r in self.t[child]:
                     if r.get("contact_id") in ids:
                         r["contact_id"] = None
+            # ON DELETE CASCADE: an email waiting to go goes with its card.
+            self.t["outreach_queue"] = [r for r in self.t["outreach_queue"] if r.get("contact_id") not in ids]
 
 
 def _match(row, filters):
@@ -329,7 +376,9 @@ class Query:
                         continue
                 row = {**DEFAULTS.get(t, {}), **copy.deepcopy(item)}
                 row.setdefault("id", str(uuid.uuid4()))
-                row.setdefault("created_at", datetime.now(timezone.utc).isoformat())
+                # The queue's rows are aged by the code under test, so they follow its clock.
+                made = db.clock() if t == "outreach_queue" else datetime.now(timezone.utc)
+                row.setdefault("created_at", made.isoformat())
                 for col in NOW_DEFAULTS.get(t, ()):
                     row.setdefault(col, datetime.now(timezone.utc).isoformat())
                 if t == "student_memories":
@@ -341,6 +390,9 @@ class Query:
                     if self.action == "upsert" and self.opts.get("ignore"):
                         continue
                     raise
+                if t == "outreach_queue" and any((r["contact_id"], r["kind"]) == (row["contact_id"], row["kind"])
+                                                 for r in staged):
+                    raise Violation("duplicate key value violates unique constraint outreach_queue_live_key")
                 staged.append(row)
             db.t[t].extend(staged)
             out = copy.deepcopy(merged + staged)
@@ -445,3 +497,21 @@ class RPC:
             if r["user_id"] == p_user_id and r["agent"] == p_agent and r["kind"] == p_kind and r["bucket"] == p_bucket:
                 r["used"] = max(0, r["used"] - 1)
         return None
+
+    def _outreach_claim_sends(self, p_min_gap, p_limit):
+        """20261220_beaker_v3.sql: each student's earliest due row, unless one
+        of theirs is on its way or settled (sent or failed) within the gap."""
+        now, rows = self.db.clock(), self.db.t["outreach_queue"]
+        held = {r["user_id"] for r in rows
+                if r["status"] == "sending" or (r["status"] in ("sent", "failed") and r.get("settled_at")
+                                                and _instant(r["settled_at"]) > now - timedelta(seconds=p_min_gap))}
+        due = sorted((r for r in rows if r["status"] == "queued" and _instant(r["send_after"]) <= now),
+                     key=lambda r: (_instant(r["send_after"]), r["created_at"], r["id"]))
+        taken = []
+        for r in due:
+            if r["user_id"] in held or len(taken) >= p_limit:
+                continue
+            held.add(r["user_id"])
+            r.update(status="sending", claimed_at=now.isoformat(), attempts=r["attempts"] + 1, code=None, message=None)
+            taken.append(copy.deepcopy(r))
+        return taken
