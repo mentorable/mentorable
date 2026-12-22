@@ -284,10 +284,6 @@ function LaptopRecord() {
               borderRadius: 5, boxShadow: "inset 0 1px 3px rgba(0,0,0,0.18), 0 1px 0 rgba(255,255,255,0.3)" }}/>
           </div>
         </div>
-        {/* Fade away */}
-        <div style={{ position: "absolute", bottom: -30, left: 0, right: 0, height: 100,
-          background: "linear-gradient(to bottom, transparent, #faf8f4)",
-          pointerEvents: "none", zIndex: 10 }}/>
       </motion.div>
     </div>
   );
