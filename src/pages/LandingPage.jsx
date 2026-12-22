@@ -791,14 +791,14 @@ export default function LandingPage() {
           flip={false}/>
       </div>
 
-      {/* The agents: three cards that open on hover */}
+      {/* The agents: four cards that open on hover */}
       <section style={{ maxWidth: 1120, margin: "0 auto", padding: "4.5rem clamp(1.25rem,4vw,2.5rem) 2rem" }}>
         <FadeUp style={{ textAlign: "center", marginBottom: "2.8rem" }}>
           <FeatureNumber>02</FeatureNumber>
           <Heading italic="Meet" rest="your agents." size="clamp(2rem,3.6vw,2.9rem)"/>
           <p style={{ fontFamily: BODY, fontWeight: 300, fontSize: "1.02rem", color: MUT,
             lineHeight: 1.85, margin: "1.6rem auto 0", maxWidth: 520 }}>
-            Three specialists that do the legwork for you, check their work against real sources, and leave every decision to you.
+            Four specialists that do the legwork for you, check their work against real sources, and leave every decision to you.
           </p>
         </FadeUp>
         <AgentPanels/>

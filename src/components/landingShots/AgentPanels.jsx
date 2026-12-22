@@ -4,14 +4,15 @@ import { SpeechBubble, TIP } from "./PixelSpeechBubble.jsx";
 import { BEACH_SCENE } from "../agents/outreach/BeachScene.jsx";
 import { RIDGE_SCENE } from "../agents/finder/RidgeScene.jsx";
 import { NIGHT_SCENE } from "../agents/essay/home/NightScene.jsx";
+import { MARSH_SCENE } from "../agents/interview/MarshScene.jsx";
 
-// The landing page's agents: three tall cards, each on its own scene from
-// the app (Beaker's beach lab, Talon's dawn ridge, Quill's night desk). Point
-// at one (or focus it) and it widens into a square, its scene opening out
-// and the agent saying what it does in a speech bubble; the others narrow to make room. The mascot
-// plays while the card is widening and holds still once it has settled, and
-// the scene's own loops (clouds, stars, bubbles) do the same. On a phone the
-// cards stack, open, and hold still.
+// The landing page's agents: four tall cards, each on its own scene from the
+// app (Beaker's beach lab, Talon's dawn ridge, Quill's night desk, Poise's
+// marsh). Point at one (or focus it) and it widens into a square, its scene
+// opening out and the agent saying what it does in a speech bubble; the others
+// narrow to make room. The mascot plays while the card is widening and holds
+// still once it has settled, and the scene's own loops (clouds, stars, bubbles)
+// do the same. On a phone the cards stack, open, and hold still.
 
 const SANS = "'Outfit', 'Raleway', sans-serif";
 const EXPAND_MS = 650;
@@ -30,18 +31,22 @@ const AGENTS = [
     id: "quill", name: "Quill", role: "Essay owl", scene: NIGHT_SCENE, ink: "#ffffff",
     says: "I help with your Common App essays. My notes quote your own sentences and ask what a careful reader would. I never write or edit a word for you.",
   },
+  {
+    id: "poise", name: "Poise", role: "Interview heron", scene: MARSH_SCENE, ink: "#ffffff",
+    says: "I run practice interviews out loud, for a college or an internship. Afterward you get notes on your answers, quoting your own words, and a score from 1 to 5 on four skills. I never write an answer for you.",
+  },
 ];
 
 const CSS = `
 .lp-agents { display: flex; gap: 18px; height: 460px; }
 .lp-agent { position: relative; flex: 1 1 0; min-width: 0; border-radius: 22px; overflow: hidden; cursor: default; outline: none;
   transition: flex-grow ${EXPAND_MS}ms ${EASE}, box-shadow 300ms ease; box-shadow: 0 10px 30px rgba(20,20,19,0.10); }
-.lp-agent[data-open="true"] { flex-grow: 2.15; box-shadow: 0 18px 44px rgba(20,20,19,0.16); }
+.lp-agent[data-open="true"] { flex-grow: 2.4; box-shadow: 0 18px 44px rgba(20,20,19,0.16); }
 .lp-agent:focus-visible { box-shadow: 0 0 0 3px #faf8f4, 0 0 0 6px #1d4ed8; }
 .lp-agent-still * { animation-play-state: paused !important; }
 .lp-agent-body { transition: opacity 380ms ease 220ms, transform 380ms ease 220ms; }
 .lp-agent[data-open="false"] .lp-agent-body { opacity: 0; transform: translateY(8px); transition: opacity 160ms ease, transform 160ms ease; }
-@media (max-width: 820px) {
+@media (max-width: 940px) {
   .lp-agents { flex-direction: column; height: auto; }
   .lp-agent, .lp-agent[data-open] { flex: none; height: 540px; }
   .lp-agent[data-open] .lp-agent-body { opacity: 1; transform: none; }
@@ -98,7 +103,7 @@ function Panel({ agent, open, stacked, onOpen, onClose }) {
         </div>
       </div>
 
-      <div style={{ position: "relative", padding: "26px 28px", color: agent.ink }}>
+      <div style={{ position: "relative", padding: "26px 20px 26px 22px", color: agent.ink }}>
         <h3 style={{ margin: 0, fontFamily: SANS, fontWeight: 800, fontSize: "2rem", letterSpacing: "-0.03em", lineHeight: 1.1,
           textShadow: "0 2px 0 rgba(0,0,0,0.22)" }}>{agent.name}</h3>
         <p style={{ margin: "4px 0 0", fontFamily: SANS, fontWeight: 700, fontSize: "1rem", textShadow: "0 1px 0 rgba(0,0,0,0.25)" }}>{agent.role}</p>
@@ -116,7 +121,7 @@ function Panel({ agent, open, stacked, onOpen, onClose }) {
 
 export default function AgentPanels() {
   const [open, setOpen] = useState(null);
-  const stacked = useMedia("(max-width: 820px)");
+  const stacked = useMedia("(max-width: 940px)");
   return (
     <>
       <style>{CSS}</style>
