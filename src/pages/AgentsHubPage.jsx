@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { requireUser } from "../lib/auth.js";
 import { agentsApi } from "../lib/agentsApi.js";
-import { AGENTS, POISE_LINES, QUILL_LINES, TALON_LINES } from "../lib/agents/registry.js";
+import { AGENTS, BEAKER_LINES, POISE_LINES, QUILL_LINES, TALON_LINES } from "../lib/agents/registry.js";
 import AgentCard from "../components/agents/AgentCard.jsx";
 import { Glyph } from "../components/agents/Icons.jsx";
 import {
@@ -28,10 +28,10 @@ const REAL_API = {
 
 /** A count line under an agent's tagline: a stamp, then the words. Amber when
  *  the agent can't start anything new, with `still`, what does still work
- *  (the board, for Beaker and Talon). */
-function CountLine({ stamp, stopped, still = "Your board still works.", children }) {
+ *  (the board, for Beaker and Talon), or when something is due (`due`). */
+function CountLine({ stamp, stopped, due = false, still = "Your board still works.", children }) {
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: stopped ? AMBER_TEXT : TEXT_MUTED,
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: stopped || due ? AMBER_TEXT : TEXT_MUTED,
       fontVariantNumeric: "tabular-nums" }}>
       <Glyph kind={stamp} size={16} />
       <span>
@@ -44,15 +44,24 @@ function CountLine({ stamp, stopped, still = "Your board still works.", children
 
 /** Searches and emails left to send, or why Beaker can't start anything new
  *  (no drafts left: every email Beaker writes spends one). While a Send all is
- *  going out, how many are left. */
+ *  going out, how many are left. When someone who wrote back is owed a note
+ *  today (or it is late), that, in amber words. */
 function BeakerLine({ text, block, status }) {
   const queue = status?.queue;
   const waiting = waitingCount(status, queue);
+  const due = Number.isInteger(status?.tasks_due) && status.tasks_due > 0 ? status.tasks_due : 0;
   // A Send all on its way comes first: it is what the student is waiting on.
   if (waiting > 0) {
     return (
       <CountLine stamp="letter">
         {queue?.paused ? `Sending is paused, ${waiting} still waiting` : `Sending your emails, ${waiting} to go`}
+      </CountLine>
+    );
+  }
+  if (due) {
+    return (
+      <CountLine stamp="clock" due>
+        {BEAKER_LINES.hubTodo(due)}
       </CountLine>
     );
   }

@@ -389,9 +389,10 @@ def test_status_before_anything_and_with_an_open_find_and_try(w, b):
     out = run(svc.status(U, "America/Los_Angeles"))
     assert out == {
         "finds_left": 3, "drafts_left": 110, "sends_left_today": 50, "sends_left_total": 100, "writes_left": 20,
-        "nudges_left": 200,
+        "nudges_left": 200, "reads_left": 150, "replies_left": 150, "tasks_open": 0, "tasks_due": 0,
         "limits": {"rewrites_per_card": 3, "followup_drafts_per_card": 3, "followups_per_card": 2,
-                   "followup_after_days": 7, "max_words": 175, "pick_max": 50, "per_department": 2},
+                   "followup_after_days": 7, "max_words": 175, "pick_max": 50, "per_department": 2,
+                   "reply_max": 8000, "redrafts_per_task": 3, "attach_max": 2 * 1024 * 1024},
         "gmail": {"configured": True, "connected": False, "email": None},
         "open_find": None, "open_try": None, "contacts": [], "queue": None, "followups_due": 0,
     }

@@ -852,6 +852,83 @@ function ReviewSheet({ rows: initial, onConfirm, onClose, saving }) {
   );
 }
 
+// ─── Add from a link (Beaker's "Add to Portfolio") ───────────────────────────
+// /portfolio?add=activity&title=...&organization=...&category=... opens this
+// sheet with those filled in. It writes nothing: the row is added only when
+// the student presses Add here, through the page's own add.
+
+// The Common App categories (the same list the backend keeps). A category
+// from a link that is not one of these is left out.
+const ACTIVITY_CATEGORIES = [
+  "Academic", "Art", "Athletics: Club", "Athletics: JV/Varsity", "Career Oriented",
+  "Community Service (Volunteer)", "Computer/Technology", "Cultural", "Dance", "Debate/Speech",
+  "Environmental", "Family Responsibilities", "Foreign Exchange", "Foreign Language",
+  "Internship", "Journalism/Publication", "Junior R.O.T.C.", "LGBT", "Music: Instrumental",
+  "Music: Vocal", "Religious", "Research", "Robotics", "School Spirit",
+  "Science/Math", "Student Govt./Politics", "Theater/Drama", "Work (Paid)", "Other",
+];
+const CATEGORY_OPTIONS = ACTIVITY_CATEGORIES.map((c) => ({ value: c, label: c }));
+
+/** The activity a link asks the page to start, or null. Clipped to what the
+ *  fields hold; nothing in it is trusted beyond being shown in the form. */
+function readPrefill(search) {
+  let q;
+  try { q = new URLSearchParams(search || ""); } catch { return null; }
+  if (q.get("add") !== "activity") return null;
+  const clip = (v, n) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
+  const category = q.get("category");
+  return {
+    title: clip(q.get("title"), 100),
+    organization: clip(q.get("organization"), 100),
+    category: ACTIVITY_CATEGORIES.includes(category) ? category : null,
+  };
+}
+
+function PrefillSheet({ initial, onAdd, onClose }) {
+  const headId = useId();
+  const [v, setV] = useState(() => ({ position: "", description: "", ...initial }));
+  const set = (k) => (val) => setV((prev) => ({ ...prev, [k]: val }));
+  const ready = v.title.trim().length > 0;
+  return (
+    <Sheet onClose={onClose} labelledBy={headId} width={600}>
+      <SheetTitle id={headId}>Add to your Portfolio</SheetTitle>
+      <p style={sheetLead}>
+        Beaker filled in what it knew from your outreach. Change anything you like. Nothing is added until you press Add.
+      </p>
+      <Field label="Name" style={{ marginBottom: 14 }}>
+        {(id) => <Input id={id} data-autofocus="" value={v.title} maxLength={100} onChange={set("title")} placeholder="e.g. Job shadow" />}
+      </Field>
+      <div style={{ ...fieldRow, marginBottom: 14 }}>
+        <Field label="Your role" style={{ flex: 1, minWidth: 150 }}>
+          {(id) => <Input id={id} value={v.position} maxLength={50} onChange={set("position")} placeholder="e.g. Shadow" />}
+        </Field>
+        <Field label="Organization" style={{ flex: 1, minWidth: 150 }}>
+          {(id) => <Input id={id} value={v.organization} maxLength={100} onChange={set("organization")} />}
+        </Field>
+      </div>
+      <DescriptionField value={v.description} onChange={set("description")} />
+      <Field label="Category" style={{ marginBottom: 20 }}>
+        {(id) => <Select id={id} value={v.category} onChange={set("category")} options={CATEGORY_OPTIONS} />}
+      </Field>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <Button kind="primary" disabled={!ready} style={{ flex: "1 1 200px" }}
+          onClick={() => onAdd({
+            title: v.title.trim(), position: v.position.trim() || null, organization: v.organization.trim() || null,
+            description: v.description.trim() || null, category: v.category || null,
+          })}>
+          Add
+        </Button>
+        <Button kind="secondary" onClick={onClose} style={{ flex: "0 0 auto" }}>
+          Not now
+        </Button>
+      </div>
+      {!ready && (
+        <p style={{ ...fieldHint, marginTop: 10 }}>Give it a name to add it.</p>
+      )}
+    </Sheet>
+  );
+}
+
 // ─── Export ───────────────────────────────────────────────────────────────────
 
 const pickTitle = { fontFamily: SANS, fontSize: "0.95rem", fontWeight: 700, color: TEXT_MID, margin: "0 0 8px" };
@@ -1210,6 +1287,7 @@ export default function PortfolioPage({ navigate }) {
   const [notice, setNotice] = useState(null);               // { text, error, action, undo }
   const [adding, setAddingTo] = useState(null);             // the list an Add is waiting on
   const [justAdded, setJustAdded] = useState(null);         // opens the item just added
+  const [prefill, setPrefill] = useState(null);             // an activity a link asked to start (?add=activity)
   const fileRef = useRef(null);
   const focusNext = useRef(null);
   const { status, begin, end } = useSaveStatus();
@@ -1224,6 +1302,14 @@ export default function PortfolioPage({ navigate }) {
         setRecord(rec);
         setUploadsUsed(usage.portfolio_uploads_used ?? 0);
         setExportsUsed(usage.resume_exports_used ?? 0);
+        // "Add to Portfolio" from Beaker: open the form, then drop the link's
+        // query so a refresh or Back does not open it again.
+        const pre = readPrefill(window.location.search);
+        if (pre) {
+          setPrefill(pre);
+          setTab("ecs");
+          navigate?.("/portfolio", { replace: true });
+        }
         setPhase("ready");
       } catch (e) {
         // Without this the page sits on the spinner forever and the only trace
@@ -1731,6 +1817,13 @@ export default function PortfolioPage({ navigate }) {
       </div>
 
       <AnimatePresence>
+        {prefill && (
+          <PrefillSheet key="prefill" initial={prefill} onClose={() => setPrefill(null)}
+            onAdd={(values) => {
+              setPrefill(null);
+              add("student_activities", "activities", { ...values, detail_level: "name_only", grade_levels: [] }, "the activity");
+            }} />
+        )}
         {extracted && (
           <ReviewSheet key="review" rows={extracted} saving={addingExtracted}
             onConfirm={confirmExtracted} onClose={() => setExtracted(null)} />

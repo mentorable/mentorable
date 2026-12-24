@@ -5,8 +5,8 @@ import { agentErrorMessage, agentsApi, finishGmailReturn } from "../lib/agentsAp
 import { BEAKER_LINES } from "../lib/agents/registry.js";
 import {
   STAGES, addContact, beakerBudget, budgetText, defaultFollowUpOn, deleteContact, followUpDue, groupByStage,
-  isWaiting, lastSentAt, loadBoard, moveContact, placeAt, queueByContact, sentStampFor, stageLabel, toContact, topPosition,
-  updateContact, daysSinceSent, withQueue,
+  isWaiting, lastSentAt, loadBoard, loadTasks, moveContact, placeAt, queueByContact, sentStampFor, stageLabel, toContact,
+  topPosition, updateContact, daysSinceSent, withQueue,
 } from "../lib/outreach.js";
 import { ArrowGlyph, Glyph } from "../components/agents/Icons.jsx";
 import {
@@ -19,6 +19,11 @@ import BoardToast from "../components/agents/outreach/BoardToast.jsx";
 import ContactDrawer from "../components/agents/outreach/ContactDrawer.jsx";
 import GmailConnectSheet from "../components/agents/outreach/GmailConnectSheet.jsx";
 import SendStrip from "../components/agents/outreach/list/SendStrip.jsx";
+import TodoZone from "../components/agents/outreach/todo/TodoZone.jsx";
+import OutcomeSheet from "../components/agents/outreach/todo/OutcomeSheet.jsx";
+import {
+  dueNowCount, goesOnPortfolio, openTasks, outcomeOf, taskLine, taskPath,
+} from "../components/agents/outreach/todo/todoRules.js";
 import { useSendQueue } from "../components/agents/outreach/list/useSendQueue.js";
 import { pageLinkIn } from "../components/agents/outreach/ContactForm.jsx";
 import { SR_ONLY, boardRing } from "../components/agents/outreach/BoardUi.js";
@@ -36,6 +41,14 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 // the backend sends them, and the cards move as they go. The list they came
 // from, and the list of follow-ups that are due, open from their zones.
 //
+// When someone writes back and the student pastes the reply on the card,
+// what they now owe (a thank-you, their CV, times to meet) becomes a task.
+// Open tasks sit in the To do zone at the top of the board, soonest first:
+// "Open" goes to the card's reply flow, "Done" and "Dismiss" take one off.
+// Tasks are read through the student's own rows (RLS) and changed through
+// the backend, which checks the dates. A card that ends (moved to Closed, or
+// its flag pressed in Done) asks "How did it end?" (OutcomeSheet).
+//
 // Moves are optimistic: the card jumps at once and jumps back, with a
 // message, if the save fails. Desktop drags between zones; every card also
 // has a "Move to" menu, the only way on a phone.
@@ -44,6 +57,9 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 // made-up data when checking it by hand (see CollegeListPage).
 const REAL_API = {
   requireUser, loadBoard, addContact, updateContact, moveContact, deleteContact,
+  loadTasks: (userId) => loadTasks({ userId, status: "open" }),
+  updateTask: (id, patch) => agentsApi.updateTask(id, patch),
+  setOutcome: (contactId, outcome) => agentsApi.setOutcome(contactId, outcome),
   status: () => agentsApi.status(),
   getQueue: () => agentsApi.getQueue(), cancelQueue: () => agentsApi.cancelQueue(), resumeQueue: () => agentsApi.resumeQueue(),
   googleConnect: (returnTo) => agentsApi.googleConnect(returnTo), googleFinish: (code) => agentsApi.googleFinish(code),
@@ -59,6 +75,9 @@ const GMAIL_NOTES = {
   wrong_account: { message: "That Gmail connection was started from a different Mentorable account, so it wasn't saved.", tone: "error" },
 };
 const LIST = "/agents/outreach/list";
+
+/** The tasks a read answered with: a list, or { tasks: [...] }. */
+const taskRows = (r) => (Array.isArray(r) ? r : Array.isArray(r?.tasks) ? r.tasks : []);
 
 /** The emails a Send all just queued (?queued=48, set by the list page), or 0. */
 function readQueued(search) {
@@ -98,6 +117,8 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
   const [toast, setToast] = useState(null);
   const [announce, setAnnounce] = useState("");
   const [reconnecting, setReconnecting] = useState(false);   // the Gmail sheet, from a paused strip
+  const [tasks, setTasks] = useState([]);           // outreach_tasks rows; only open ones are shown
+  const [ending, setEnding] = useState(null);       // the card "How did it end?" is open for
   const alive = useRef(true);
   const toastTimer = useRef(null);
   const focusAfterMove = useRef(null);
@@ -115,14 +136,22 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
   const pendingNow = useRef(pending);
   pendingNow.current = pending;
   const userNow = useRef(null);
+  // Tasks are a side read: the board works without them (no zone is drawn).
+  const readTasks = useCallback((uid) => {
+    if (!uid || !api.loadTasks) return;
+    Promise.resolve(api.loadTasks(uid))
+      .then((r) => { if (alive.current) setTasks(taskRows(r)); })
+      .catch((e) => console.warn("[outreach] tasks failed:", e?.code || e?.name || "error"));
+  }, [api]);
   const refreshAll = useCallback(async () => {
     if (!userNow.current) return;
     api.status().then((s) => { if (alive.current && s) setStatus(s); }).catch(() => {});
+    readTasks(userNow.current);
     try {
       const rows = await api.loadBoard(userNow.current);
       if (alive.current && !pendingNow.current.size) setCards(rows);
     } catch { /* the next change reads it again */ }
-  }, [api]);
+  }, [api, readTasks]);
   const { queue, seed, refresh: refreshQueue, cancel, resume } = useSendQueue(api, refreshAll);
 
   const load = useCallback(async () => {
@@ -134,9 +163,16 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
     setUserId(user.id);
     userNow.current = user.id;
     // What is left to spend, and Gmail, come from the backend; the board works without them.
+    // The status call is also when the backend adds a due check-in task, so
+    // the tasks are read again once it has answered.
     api.status()
-      .then((s) => { if (alive.current) { setStatus(s || null); seed(s?.queue); } })
+      .then((s) => {
+        if (!alive.current) return;
+        setStatus(s || null); seed(s?.queue);
+        if (Number.isInteger(s?.tasks_open)) readTasks(user.id);
+      })
       .catch((e) => console.warn("[outreach] status failed:", e));
+    readTasks(user.id);
     try {
       const rows = await api.loadBoard(user.id);
       if (!alive.current) return;
@@ -146,7 +182,7 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
       console.error("[outreach] board load failed:", e);
       if (alive.current) setPhase("error");
     }
-  }, [api, navigate, seed]);
+  }, [api, navigate, seed, readTasks]);
 
   useEffect(() => {
     alive.current = true;
@@ -197,6 +233,9 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
   const openTry = !openFind && status?.open_try?.id ? status.open_try : null;
   const due = shown.filter((c) => followUpDue(c, today))
     .sort((a, b) => (daysSinceSent(b, today) ?? 0) - (daysSinceSent(a, today) ?? 0));
+  const todo = useMemo(() => openTasks(tasks), [tasks]);
+  const todoNow = dueNowCount(todo, today);
+  const cardsById = useMemo(() => new Map(shown.map((c) => [c.id, c])), [shown]);
 
   // After a move from the menu, focus follows the card to its new place (or,
   // if it is gone, lands on the board's heading).
@@ -242,8 +281,9 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
     markPending(touched, true);
     if (fromMenu) focusAfterMove.current = card.id;
 
+    let saved = null;
     try {
-      const saved = await api.moveContact(userId, card.id, stage, plan.position, extra);
+      saved = await api.moveContact(userId, card.id, stage, plan.position, extra);
       if (!alive.current) return;
       setCards((prev) => prev.map((c) => (c.id === saved.id ? saved : c)));
     } catch (e) {
@@ -271,6 +311,10 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
     }
     markPending(touched, false);
     setAnnounce(`${card.name} moved to ${stageLabel(stage)}.`);
+    // Closing a card is when it ended: ask how, once (Not now records nothing).
+    if (stage === "closed" && card.stage !== "closed" && !outcomeOf(card.outcome)) {
+      setEnding({ ...card, ...saved, outcome: card.outcome ?? null });
+    }
   };
 
   const moveToStage = (card, stage) => move(card, stage, 0, { fromMenu: true });
@@ -359,6 +403,8 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
     await api.deleteContact(userId, card.id);
     if (!alive.current) return;
     setCards((prev) => prev.filter((c) => c.id !== card.id));
+    // Its tasks go with it in the database; the zone follows at once.
+    setTasks((prev) => prev.filter((t) => t.contact_id !== card.id && t.to_contact_id !== card.id));
     setDrawer(null);
     notify(`Deleted ${card.name}.`);
   };
@@ -381,6 +427,37 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
     const card = drawerCard;
     setDrawer(null);
     if (card) navigate?.(`/agents/outreach/${card.id}`);
+  };
+
+  // ─── To do and outcomes ─────────────────────────────────────────────────────
+
+  // Done or Dismiss: the row leaves at once and comes back, with a message,
+  // if the change does not save. The backend holds the task's status.
+  const settleTask = async (task, status) => {
+    const { what } = taskLine(task, cardsById);
+    const left = todo.filter((t) => t.id !== task.id).length;
+    setTasks((prev) => prev.filter((t) => t.id !== task.id));
+    // The zone goes with its last row: focus lands on the board's heading.
+    if (!left) requestAnimationFrame(() => boardHeadingRef.current?.focus());
+    try {
+      await api.updateTask(task.id, { status });
+      if (alive.current) notify(status === "done" ? `Done: ${what}.` : `Dismissed: ${what}.`);
+    } catch (e) {
+      console.warn("[outreach] task update failed:", e?.code || e?.name || "error");
+      if (!alive.current) return;
+      setTasks((prev) => (prev.some((t) => t.id === task.id) ? prev : [...prev, task]));
+      notify(`Couldn't save that change to "${what}". It's back on your list.`, "error");
+    }
+  };
+
+  const saveOutcome = async (card, outcome) => {
+    const res = await api.setOutcome(card.id, outcome);
+    if (!alive.current) return;
+    // Recording an outcome closes the card on the backend: the board follows.
+    const stage = STAGES.some((s) => s.key === res?.contact?.stage) ? res.contact.stage : outcome ? "closed" : null;
+    setCards((prev) => prev.map((c) => (c.id === card.id ? { ...c, outcome, ...(stage ? { stage } : {}) } : c)));
+    const o = outcomeOf(outcome);
+    if (o && !goesOnPortfolio(outcome)) notify(`Saved. ${card.name}: ${o.short}.`);
   };
 
   // ─── Layout ─────────────────────────────────────────────────────────────────
@@ -429,8 +506,10 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
   // Beaker always says something from the desk: why nothing new can start,
   // the invitation on an empty board, the follow-up that is due (the nudge
   // under it lists the cards), or hello.
+  // Something owed to a person who wrote back comes before a follow-up.
   const hello = stop ? stop.line
     : empty ? (noFinds ? BLOCK_COPY.finds.line : BEAKER_LINES.boardEmpty)
+    : todoNow ? BEAKER_LINES.todoDue(todoNow)
     : due.length ? BEAKER_LINES.nudge(due[0].name, daysSinceSent(due[0], today))
     : noFinds ? BLOCK_COPY.finds.line
     : BEAKER_LINES.boardHello;
@@ -522,7 +601,12 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
             <h2 ref={boardHeadingRef} tabIndex={-1} style={SR_ONLY}>Your board</h2>
             <PinBoard zones={zones} grouped={grouped} today={today} stages={STAGES} mobile={isMobile} busyIds={pending}
               onOpen={openCard} onDetails={openDetails} onMove={moveToStage} onReorder={reorder}
-              onMoveTo={(card, stage, index) => move(card, stage, index)} />
+              onMoveTo={(card, stage, index) => move(card, stage, index)} onOutcome={(card) => setEnding(card)}
+              above={todo.length > 0 ? (
+                <TodoZone tasks={todo} cardsById={cardsById} today={today} mobile={isMobile}
+                  onOpen={(task) => navigate?.(taskPath(task))}
+                  onDone={(task) => settleTask(task, "done")} onDismiss={(task) => settleTask(task, "dismissed")} />
+              ) : null} />
           </>
         )}
       </div>
@@ -536,6 +620,11 @@ export default function OutreachBoardPage({ navigate, api = REAL_API }) {
             canDraft={!stop} draftNote={stop ? stop.short : null}
             onSave={saveDrawer} onDelete={deleteDrawerCard} onDraft={draftWithBeaker} onOpenEmail={openEmail}
             onClose={() => setDrawer(null)} onFallbackFocus={() => (boardHeadingRef.current || addButtonRef.current)?.focus()} />
+        )}
+        {ending && (
+          <OutcomeSheet key={`outcome-${ending.id}`} card={ending} onSave={(o) => saveOutcome(ending, o)}
+            onAddToPortfolio={(path) => { setEnding(null); navigate?.(path); }}
+            onClose={() => setEnding(null)} />
         )}
         {reconnecting && (
           <GmailConnectSheet key="gmail" reason="reconnect" gmail={{ configured: true, connected: false, email: null }} showSafety={false}

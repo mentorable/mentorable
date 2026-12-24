@@ -5,7 +5,7 @@ const FG = "#141413";
 const MUT = "#4b5563";
 const P = "#1d4ed8";
 
-const LAST_UPDATED = "December 20, 2026";
+const LAST_UPDATED = "December 23, 2026";
 
 function Section({ title, children }) {
   return (
@@ -66,7 +66,9 @@ export default function PrivacyPolicyPage({ navigate }) {
           <p style={{ marginBottom: "0.9rem" }}><strong>Outreach.</strong> When you ask Beaker, our
           outreach agent, to help you contact a professor or professional, we search the public web for that
           person's professional pages and keep the pages and facts the draft relies on, the drafts
-          themselves, and the contacts on your outreach board.</p>
+          themselves, and the contacts on your outreach board. If you paste a reply you received into Beaker,
+          we keep it on that contact's card only so Beaker can read it and draft your answer: it is not logged,
+          remembered by Chat or used for analytics, and it is deleted when you delete it or the card.</p>
           <p style={{ marginBottom: "0.9rem" }}><strong>Opportunity finder.</strong> When you ask Talon, our
           opportunity finder, to look for scholarships or activities, we keep the listings it finds, what you
           do with them on your board, and the search you asked for, minus the details described in section 6.</p>

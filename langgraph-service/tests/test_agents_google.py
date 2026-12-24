@@ -151,7 +151,9 @@ def test_the_registry_holds_beaker_with_its_budgets():
     assert (spec.id, spec.name, spec.enabled) == ("outreach", "Beaker", True)
     assert spec.budgets == {"find": ("total", 3), "draft": ("total", 110), "write": ("total", 20),
                             "nudge": ("total", 200), "send": ("day", 50), "send_total": ("total", 100),
-                            "find_back": ("total", 3), "draft_back": ("total", 60)}
+                            "find_back": ("total", 3), "draft_back": ("total", 60),
+                            "read": ("total", 150), "reply": ("total", 150), "read_back": ("total", 30),
+                            "reply_back": ("total", 30), "resume": ("day", 10)}
     with pytest.raises(KeyError):
         registry.get_agent("nobody")
 

@@ -3,8 +3,8 @@ import { AnimatePresence } from "framer-motion";
 import { requireUser } from "../lib/auth.js";
 import { agentsApi, agentErrorMessage, finishGmailReturn, needsSignIn } from "../lib/agentsApi.js";
 import {
-  LIMITS, STAGES, beakerBudget, defaultFollowUpOn, getContact, isWaiting, lastSentAt, loadFindCards, markSentByHand, nextUnsent,
-  queueByContact, queueOrder,
+  LIMITS, STAGES, beakerBudget, defaultFollowUpOn, getContact, isWaiting, lastSentAt, loadFindCards, loadPeople, loadReferred, loadReplies,
+  loadTasks, markSentByHand, nextUnsent, queueByContact, queueOrder, saveTask,
   sendFailure, updateContact,
 } from "../lib/outreach.js";
 import { BEAKER_LINES } from "../lib/agents/registry.js";
@@ -26,6 +26,8 @@ import SendSheet from "../components/agents/outreach/SendSheet.jsx";
 import GmailConnectSheet from "../components/agents/outreach/GmailConnectSheet.jsx";
 import FollowUpPanel from "../components/agents/outreach/FollowUpPanel.jsx";
 import QueueBar from "../components/agents/outreach/QueueBar.jsx";
+import ReplyFlow from "../components/agents/outreach/reply/ReplyFlow.jsx";
+import OutcomeChoice from "../components/agents/outreach/reply/OutcomeChoice.jsx";
 import {
   dropDraft, dropFollow, dropLocal, followText as followTextOf, keepDraft, keepFollow, readDraft, readJson, sameInstant,
 } from "../components/agents/outreach/list/keptDraft.js";
@@ -52,10 +54,23 @@ import { useIsMobile } from "../hooks/useIsMobile.js";
 //
 // An email that is already waiting in a Send all can't be edited or sent from
 // here: the page shows it as it will go out, and the way to stop it.
+//
+// Once an email has gone, "They replied" is here too (ReplyFlow): the student
+// pastes the reply, Beaker screens and reads it, and drafts what they owe,
+// each with its own Send in the same Gmail thread. ?reply opens the paste box
+// (the follow-up list's "Paste their reply"); ?task=<id> brings one owed
+// message into view (the board's To do zone). A card Beaker made for someone
+// a reply pointed to has its first email there too, copying who suggested it.
+// Once the card has a reply or an owed message, the page is two sides: the
+// conversation (with the first email and its sources) beside what the student
+// owes, and "How did it end?" moves to the header's top right.
 
 // The real calls. The page takes them as one object so it can be driven with
 // made-up data when checking it by hand (see CollegeListPage).
-const REAL_API = { requireUser, ...agentsApi, getContact, updateContact, markSentByHand, loadFindCards };
+const REAL_API = {
+  requireUser, ...agentsApi, getContact, updateContact, markSentByHand, loadFindCards, loadReplies, loadTasks, loadPeople, loadReferred,
+  saveTask,
+};
 
 const BOARD = "/agents/outreach";
 const SAVE_AFTER_MS = 900;
@@ -213,6 +228,14 @@ function readFind(search) {
   return ID_RE.test(v) ? v : "";
 }
 
+/** What the URL asks of the reply flow: { paste } for ?reply, { task } for ?task=<id>. */
+function readReplyAsk(search) {
+  let q;
+  try { q = new URLSearchParams(search || ""); } catch { return { paste: false, task: "" }; }
+  const task = q.get("task") || "";
+  return { paste: q.has("reply"), task: ID_RE.test(task) ? task : "" };
+}
+
 function readQueueReturn(contactId) {
   try {
     const v = sessionStorage.getItem(QUEUE_KEY(contactId)) || "";
@@ -297,6 +320,9 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
     const q = search ?? (typeof window !== "undefined" ? window.location.search : "");
     return readFind(q) || (gmailParam ? readQueueReturn(contactId) : "");
   }, [search, contactId, gmailParam]);
+  // ?reply or ?task: what the reply flow opens with. Read again when the card changes.
+  const replyAsk = useMemo(() => readReplyAsk(search ?? (typeof window !== "undefined" ? window.location.search : "")),
+    [search, contactId]);
 
   const [phase, setPhase] = useState("loading");   // loading | ready | missing | error
   const [userId, setUserId] = useState(null);
@@ -328,6 +354,17 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
   const [checking, setChecking] = useState(false); // asking for the status again
   const [sendDoubt, setSendDoubt] = useState(false); // Gmail didn't confirm this card's first email
   const [said, setSaid] = useState(null);          // { text, n }: the latest line for screen readers
+
+  // The card's owed messages, once the reply flow has read them (null until
+  // then): a referral's first email is written there, not in the editor.
+  const [replyTasks, setReplyTasks] = useState(null);
+  const onReplyTasks = useCallback((list) => setReplyTasks(Array.isArray(list) ? list : []), []);
+  // How the reply flow is drawn, once it has read the card (null until then):
+  // { wide, holding, owed }. Wide means the conversation beside what is owed,
+  // which takes in the first email, its sources and the follow-up.
+  const [thread, setThread] = useState(null);
+  const onReplyLayout = useCallback((v) => setThread((prev) => (prev && v && prev.wide === v.wide && prev.holding === v.holding
+    && prev.owed === v.owed ? prev : v)), []);
 
   const [followText, setFollowText] = useState("");
   const [drafting, setDrafting] = useState(false);
@@ -516,7 +553,7 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
     setPhase("loading");
     setNotice(null); setJustSent(false); setUndo(null); setActive(null); setRewriteError(null); setFollowError(null);
     setSheet(null); setSave("idle"); setSendDoubt(false); setAdvancing(false); setFinishing(false);
-    setQueueDone(false);
+    setQueueDone(false); setReplyTasks(null); setThread(null);
     clearTimeout(advanceTimer.current);
     (async () => {
       let user = null;
@@ -991,15 +1028,34 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
   const isInbox = (address) => contact.address_kind === "inbox" && !!verifiedEmail
     && String(address || "").trim().toLowerCase() === verifiedEmail.trim().toLowerCase();
 
+  // A card Beaker made for someone a reply pointed to: its first email is the
+  // referral task's, written and sent in the reply flow, copying who suggested it.
+  const referralCard = !sent && !!contact.referred_by;
+  const referralOpen = referralCard && (replyTasks || []).some((t) => t.kind === "referral" && t.status === "open" && !t.sent_at);
+  const adoptReply = (row) => { if (row && typeof row === "object") adopt({ ...contact, ...row }, { keepTo: true }); };
+  // The conversation beside what is owed: once the reply flow says so, or
+  // (before it has read the card) when the card says a reply came in.
+  const wideView = sent && !waitingToSend && (thread ? thread.wide : !!contact.last_reply_at);
+
   let mascot;
   if (waitingToSend) mascot = { state: "flying", line: sent
     ? "Your follow-up is in the pouch, waiting its turn to go out."
     : "This one is in the pouch, waiting its turn to go out. Here it is, exactly as it will be sent." };
   else if (justSent) mascot = { state: "celebrating", line: queueDone ? BEAKER_LINES.allSent : advancing ? BEAKER_LINES.sentNext : BEAKER_LINES.sent };
-  else if (sent && contact.stage === "heard_back") mascot = { state: "celebrating", line: "They wrote back! Keep the conversation going from your email, and move this card along your board as it goes." };
+  else if (sent && contact.stage === "heard_back" && wideView && thread?.holding) mascot = { state: "thinking",
+    line: "They wrote back. Before I draft anything, have a look at my note about their reply." };
+  else if (sent && contact.stage === "heard_back" && wideView) mascot = { state: "celebrating", line: thread && !thread.owed
+    ? (narrow ? "Your whole conversation is just below. You're caught up on what you owe them for now."
+      : "Your whole conversation is on the left. You're caught up on what you owe them for now.")
+    : (narrow ? "They wrote back! Their reply comes first, and what you owe them is just under it."
+      : "They wrote back! Their reply is on the left, and what you owe them is on the right.") };
+  else if (sent && contact.stage === "heard_back") mascot = { state: "celebrating", line: contact.last_reply_at
+    ? "They wrote back! Their reply is below, with what you owe them."
+    : "They wrote back! Paste their reply below and I'll read it and draft what you owe them." };
   else if (sent && contact.stage === "meeting") mascot = { state: "celebrating", line: "A meeting, or just what you needed. That's a delivery well made." };
   else if (sent && contact.stage === "closed") mascot = { state: "idle", line: "This one's closed. Every letter is practice for the next one." };
   else if (sent) mascot = { state: "idle", line: "Delivered. I'll keep an eye on the calendar so you know when a follow-up is fair." };
+  else if (referralOpen) mascot = { state: "delivering", line: "Someone pointed you here. Your first email is below, and it copies the person who suggested it." };
   else if (waiting) mascot = { state: "thinking", line: BEAKER_LINES.question };
   else if (noDraft) mascot = { state: "idle", line: "There's no draft here yet. You can write this one yourself, and I'll keep it safe on your board." };
   else if (byAgent) mascot = { state: "delivering", line: BEAKER_LINES.draftReady };
@@ -1140,65 +1196,116 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
     </>
   );
 
-  const sentView = (
-    <>
-      <SentCopy subject={contact.subject || subject} body={contact.body || body} />
-      <FollowUpPanel contact={contact} gmail={gmail} text={followText} onText={editFollow} drafting={drafting}
-        onDraft={draftFollowup} error={followError} onSendGmail={() => setSheet("followup")}
-        onConnectGmail={() => openGmail("send")} onCopy={() => copy("followup", followText)} copied={copied === "followup"}
-        mailto={mailtoHref({ to: contact.email || "", subject: `Re: ${contact.subject || ""}`, body: followText })}
-        onMarkSent={markFollowupSent} marking={marking} today={new Date()} />
-      <div>
-        <Button kind="secondary" onClick={() => navigate?.(BOARD)}>Back to your board</Button>
-      </div>
-    </>
+  const followPanel = contact.stage !== "heard_back" ? (
+    <FollowUpPanel contact={contact} gmail={gmail} text={followText} onText={editFollow} drafting={drafting}
+      onDraft={draftFollowup} error={followError} onSendGmail={() => setSheet("followup")}
+      onConnectGmail={() => openGmail("send")} onCopy={() => copy("followup", followText)} copied={copied === "followup"}
+      mailto={mailtoHref({ to: contact.email || "", subject: `Re: ${contact.subject || ""}`, body: followText })}
+      onMarkSent={markFollowupSent} marking={marking} today={new Date()} />
+  ) : null;
+
+  const replyFlow = (
+    <ReplyFlow key={contact.id} contact={contact} userId={userId} api={api} status={status} gmail={gmail} isMobile={isMobile} narrow={narrow}
+      canPaste={sent} startOpen={replyAsk.paste} focusTaskId={replyAsk.task} onContact={adoptReply} onStatus={refreshStatus}
+      onNeedGmail={needGmail} onConnectGmail={() => openGmail("send")} announce={announce} onTasks={onReplyTasks} onLayout={onReplyLayout}
+      navigate={navigate} email={{ subject: contact.subject || subject, body: contact.body || body }} sourcesNode={rail}
+      sourceCount={sources.length} followUp={wideView ? followPanel : null} />
   );
 
-  const main = waitingToSend ? (
-    <div style={{ display: "flex", flexDirection: "column", gap: 18, minWidth: 0 }}>
-      {waitingView}
-      {narrow && rail && <Card>{rail}</Card>}
-    </div>
-  ) : sent ? (
-    <div style={{ display: "flex", flexDirection: "column", gap: 18, minWidth: 0 }}>
-      {sentView}
-      {narrow && rail && <Card>{rail}</Card>}
-    </div>
-  ) : (
-    <div style={{ display: "flex", flexDirection: "column", gap: 18, minWidth: 0 }}>
-      {editorCard}
-      {chips}
-      {narrow && rail && <Card>{rail}</Card>}
-      <FactsChecklist facts={facts} checked={checked} onToggle={toggleFact} />
-      {actions}
+  // Still waiting on them: the email, then the follow-up, then "They replied".
+  // Once they have written back, their reply leads. Beside a conversation the
+  // first email and the follow-up live inside the reply flow instead.
+  //
+  // The reply flow keeps one place in the tree in every state below (the
+  // second slot), so a send, a paste or a change of stage never remounts it
+  // and loses what the student chose or typed there.
+  const waitingOnThem = contact.stage === "sent" && !replyAsk.paste;
+  const sentCopyAndFollow = (
+    <>
+      <SentCopy subject={contact.subject || subject} body={contact.body || body} />
+      {followPanel}
+    </>
+  );
+  const backToBoard = (
+    <div>
+      <Button kind="secondary" onClick={() => navigate?.(BOARD)}>Back to your board</Button>
     </div>
   );
+
+  const slots = waitingToSend
+    ? [waitingView, null, narrow && rail ? <Card>{rail}</Card> : null, null]
+    : sent
+      ? [
+        !wideView && waitingOnThem ? sentCopyAndFollow : null,
+        replyFlow,
+        !wideView ? <>{!waitingOnThem && sentCopyAndFollow}{narrow && rail && <Card>{rail}</Card>}</> : null,
+        backToBoard,
+      ]
+      : [
+        null,
+        referralCard ? replyFlow : null,
+        !(referralCard && (replyTasks === null || referralOpen)) ? (
+          <>
+            {editorCard}
+            {chips}
+            {narrow && rail && <Card>{rail}</Card>}
+            <FactsChecklist facts={facts} checked={checked} onToggle={toggleFact} />
+            {actions}
+          </>
+        ) : null,
+        null,
+      ];
+  const main = (
+    <div style={{ display: "flex", flexDirection: "column", gap: 18, minWidth: 0 }}>
+      {slots[0]}
+      {slots[1]}
+      {slots[2]}
+      {slots[3]}
+    </div>
+  );
+  const showAside = hasRail && !narrow && !wideView;
 
   return (
     <div data-sidebar-offset style={pagePad}>
-      <div style={{ maxWidth: hasRail && !narrow ? 1120 : 780, margin: "0 auto", width: "100%" }}>
+      <div style={{ maxWidth: (hasRail || wideView) && !narrow ? 1120 : 780, margin: "0 auto", width: "100%" }}>
         {queueBar({ marginBottom: 8 }) || backLink}
-        <header style={{ margin: "6px 0 16px" }}>
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 12px" }}>
-            <h1 ref={heading} tabIndex={-1} className={FOCUS_CLASS}
-              style={{ margin: 0, fontFamily: SANS, fontWeight: 800, fontSize: isMobile ? "1.8rem" : "2.2rem", color: ink.title,
-                letterSpacing: "-0.02em", lineHeight: 1.15, overflowWrap: "anywhere", borderRadius: 6 }}>
-              {contact.name}
-            </h1>
-            {stage && (
-              <span style={{ fontFamily: SANS, fontSize: "0.9rem", fontWeight: 800, color: ink.onSoft, background: ink.soft,
-                borderRadius: RADIUS.pill, padding: "4px 12px", whiteSpace: "nowrap" }}>
-                {stage}
-              </span>
+        <header style={{ margin: "6px 0 16px", display: "flex", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between",
+          gap: "8px 24px" }}>
+          <div style={{ flex: "1 1 360px", minWidth: 0 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 12px" }}>
+              <h1 ref={heading} tabIndex={-1} className={FOCUS_CLASS}
+                style={{ margin: 0, fontFamily: SANS, fontWeight: 800, fontSize: isMobile ? "1.8rem" : "2.2rem", color: ink.title,
+                  letterSpacing: "-0.02em", lineHeight: 1.15, overflowWrap: "anywhere", borderRadius: 6 }}>
+                {contact.name}
+              </h1>
+              {stage && (
+                <span style={{ fontFamily: SANS, fontSize: "0.9rem", fontWeight: 800, color: ink.onSoft, background: ink.soft,
+                  borderRadius: RADIUS.pill, padding: "4px 12px", whiteSpace: "nowrap" }}>
+                  {stage}
+                </span>
+              )}
+            </div>
+            {role && (
+              <p style={{ margin: "4px 0 0", fontFamily: SANS, fontSize: "1.05rem", fontWeight: 600, color: TEXT_MUTED, overflowWrap: "anywhere" }}>
+                {role}
+              </p>
+            )}
+            {sent && (
+              <p style={{ margin: "4px 0 0", fontFamily: SANS, fontSize: "0.98rem", fontWeight: 700, color: TEXT_MID }}>{sentLine(contact)}</p>
+            )}
+            {contact.flagged && (
+              <p style={{ margin: "4px 0 0", fontFamily: SANS, fontSize: "0.96rem", fontWeight: 700, color: AMBER_TEXT }}>
+                Beaker noted something unusual in a reply on this card.
+              </p>
+            )}
+            {sent && !wideView && (
+              <OutcomeChoice key={contact.id} contact={contact} api={api} onContact={adoptReply} navigate={navigate} announce={announce} />
             )}
           </div>
-          {role && (
-            <p style={{ margin: "4px 0 0", fontFamily: SANS, fontSize: "1.05rem", fontWeight: 600, color: TEXT_MUTED, overflowWrap: "anywhere" }}>
-              {role}
-            </p>
-          )}
-          {sent && (
-            <p style={{ margin: "4px 0 0", fontFamily: SANS, fontSize: "0.98rem", fontWeight: 700, color: TEXT_MID }}>{sentLine(contact)}</p>
+          {sent && wideView && (
+            <div style={{ flex: "0 1 auto", minWidth: 0, paddingTop: isMobile ? 0 : 4 }}>
+              <OutcomeChoice key={contact.id} contact={contact} api={api} onContact={adoptReply} navigate={navigate} announce={announce} side />
+            </div>
           )}
         </header>
 
@@ -1226,16 +1333,17 @@ export default function OutreachReviewPage({ navigate, contactId, api = REAL_API
           </Notice>
         )}
 
-        {hasRail && !narrow ? (
-          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 320px", gap: 24, alignItems: "start" }}>
-            {main}
+        {/* One wrapper in every layout, so switching to the conversation view never remounts the page's pieces. */}
+        <div style={{ display: "grid", gridTemplateColumns: showAside ? "minmax(0, 1fr) 320px" : "minmax(0, 1fr)", gap: 24, alignItems: "start" }}>
+          {main}
+          {showAside && (
             <aside aria-label="Sources" data-rail-scroll style={{ position: "sticky", top: 24, maxHeight: "calc(100vh - 48px)", overflowY: "auto",
               background: "#ffffff", border: `1px solid ${BORDER}`, borderRadius: RADIUS.card, padding: "1rem 1.1rem",
               boxSizing: "border-box" }}>
               {rail}
             </aside>
-          </div>
-        ) : main}
+          )}
+        </div>
       </div>
 
       <AnimatePresence>

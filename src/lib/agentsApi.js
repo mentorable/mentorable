@@ -42,14 +42,19 @@ function browserZone() {
   }
 }
 
-async function headers() {
+/** The sign-in and zone headers alone: a multipart body (a reply's PDF) lets
+ *  the browser write its own Content-Type, with the boundary in it. */
+async function authHeaders() {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) throw new AgentApiError(401, "auth", SIGN_IN);
   return {
-    "Content-Type": "application/json",
     Authorization: `Bearer ${session.access_token}`,
     "X-Timezone": browserZone(),
   };
+}
+
+async function headers() {
+  return { "Content-Type": "application/json", ...(await authHeaders()) };
 }
 
 /** The error a non-2xx response carries: {"detail": {"error", "message"}}.
@@ -61,11 +66,15 @@ async function refusal(res) {
   let json = null;
   try { json = await res.json(); } catch { /* empty or not JSON */ }
   const d = json?.detail;
-  return new AgentApiError(
+  const err = new AgentApiError(
     res.status,
     (d && d.error) || "error",
     (d && d.message) || (typeof d === "string" ? d : "Something went wrong. Try again."),
   );
+  // The rest of the detail, for the refusals that carry more than words (a
+  // reply's 409 needs_go_ahead names what was unusual in it: flags_said).
+  if (d && typeof d === "object") err.detail = d;
+  return err;
 }
 
 async function call(path, { method = "GET", body, signal } = {}) {
@@ -280,6 +289,70 @@ async function draftFollowups({ onEvent, signal } = {}) {
   throw finalError(final);
 }
 
+// ── Beaker's replies: a pasted reply, what it asks for, and what is owed ─────
+// A pasted reply is another adult's words. It goes to the backend once, to be
+// screened and read, and lives on the student's card from then on: never in a
+// log, a URL or analytics here either. An owed message goes out through the
+// card's own Gmail thread, with the student's own PDF when they chose one: the
+// file goes in the send's body and is not kept by this page.
+
+const enc = encodeURIComponent;
+
+/** POST a multipart form (a send with a PDF) and read the JSON answer. */
+async function multipart(path, form) {
+  const h = await authHeaders();
+  let res;
+  try {
+    res = await fetch(`${BASE}${path}`, { method: "POST", headers: h, body: form });
+  } catch {
+    throw new AgentApiError(0, "network", NETWORK);
+  }
+  if (!res.ok) throw await refusal(res);
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+const ATTACH_KINDS = new Set(["none", "portfolio", "own"]);
+const PDF_MAX = 2 * 1024 * 1024;
+
+/** Send an owed message in the card's thread. `attach`: "none" |
+ *  "portfolio" (Beaker builds the Portfolio resume as it sends) | "own"
+ *  (`file`, a PDF of at most 2 MB, checked by the page first). */
+async function sendTask(id, { subject, body, attach = "none", file } = {}) {
+  const kind = ATTACH_KINDS.has(attach) ? attach : "none";
+  const form = new FormData();
+  form.append("subject", String(subject ?? ""));
+  form.append("body", String(body ?? ""));
+  form.append("attach", kind);
+  if (kind === "own") {
+    if (!file || typeof file.size !== "number") throw new AgentApiError(0, "no_file", COPY.no_file);
+    if (file.size > PDF_MAX) throw new AgentApiError(0, "attachment_too_big", COPY.attachment_too_big);
+    form.append("file", file, file.name || "resume.pdf");
+  }
+  return multipart(`/agents/outreach/tasks/${enc(id)}/send`, form);
+}
+
+/** The Portfolio resume exactly as Beaker would attach it, as an object URL
+ *  for a preview. The caller revokes it (URL.revokeObjectURL) when done. */
+async function resumeUrl() {
+  const h = await authHeaders();
+  let res;
+  try {
+    res = await fetch(`${BASE}/agents/outreach/resume.pdf`, { headers: h });
+  } catch {
+    throw new AgentApiError(0, "network", NETWORK);
+  }
+  if (!res.ok) throw await refusal(res);
+  let blob;
+  try { blob = await res.blob(); } catch { throw new AgentApiError(0, "resume_failed", COPY.resume_failed); }
+  if (!blob || !blob.size) throw new AgentApiError(0, "resume_failed", COPY.resume_failed);
+  const pdf = blob.type === "application/pdf" ? blob : new Blob([blob], { type: "application/pdf" });
+  return URL.createObjectURL(pdf);
+}
+
 /** The student's own grade from their profile ("11"), or "" when it is not
  *  there or cannot be read: the age question then starts with nothing picked. */
 async function studentGrade(userId) {
@@ -337,6 +410,38 @@ export const agentsApi = {
   /** SSE: draft a follow-up for every card that is due. Resolves to
    *  {contacts, failed}. `opts`: { onEvent, signal }. */
   draftFollowups,
+
+  // Beaker's replies.
+  /** Screen and read a pasted reply (1 to 8,000 characters). -> { reply,
+   *  contact }. `reply.status` is "failed" when the read did not land: the
+   *  reply is kept and the student picks its kind. */
+  pasteReply:       (contactId, body)  => post(`/agents/outreach/contacts/${enc(contactId)}/replies`, { body }),
+  /** Delete one pasted reply. The tasks it made stay. */
+  deleteReply:      (id)               => call(`/agents/outreach/replies/${enc(id)}`, { method: "DELETE" }),
+  /** Draft what the student owes for a reply. `goAhead`: true after the
+   *  student read the note on an unusual reply; `kind` overrides the read
+   *  kind; `times`: the windows the student typed for a call or a visit.
+   *  -> { tasks, contacts }. A reply with something unusual in it and no
+   *  go-ahead is refused with 409 needs_go_ahead ({ detail.flags_said }). */
+  draftReply:       (replyId, { goAhead = false, kind, times } = {}) => post(`/agents/outreach/replies/${enc(replyId)}/draft`, {
+    go_ahead: goAhead === true,
+    ...(kind ? { kind } : {}),
+    ...(typeof times === "string" && times.trim() ? { times: times.trim().slice(0, 300) } : {}),
+  }),
+  /** -> { tasks }: every task the student has, newest due first. */
+  listTasks:        ()                 => call("/agents/outreach/tasks"),
+  /** `patch`: { status: "open" | "done" | "dismissed", due_on: "YYYY-MM-DD" }. -> { task }. */
+  updateTask:       (id, patch)        => call(`/agents/outreach/tasks/${enc(id)}`, { method: "PATCH", body: patch || {} }),
+  /** Another draft of an owed message (3 per task). `times`: the windows the
+   *  student typed, which an offer of times to talk needs. -> { task }. */
+  redraftTask:      (id, { times } = {}) => post(`/agents/outreach/tasks/${enc(id)}/redraft`,
+    typeof times === "string" && times.trim() ? { times: times.trim().slice(0, 300) } : {}),
+  /** Multipart: { subject, body, attach, file }. -> { task, contact }. */
+  sendTask,
+  /** The Portfolio resume as a PDF object URL, for a preview. */
+  resumeUrl,
+  /** How the card's conversation ended. -> { contact }. */
+  setOutcome:       (contactId, outcome) => post(`/agents/outreach/contacts/${enc(contactId)}/outcome`, { outcome }),
 
   // Talon, the opportunity finder.
   /** Finds, searches and rechecks left, the limits, the prefill, and any open find. */
@@ -462,6 +567,36 @@ const COPY = {
   nothing_to_send: "None of these can be sent right now. Check each one and try again.",
   queued: "This email is already waiting to be sent. Cancel it on the board first.",
 
+  // Replies
+  bad_reply: "Paste their reply, up to 8,000 characters.",
+  NO_READS: "Beaker has read all the replies this demo allows. You can still answer from your own email and move the card along your board.",
+  NO_REPLIES: "Beaker has drafted all the replies this demo allows. You can still write your answer yourself, here or in your email.",
+  needs_go_ahead: "Something in their reply is unusual. Read Beaker's note, then choose whether to draft anyway.",
+  no_address: "Their reply doesn't include that person's email address, and Beaker won't guess one. Add it on their new card, then try again.",
+  no_reply: "That reply was not found. It may have been deleted.",
+  read_failed: "Beaker couldn't read their reply just now. It's saved on this card, so pick what kind of reply it is and carry on.",
+  bad_reply_kind: "Pick what kind of reply it is.",
+  needs_kind: "Pick what kind of reply it is, so Beaker knows what to draft.",
+  needs_times: "Type two or three times that work for you, so Beaker can offer them.",
+  already_drafted: "Beaker already drafted what you owe for this reply. It's in your To do list.",
+  redraft_failed: "Beaker couldn't write this one just now. Write it yourself, or ask for a new draft.",
+  not_an_email: "This is a reminder, not an email. Mark it done when you've applied.",
+  bad_attach: "Pick no attachment, your Portfolio résumé, or a PDF of your own.",
+  not_a_pdf: "That file isn't a PDF. Attach a PDF.",
+  resume_unavailable: "Building your résumé isn't available just now. Attach a PDF of your own instead.",
+  NO_RESUMES: "You've previewed your résumé 10 times today. Try again tomorrow.",
+  bad_date: "Pick a date from today to two years from now.",
+  no_task: "That one was not found. It may have been done or dismissed already.",
+  task_closed: "That one is already done or dismissed.",
+  redrafts_spent: "You've used all 3 drafts for this one. You can still edit it yourself.",
+  bad_due: "Pick a date between today and two years from now.",
+  bad_outcome: "Pick one of the ways it ended.",
+  no_file: "Pick the PDF to attach first.",
+  bad_attachment: "That file isn't a PDF Beaker can attach. Pick a PDF of 2 MB or less.",
+  attachment_too_big: "That PDF is over 2 MB. Pick a smaller one, or attach your Portfolio résumé instead.",
+  resume_failed: "Beaker couldn't build your résumé just now. Try again in a minute, or attach your own PDF.",
+  empty_resume: "Your Portfolio has nothing on it yet, so there's no résumé to attach. Add to it, or attach your own PDF.",
+
   // Connecting Gmail
   expired: "That Gmail connection took too long to finish. Connect again.",
   wrong_account: "That Gmail connection was started from a different Mentorable account, so it was not saved. Connect Gmail again from your own account.",
@@ -503,6 +638,11 @@ const SERVER_WORDS = new Set([
   "timed_out", "no_searches", "changed", "too_short", "already_sent", "budget_unavailable",
   "NO_FINDS", "NO_DRAFTS", "bad_picks", "find_not_ready", "busy", "bad_purpose",
   "bad_list", "from_changed", "nothing_to_send", "queued", "no_writes",
+  "bad_reply", "NO_READS", "NO_REPLIES", "no_address", "attachment_too_big", "redrafts_spent", "bad_due", "empty_resume",
+  // Beaker's replies: every refusal the backend words for the student (replies_service.py).
+  "needs_kind", "needs_times", "already_drafted", "redraft_failed", "task_closed", "not_an_email",
+  "bad_attach", "not_a_pdf", "no_file", "resume_failed", "resume_unavailable", "NO_RESUMES", "bad_date", "bad_status",
+  "nothing_to_change", "bad_outcome", "bad_form", "no_reply", "no_task",
 ]);
 
 /** The copy to show for an AgentApiError, a final {type: "error"} event, or

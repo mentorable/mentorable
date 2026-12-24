@@ -107,6 +107,17 @@ OUTREACH_REVIEW_MODEL   = SONNET
 # revise_draft, unused since v2), which needs a model that takes a forced tool.
 OUTREACH_REWRITE_MODEL  = SONNET
 OUTREACH_FOLLOWUP_MODEL = HAIKU
+# Replies (Beaker v3 phase 2, outreach/replies/). Reading a pasted reply is
+# mechanical (its kind, its dates, whether it asks anything unusual), and code
+# screens the text for red flags before any model sees it and checks every
+# field after, so it gets the cheap tier: one forced tool call, well under a
+# cent. The message the student owes back (a thank-you, times for a call, the
+# note to the person they were pointed to) is read by the same professor as
+# the first email, so it is written the way the first email is: Sonnet 5.5,
+# structured output, low effort, the student's block cached.
+OUTREACH_REPLY_READ_MODEL   = HAIKU
+OUTREACH_REPLY_DRAFT_MODEL  = SONNET_55
+OUTREACH_REPLY_DRAFT_EFFORT = "low"
 
 # Talon (the opportunity finder) splits its work like Beaker's research. The
 # tiny model turns the brief into three searches, the small one reads the pages

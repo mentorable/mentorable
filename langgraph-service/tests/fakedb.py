@@ -4,8 +4,8 @@ Implements the query-builder subset the code uses, the unique constraints that
 matter (one memory per dedupe key, one first email per address, per canonical
 recipient and per sending Gmail address, one live queue row per card and kind,
 and the primary keys in KEYS), the outreach tables' CHECK constraints, interview_mocks' (and its unique
-conversation_id), ON DELETE SET NULL (and, for the send queue, CASCADE) for an
-outreach card, and Python mirrors of the memory SQL functions (recall_memories
+conversation_id), ON DELETE SET NULL (and, for the send queue, the replies and
+the tasks, CASCADE) for an outreach card, SET NULL for a reply's tasks, and Python mirrors of the memory SQL functions (recall_memories
 through rank.py, and the guarded saves), of the agents' budget ones and of the
 send queue's claim. These are mirrors: they let the Python around the database be
 tested, and say nothing about the SQL itself.
@@ -26,7 +26,14 @@ DEFAULTS = {
                           "follow_ups_sent": 0, "sent_via": None, "sent_at": None, "last_sent_at": None,
                           "manual_sent_at": None, "gmail_thread_id": None, "message_id_header": None,
                           # 20261220_beaker_v3.sql
-                          "reach": None, "unit": "", "flags": []},
+                          "reach": None, "unit": "", "flags": [],
+                          # 20261223_beaker_replies.sql
+                          "outcome": None, "flagged": False, "meeting_on": None, "referred_by": None,
+                          "last_reply_at": None},
+    "outreach_replies": {"kind": None, "red_flags": [], "flag_marks": [], "safety": False, "went_ahead": False,
+                         "read": {}, "status": "read"},
+    "outreach_tasks": {"reply_id": None, "status": "open", "subject": "", "body": "", "attach": "none", "cc": None,
+                       "to_contact_id": None, "redrafts_used": 0, "sent_at": None},
     "outreach_finds": {"status": "searching", "purpose_hint": None, "candidates": [], "picks": [], "ask": None,
                        "age_band": None, "depth": None, "depth_items": [], "programs": []},
     "outreach_queue": {"subject": "", "status": "queued", "attempts": 0, "code": None, "message": None,
@@ -44,6 +51,7 @@ NOW_DEFAULTS = {
     "outreach_contacts": ("updated_at",),
     "outreach_finds": ("updated_at",),
     "outreach_tries": ("updated_at",),
+    "outreach_tasks": ("updated_at",),
     "outreach_sends": ("sent_at",),
     "interview_mocks": ("started_at", "updated_at"),
 }
@@ -103,6 +111,28 @@ OUTREACH_CHECKS = {
         "gmail_thread_id": _at_most(200), "message_id_header": _at_most(300),
         "reach": _one_of("approachable", "senior", "out_of_reach", nullable=True),
         "unit": lambda v: v is None or _within(0, 160)(v), "flags": lambda v: v is None or _json_list(6, 3000)(v),
+        # 20261223_beaker_replies.sql
+        "outcome": _one_of("conversation", "referral", "shadow", "remote_task", "placement", "program", "declined",
+                           "no_reply", "went_quiet", "flagged", nullable=True),
+        "flagged": lambda v: isinstance(v, bool),
+    },
+    "outreach_replies": {
+        "body": _within(1, 8000),
+        "kind": _one_of("yes_call", "yes_visit", "send_cv", "referral", "not_now", "no_room", "program", "question",
+                        "out_of_office", "other", nullable=True),
+        "red_flags": lambda v: _json_list(6, None)(v) and all(
+            f in ("secrecy", "private_channel", "money", "ride", "alone", "personal_info") for f in v),
+        "flag_marks": _json_list(6, 999),
+        "safety": lambda v: isinstance(v, bool), "went_ahead": lambda v: isinstance(v, bool),
+        "read": lambda v: isinstance(v, dict) and len(__import__("json").dumps(v, ensure_ascii=False).encode()) <= 4000,
+        "status": _one_of("read", "failed", "drafted"),
+    },
+    "outreach_tasks": {
+        "kind": _one_of("thank_you", "send_cv", "schedule", "referral", "write_again", "apply", "answer", "check_in"),
+        "status": _one_of("open", "done", "dismissed"), "due_on": lambda v: isinstance(v, str) and len(v) == 10,
+        "subject": _within(0, 200), "body": _within(0, 4000), "attach": _one_of("none", "portfolio", "own"),
+        "cc": lambda v: v is None or _within(3, 254)(v),
+        "redrafts_used": lambda v: isinstance(v, int) and v >= 0,
     },
     # 20261209_beaker_v2.sql and 20261220_beaker_v3.sql
     "outreach_finds": {
@@ -127,7 +157,7 @@ OUTREACH_CHECKS = {
         "goal": _within(0, 400), "candidates": lambda v: isinstance(v, list), "pending_question": _at_most(300),
     },
     "outreach_sends": {
-        "to_email": _within(3, 254), "kind": _one_of("first", "followup"), "status": _one_of("sending", "sent"),
+        "to_email": _within(3, 254), "kind": _one_of("first", "followup", "reply"), "status": _one_of("sending", "sent"),
         "gmail_message_id": _at_most(200), "gmail_thread_id": _at_most(200),
         # 20260930_outreach_sends_from.sql
         "from_email": lambda v: v is None or (isinstance(v, str) and 3 <= len(v) <= 254 and v == v.lower()),
@@ -191,7 +221,7 @@ class FakeDB:
                                   "student_courses", "student_test_scores", "student_memories",
                                   "chat_sessions", "agent_usage", "google_connections",
                                   "outreach_contacts", "outreach_tries", "outreach_sends", "outreach_finds",
-                                  "outreach_queue", "interview_mocks"]}
+                                  "outreach_queue", "outreach_replies", "outreach_tasks", "interview_mocks"]}
         # The database's now(), for the functions that read it (the claim).
         self.clock = lambda: datetime.now(timezone.utc)
         self.emails = {}
@@ -236,6 +266,14 @@ class FakeDB:
                 raise Violation("duplicate key value violates unique constraint outreach_queue_live_key")
             if not any(c.get("id") == row.get("contact_id") for c in self.t["outreach_contacts"]):
                 raise Violation("insert violates foreign key constraint outreach_queue_contact_id_fkey")
+        if table in ("outreach_replies", "outreach_tasks"):
+            for col in ("contact_id", "to_contact_id"):
+                if row.get(col) is not None and not any(c.get("id") == row.get(col)
+                                                        for c in self.t["outreach_contacts"]):
+                    raise Violation(f"insert violates foreign key constraint {table}_{col}_fkey")
+            if table == "outreach_tasks" and row.get("reply_id") is not None and not any(
+                    r.get("id") == row.get("reply_id") for r in self.t["outreach_replies"]):
+                raise Violation("insert violates foreign key constraint outreach_tasks_reply_id_fkey")
         if table == "interview_mocks":
             for col, ok in INTERVIEW_CHECKS.items():
                 if not ok(row.get(col)):
@@ -267,8 +305,23 @@ class FakeDB:
                 for r in self.t[child]:
                     if r.get("contact_id") in ids:
                         r["contact_id"] = None
-            # ON DELETE CASCADE: an email waiting to go goes with its card.
+            # ON DELETE CASCADE: an email waiting to go goes with its card, and
+            # so do its replies and its tasks (a referral's, with either card).
             self.t["outreach_queue"] = [r for r in self.t["outreach_queue"] if r.get("contact_id") not in ids]
+            gone = [r for r in self.t["outreach_replies"] if r.get("contact_id") in ids]
+            self.t["outreach_replies"] = [r for r in self.t["outreach_replies"] if r.get("contact_id") not in ids]
+            self.t["outreach_tasks"] = [r for r in self.t["outreach_tasks"]
+                                        if r.get("contact_id") not in ids and r.get("to_contact_id") not in ids]
+            for r in self.t["outreach_contacts"]:
+                if r.get("referred_by") in ids:
+                    r["referred_by"] = None
+            self.cascade("outreach_replies", gone)
+        if table == "outreach_replies":
+            # ON DELETE SET NULL: the tasks a reply made are still owed.
+            ids = {r["id"] for r in deleted}
+            for r in self.t["outreach_tasks"]:
+                if r.get("reply_id") in ids:
+                    r["reply_id"] = None
 
 
 def _match(row, filters):

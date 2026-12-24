@@ -22,6 +22,11 @@ one of its own, in case a run ever gets stuck past that. Anything refused
 before the work starts (a bad body, nothing left to spend) is a plain HTTP
 error instead of a stream.
 
+Beaker's replies (pasting one, drafting what is owed, the To do list, sending
+an owed message as multipart with its attachment, the résumé preview and the
+outcome) are plain JSON, private like Quill's: a pasted reply is another
+adult's words.
+
 Quill's review streams the same way (its checklist, the draft and the notes
 that held up); a refusal is still a plain HTTP error, and a hand-off before
 any call is a stream of one final event. Quill's other calls are plain JSON. An unexpected error on any of its
@@ -38,7 +43,8 @@ import traceback
 from typing import Awaitable, Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import RedirectResponse, Response, StreamingResponse
+from starlette.formparsers import MultiPartParser
 
 from app import config
 from app.auth import verify_jwt
@@ -49,6 +55,7 @@ from app.nodes.agents.finder import service as finder
 from app.nodes.agents.google import GoogleError
 from app.nodes.agents.interview import service as interview
 from app.nodes.agents.outreach import queue as outbox
+from app.nodes.agents.outreach import replies_service as owed
 from app.nodes.agents.outreach import service as svc
 from app.nodes.agents.outreach.service import AgentError
 from app.posthog_client import posthog_client
@@ -65,6 +72,15 @@ SERVER_ERROR = "Something went wrong. Try again."
 # it only fires if a run is stuck somewhere the service's cannot reach.
 STREAM_GRACE = 30.0
 TIMED_OUT = "Beaker took too long on this one and stopped."
+# An owed message's form: the PDF (at most ATTACH_MAX) plus the subject, the
+# body (a few thousand characters) and the multipart framing. A request
+# declaring more is refused before a byte of it is parsed.
+FORM_SLACK = 100 * 1024
+SEND_FORM_MAX = owed.ATTACH_MAX + FORM_SLACK
+# Starlette writes an uploaded file over spool_max_size (1 MB) to a temporary
+# file. Raised so an attachment Beaker accepts stays in memory. Process-wide:
+# the Portfolio's upload keeps the same rule, at this size.
+MultiPartParser.spool_max_size = max(MultiPartParser.spool_max_size, SEND_FORM_MAX)
 
 # The running find, batch, draft and review tasks. A bare create_task can be
 # garbage collected mid-flight, and these must finish even after the browser
@@ -93,7 +109,9 @@ def _track(user_id: str, event: str, **props) -> None:
 
 
 def _refusal(exc: AgentError) -> HTTPException:
-    return HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message})
+    # extra: what else the page needs to show the refusal (a reply's flags_said).
+    return HTTPException(status_code=exc.status,
+                         detail={**(getattr(exc, "extra", None) or {}), "error": exc.code, "message": exc.message})
 
 
 def _server_error() -> HTTPException:
@@ -327,6 +345,107 @@ async def outreach_draft_followups(raw: Request, user_id: str = Depends(verify_j
     # written then may take one model call's time more.
     return await _sse(user_id, "followups", lambda emit: svc.draft_followups(user_id, emit, tz),
                       deadline=svc.FOLLOWUPS_DEADLINE + svc.RUN_DEADLINE, private=True)
+
+
+# Replies (outreach/replies_service.py). A pasted reply is another adult's
+# words: these routes log errors by type and place only (private), and the one
+# analytics event, outreach_reply_read, says the kind and how many flags.
+# Nothing else about replies, tasks or outcomes goes to PostHog.
+
+@router.post("/outreach/contacts/{contact_id}/replies")
+async def outreach_paste_reply(contact_id: str, raw: Request, user_id: str = Depends(verify_jwt)):
+    body = await _body(raw)
+    result = await _run(user_id, "reply_read", lambda: owed.paste(user_id, contact_id, body, _tz(raw)), private=True)
+    reply = result.get("reply") or {}
+    _track(user_id, "outreach_reply_read", kind=reply.get("kind"), flags=len(reply.get("red_flags") or []))
+    return result
+
+
+@router.delete("/outreach/replies/{reply_id}")
+async def outreach_delete_reply(reply_id: str, user_id: str = Depends(verify_jwt)):
+    return await _run(user_id, "reply_delete", lambda: owed.delete_reply(user_id, reply_id), private=True)
+
+
+@router.post("/outreach/replies/{reply_id}/draft")
+async def outreach_draft_reply(reply_id: str, raw: Request, user_id: str = Depends(verify_jwt)):
+    body = await _body(raw)
+    return await _run(user_id, "reply_draft", lambda: owed.draft(user_id, reply_id, body, _tz(raw)), private=True)
+
+
+@router.get("/outreach/tasks")
+async def outreach_tasks(user_id: str = Depends(verify_jwt)):
+    return await _run(user_id, "tasks", lambda: owed.tasks(user_id), private=True)
+
+
+@router.patch("/outreach/tasks/{task_id}")
+async def outreach_update_task(task_id: str, raw: Request, user_id: str = Depends(verify_jwt)):
+    body = await _body(raw)
+    return await _run(user_id, "task_update", lambda: owed.update_task(user_id, task_id, body, _tz(raw)),
+                      private=True)
+
+
+@router.post("/outreach/tasks/{task_id}/redraft")
+async def outreach_redraft_task(task_id: str, raw: Request, user_id: str = Depends(verify_jwt)):
+    body = await _body(raw)
+    return await _run(user_id, "task_redraft", lambda: owed.redraft(user_id, task_id, body, _tz(raw)),
+                      private=True)
+
+
+async def _send_form(raw: Request) -> dict:
+    """The owed message as the page sends it (multipart): subject, body, the
+    attachment choice, and the student's own PDF when that is the choice. A
+    request that does not say its size, or says more than SEND_FORM_MAX, is
+    refused before it is read. The file is held in memory (spool_max_size
+    above), read at most one byte over the cap (so a larger one is refused as
+    too big), and never stored; were it ever spooled, the temporary file goes
+    when the form is closed."""
+    try:
+        size = int(raw.headers.get("content-length") or "")
+    except ValueError:
+        raise HTTPException(status_code=411, detail={"error": "bad_form",
+                                                     "message": "That send did not arrive whole. Try again."})
+    if size > SEND_FORM_MAX:
+        raise HTTPException(status_code=413, detail={"error": "attachment_too_big", "message": owed.TOO_BIG})
+    try:
+        form = await raw.form(max_files=1, max_fields=8)
+    except Exception:
+        raise HTTPException(status_code=400, detail={"error": "bad_form",
+                                                     "message": "That send did not arrive whole. Try again."})
+    try:
+        upload = form.get("file")
+        file = None
+        if upload is not None and hasattr(upload, "read"):
+            data = await upload.read(owed.ATTACH_MAX + 1)
+            file = (getattr(upload, "filename", "") or "", data)
+
+        def field(name: str) -> str:
+            value = form.get(name)
+            return value if isinstance(value, str) else ""
+        return {"subject": field("subject"), "body": field("body"), "attach": field("attach") or "none",
+                "file": file}
+    finally:
+        await form.close()
+
+
+@router.post("/outreach/tasks/{task_id}/send")
+async def outreach_send_task(task_id: str, raw: Request, user_id: str = Depends(verify_jwt)):
+    form = await _send_form(raw)
+    return await _run(user_id, "task_send", lambda: owed.send_task(user_id, task_id, form, _tz(raw)), private=True)
+
+
+@router.get("/outreach/resume.pdf")
+async def outreach_resume(user_id: str = Depends(verify_jwt)):
+    """The Portfolio's résumé as Beaker attaches it, for the preview."""
+    pdf = await _run(user_id, "resume", lambda: owed.resume_pdf(user_id), private=True)
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": 'inline; filename="resume.pdf"', "Cache-Control": "no-store"})
+
+
+@router.post("/outreach/contacts/{contact_id}/outcome")
+async def outreach_outcome(contact_id: str, raw: Request, user_id: str = Depends(verify_jwt)):
+    body = await _body(raw)
+    return await _run(user_id, "outcome", lambda: owed.set_outcome(user_id, contact_id, body, _tz(raw)),
+                      private=True)
 
 
 # ── Talon ─────────────────────────────────────────────────────────────────────

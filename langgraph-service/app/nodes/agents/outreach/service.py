@@ -4,7 +4,10 @@ around every model call and every send. discover.py, facts.py, reach.py,
 research.py and draft.py make the model calls and know nothing of the
 database; match.py holds the rules for who is within the student's reach;
 google.py talks to Gmail; usage.py keeps the budgets; queue.py owns the emails
-approved with "Send all" and sends them through send() here. The endpoints in
+approved with "Send all" and sends them through send() here, and
+replies_service.py owns the replies a student pastes and the tasks they leave,
+whose owed messages go through send_owed() here (the same checks, caps and
+ledger, kind "reply" in the first email's thread). The endpoints in
 app/routers/agents.py only translate HTTP and SSE.
 
 Every query filters on user_id as well as the row id: the backend runs as the
@@ -112,8 +115,10 @@ from app.nodes.agents import google, usage
 from app.nodes.agents.google import GoogleError
 from app.nodes.agents.outreach import discover, facts, match, reach
 from app.nodes.agents.outreach import draft as writer
-# queue.py imports this module too, so neither uses the other while importing.
+# queue.py and replies_service.py import this module too, so neither uses
+# the other while importing.
 from app.nodes.agents.outreach import queue as outbox
+from app.nodes.agents.outreach import replies_service as owed
 from app.nodes.agents.names import research_record
 from app.nodes.agents.outreach import research, voices
 from app.nodes.agents.outreach.draft import DraftFailed
@@ -240,13 +245,16 @@ FLAG_REASONS = {
 
 
 class AgentError(Exception):
-    """An expected refusal, with the HTTP status and a message for the student."""
+    """An expected refusal, with the HTTP status and a message for the student.
+    extra: more the page needs beside them (a reply's flags_said), sent with
+    the error and message."""
 
-    def __init__(self, status: int, code: str, message: str):
+    def __init__(self, status: int, code: str, message: str, extra: Optional[dict] = None):
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
+        self.extra = extra or {}
 
 
 # ── Small helpers ─────────────────────────────────────────────────────────────
@@ -482,6 +490,12 @@ def contact_payload(row: dict, tz_name: Optional[str] = None, waiting: Optional[
     out["next_followup_on"] = due.isoformat() if due else None
     out["flags"] = _live_flags(row)
     out["queue"] = _queue_note(row, waiting)
+    # How it ended, and what replies left on it (20261223_beaker_replies.sql);
+    # missing on a row read before that migration.
+    for column, empty in (("outcome", None), ("flagged", False), ("meeting_on", None), ("referred_by", None),
+                          ("last_reply_at", None)):
+        out.setdefault(column, empty)
+    out["flagged"] = bool(out["flagged"])
     return out
 
 
@@ -612,6 +626,9 @@ async def status(user_id: str, tz_hint: Optional[str]) -> dict:
         queue_rows = outbox.rows_of(user_id)
         waiting = outbox.newest_by_card(queue_rows)
         tried = next((c for c in cards if latest and c.get("id") == latest.get("contact_id")), None)
+        # Settles any check-in owed first (replies_service.check_ins), so the
+        # counts include it. Never raises: the board opens without them.
+        tasks_open, tasks_due = owed.board_counts(user_id, tz, cards)
         return {
             "finds_left": usage.left(user_id, AGENT, "find"),
             "drafts_left": usage.left(user_id, AGENT, "draft"),
@@ -619,6 +636,10 @@ async def status(user_id: str, tz_hint: Optional[str]) -> dict:
             "sends_left_total": usage.left(user_id, AGENT, "send_total"),
             "writes_left": usage.left(user_id, AGENT, "write"),
             "nudges_left": usage.left(user_id, AGENT, "nudge"),
+            "reads_left": usage.left(user_id, AGENT, "read"),
+            "replies_left": usage.left(user_id, AGENT, "reply"),
+            "tasks_open": tasks_open,
+            "tasks_due": tasks_due,
             "limits": {
                 "rewrites_per_card": REWRITES_PER_CARD,
                 "followup_drafts_per_card": FOLLOWUP_DRAFTS_PER_CARD,
@@ -627,6 +648,9 @@ async def status(user_id: str, tz_hint: Optional[str]) -> dict:
                 "max_words": voices.MAX_WORDS,
                 "pick_max": PICK_MAX,
                 "per_department": match.PER_DEPARTMENT,
+                "reply_max": owed.REPLY_MAX,
+                "redrafts_per_task": owed.REDRAFTS_PER_TASK,
+                "attach_max": google.ATTACH_MAX,
             },
             "gmail": _gmail_status(user_id),
             "open_find": _open_find(user_id),
@@ -2256,6 +2280,8 @@ def _gmail_refusal(exc: GoogleError) -> AgentError:
         return AgentError(409, "gmail_reconnect", google.MESSAGES["reconnect"])
     if exc.code == "not_configured":
         return AgentError(503, "not_configured", google.MESSAGES["not_configured"])
+    if exc.code == "attachment_too_big":
+        return AgentError(413, "attachment_too_big", exc.message)
     return AgentError(502, "send_failed", exc.message)
 
 
@@ -2397,23 +2423,27 @@ class _Ledger:
         return next((r for r in self.firsts if r.get("contact_id") == contact_id and r.get("status") == "sent"), None)
 
 
-def _email_of(card: dict, kind: str, body: dict) -> dict:
+def _email_of(card: dict, kind: str, body: dict, *, max_words: Optional[int] = None) -> dict:
     """Checks 2 and 3 of a send, the words and the address. The email as it
-    would go: {"subject", "text", "to", "to_email", "to_key"}."""
+    would go: {"subject", "text", "to", "to_email", "to_key"}. kind is
+    "first", "followup", or "reply" (a message owed after a reply, in the
+    first email's thread: replies_service.py); max_words, when given, is the
+    cap on the body instead of the kind's own."""
     # 2. Content.
     text = body.get("body") if isinstance(body.get("body"), str) else ""
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     if kind == "first":
         subject = body.get("subject").strip() if isinstance(body.get("subject"), str) else ""
-        problems = writer.email_problems(subject, text, max_words=voices.MAX_WORDS)
+        problems = writer.email_problems(subject, text, max_words=max_words or voices.MAX_WORDS)
     else:
-        # A follow-up keeps the first email's subject, so Gmail threads it.
+        # A follow-up or a reply keeps the first email's subject, so Gmail threads it.
         thread_subject = str(card.get("subject") or "").strip()
         if not thread_subject and isinstance(body.get("subject"), str):
             thread_subject = body["subject"].strip()
             if thread_subject.lower().startswith("re:"):
                 thread_subject = thread_subject[3:].strip()
-        problems = writer.email_problems(thread_subject, text, max_words=voices.FOLLOWUP_MAX_WORDS)
+        cap = max_words or (voices.FOLLOWUP_MAX_WORDS if kind == "followup" else voices.MAX_WORDS)
+        problems = writer.email_problems(thread_subject, text, max_words=cap)
         subject = _reply_subject(thread_subject)
     if not problems and (len(text) > MAX_BODY_CHARS or len(subject) > MAX_SUBJECT_CHARS):
         problems = ["The email is too long."]
@@ -2433,6 +2463,23 @@ def _email_of(card: dict, kind: str, body: dict) -> dict:
     return {"subject": subject, "text": text, "to": to, "to_email": to_email, "to_key": to_key}
 
 
+def _in_thread(card: dict, first: Optional[dict], kind: str) -> None:
+    """A follow-up or a reply goes in the first email's Gmail thread, so that
+    email must have gone out through Gmail (and be in the ledger)."""
+    if card.get("sent_at") and card.get("gmail_thread_id") and card.get("message_id_header") and first:
+        return
+    what = "this follow-up" if kind == "followup" else "this reply"
+    if card.get("manual_sent_at"):
+        raise AgentError(409, "not_sent", f"You sent the first email yourself, so send {what} the "
+                                          "same way: copy it or open it in your mail app.")
+    if kind == "reply" and card.get("sent_at"):
+        raise AgentError(409, "not_sent", "Beaker cannot find the Gmail thread of your first email, so copy "
+                                          "this reply into it yourself.")
+    if kind == "followup":
+        raise AgentError(409, "not_sent", "Send the first email with Gmail before sending a follow-up.")
+    raise AgentError(409, "not_sent", f"Send the first email with Gmail before sending {what}.")
+
+
 async def _allowed_to_send(card: dict, kind: str, email: dict, ledger: _Ledger, tz: Optional[str]) -> None:
     """Checks 4 and 5 of a send: whether this card may send this email now."""
     if kind == "first":
@@ -2446,16 +2493,17 @@ async def _allowed_to_send(card: dict, kind: str, email: dict, ledger: _Ledger, 
             raise _already_emailed(email["to"])
         return
     # 5. The follow-up rules: in the first email's thread, to the same
-    # address, at most two, FOLLOWUP_AFTER_DAYS apart.
+    # address, at most two, FOLLOWUP_AFTER_DAYS apart. A reply owed after
+    # they wrote back keeps the first two and counts against neither of the
+    # others: it is an answer, not a nudge.
     first = await ledger.first_of(card["id"])
-    if not (card.get("sent_at") and card.get("gmail_thread_id") and card.get("message_id_header") and first):
-        if card.get("manual_sent_at"):
-            raise AgentError(409, "not_sent", "You sent the first email yourself, so send this follow-up the "
-                                              "same way: copy it or open it in your mail app.")
-        raise AgentError(409, "not_sent", "Send the first email with Gmail before sending a follow-up.")
+    _in_thread(card, first, kind)
     if email["to_key"] != _sent_key(first):
         first_to = str(first.get("to_email") or "").lower()
-        raise AgentError(422, "bad_address", f"A follow-up goes to the same address as your first email, {first_to}.")
+        what = "A follow-up" if kind == "followup" else "A reply"
+        raise AgentError(422, "bad_address", f"{what} goes to the same address as your first email, {first_to}.")
+    if kind == "reply":
+        return
     if _int(card.get("follow_ups_sent")) >= FOLLOWUPS_PER_CARD:
         raise AgentError(409, "followups_spent",
                          f"You have sent both follow-ups for {card.get('name') or 'this contact'}.")
@@ -2487,7 +2535,37 @@ async def send(user_id: str, contact_id: str, body: dict, tz_hint: Optional[str]
         _SENDING.discard(key)
 
 
-async def _send(user_id: str, contact_id: str, kind: str, body: dict, tz_hint: Optional[str], queued: bool) -> dict:
+async def send_owed(user_id: str, contact_id: str, *, kind: str, body: dict, tz_hint: Optional[str],
+                    cc: Optional[str] = None, attachments: Optional[list] = None,
+                    max_words: Optional[int] = None) -> dict:
+    """A message owed after a reply (replies_service.send_task), through the
+    very checks, caps and ledger of every other send. kind "reply": in the
+    card's own Gmail thread, to the address the first email went to, with the
+    first email's subject and "Re:"; it spends a send for the day, never a
+    first email or a follow-up. kind "first": to a referral's new card, a
+    first email like any other (the one-first-email rule and the lifetime cap
+    hold). body {"subject", "body"} (and "to" for a first email); cc and the
+    attachments [(filename, bytes, mime)] go to Gmail as they are. Only the
+    student's own tap on Send reaches here. Returns {"contact": ...}."""
+    if kind not in ("reply", "first"):
+        raise ValueError(f"not an owed message: {kind!r}")
+    try:
+        key = (user_id, str(uuid.UUID(str(contact_id))))
+    except ValueError:
+        key = (user_id, str(contact_id))
+    if key in _SENDING:
+        raise AgentError(409, "busy", "Already sending this one.")
+    _SENDING.add(key)
+    try:
+        return await _send(user_id, contact_id, kind, body if isinstance(body, dict) else {}, tz_hint, False,
+                           cc=cc, attachments=attachments, max_words=max_words)
+    finally:
+        _SENDING.discard(key)
+
+
+async def _send(user_id: str, contact_id: str, kind: str, body: dict, tz_hint: Optional[str], queued: bool, *,
+                cc: Optional[str] = None, attachments: Optional[list] = None,
+                max_words: Optional[int] = None) -> dict:
     card = await _card_or_404(user_id, contact_id)
     cid = card["id"]
     if not queued:
@@ -2503,14 +2581,22 @@ async def _send(user_id: str, contact_id: str, kind: str, body: dict, tz_hint: O
         approved = str(body.get("subject") or "").strip()
         card = {**card, "subject": approved[3:].strip() if approved.lower().startswith("re:") else approved}
 
-    # 2 to 5. The same checks Send all ran before it queued anything.
-    email = _email_of(card, kind, body)
+    # 2 to 5. The same checks Send all ran before it queued anything. A reply
+    # goes where the first email went: the thread is checked before the words.
+    ledger = _Ledger(user_id, from_email)
+    if kind == "reply":
+        first = await ledger.first_of(cid)
+        _in_thread(card, first, kind)
+        body = {**body, "to": first.get("to_email")}
+    email = _email_of(card, kind, body, max_words=max_words)
     subject, text, to, to_email, to_key = (email[k] for k in ("subject", "text", "to", "to_email", "to_key"))
+    if cc is not None and (not google.valid_address(cc) or _recipient_key(cc) == to_key):
+        raise AgentError(422, "bad_address", "The copy line does not look right. Check it and try again.")
     tz = await asyncio.to_thread(_resolve_tz, user_id, tz_hint)
     today = _local_today(tz)
-    await _allowed_to_send(card, kind, email, _Ledger(user_id, from_email), tz)
+    await _allowed_to_send(card, kind, email, ledger, tz)
     thread_id = in_reply_to = None
-    if kind == "followup":
+    if kind in ("followup", "reply"):
         thread_id, in_reply_to = card["gmail_thread_id"], card["message_id_header"]
     followups_before = _int(card.get("follow_ups_sent"))
 
@@ -2587,8 +2673,10 @@ async def _send(user_id: str, contact_id: str, kind: str, body: dict, tz_hint: O
     try:
         from_name = await asyncio.to_thread(_full_name, user_id)
         called = True
+        # Only what this email has: the send of every other kind is the same call as before.
+        extra = {k: v for k, v in (("cc", cc), ("attachments", attachments)) if v}
         sent = await google.send(user_id, to=to, subject=subject, body=text, thread_id=thread_id,
-                                 in_reply_to=in_reply_to, from_name=from_name or None)
+                                 in_reply_to=in_reply_to, from_name=from_name or None, **extra)
     except GoogleError as exc:
         if exc.maybe_sent:
             # It may have gone out: keep the reservation and the spent units, so
@@ -2623,7 +2711,11 @@ async def _send(user_id: str, contact_id: str, kind: str, body: dict, tz_hint: O
                          f"{type(exc).__name__}")
         patch = {"stage": "sent", "sent_via": "gmail", "last_sent_at": now_iso,
                  "follow_up_on": (today + timedelta(days=FOLLOWUP_AFTER_DAYS)).isoformat()}
-        if kind == "first":
+        if kind == "reply":
+            # An answer after they wrote back: the card stays where it is
+            # (heard back, a meeting), and no follow-up is set off by it.
+            patch = {"sent_via": "gmail", "last_sent_at": now_iso}
+        elif kind == "first":
             patch.update({
                 "sent_at": now_iso, "email": to_email, "subject": subject, "body": text,
                 "gmail_thread_id": (sent.get("gmail_thread_id") or None),

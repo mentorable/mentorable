@@ -8,7 +8,7 @@ import { ArrowGlyph, ChevronGlyph, Glyph } from "../../Icons.jsx";
 import { Button, INPUT_CLASS, SR_ONLY, SourceLink, domainOf } from "../flowUi.jsx";
 import { validEmail } from "../mailTools.js";
 import { BODY_MAX, MAX_WORDS, wordCount } from "../options.js";
-import { Notes, SaveLine, addressLabel, followGap, sentLine, textButton } from "./ListRow.jsx";
+import { Notes, PasteLink, SaveLine, addressLabel, followGap, sentLine, textButton } from "./ListRow.jsx";
 import { SEND_SUBJECT_CHARS, factsIn } from "./listRules.js";
 import { useRow } from "./rowStore.js";
 
@@ -202,6 +202,7 @@ function FollowUp({ card, check, writing, failed, replied, titleRef, onFull, onR
         <Button kind="secondary" aria-disabled={busy || undefined} onClick={() => { if (!busy) (replied ? onUndoReplied : onReplied)(card); }}>
           {busy ? "Saving..." : replied ? "Undo" : "They replied"}
         </Button>
+        {replied === "done" && <PasteLink card={card} style={{ marginLeft: 0, fontSize: "0.97rem" }} />}
         <button type="button" className={FOCUS_CLASS} onClick={() => onFull(card)} style={{ ...textButton, color: ink.text }}>
           {check.state === "edited" ? "Open your version" : "Change it on its page"}<ArrowGlyph size={14} />
         </button>

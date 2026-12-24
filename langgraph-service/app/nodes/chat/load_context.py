@@ -15,6 +15,9 @@ notes are never selected here, so they cannot reach the prompt.
 Of their mock interviews with Poise it gets the finished ones only, as mode,
 target, role, date and scores: the transcript, the notes and the details they
 typed are never selected, so nothing they said in a mock can reach the prompt.
+Of Beaker's replies it gets only what is owed: each card's outcome and its
+open tasks' kinds and due dates. A pasted reply (another adult's words), its
+red flags and Beaker's drafts are never selected here.
 Research context is not loaded.
 """
 import asyncio
@@ -84,13 +87,30 @@ def _load(user_id: str) -> StudentState:
     try:
         outreach = (
             supabase.from_("outreach_contacts")
-            .select("name, organization, stage, created_by, purpose, sent_at, last_sent_at, manual_sent_at, "
-                    "follow_up_on, follow_ups_sent")
+            .select("id, name, organization, stage, created_by, purpose, sent_at, last_sent_at, manual_sent_at, "
+                    "follow_up_on, follow_ups_sent, outcome")
             .eq("user_id", user_id).order("updated_at", desc=True).limit(40).execute().data or []
         )
     except Exception as exc:
         logger.warning(f"[chat] outreach board failed to load for {user_id}: {exc}")
         outreach = []
+    # What each card still owes (Beaker's To do): the kind and the due date of
+    # its open tasks, nothing else (never a draft, never the reply it came
+    # from). Carried on the cards, as "owed"; never fatal.
+    if outreach:
+        try:
+            ids = [c["id"] for c in outreach if c.get("id")]
+            open_tasks = (
+                supabase.from_("outreach_tasks").select("contact_id, kind, due_on")
+                .eq("user_id", user_id).eq("status", "open").in_("contact_id", ids)
+                .order("due_on").limit(200).execute().data or []
+            ) if ids else []
+        except Exception as exc:
+            logger.warning(f"[chat] outreach tasks failed to load for {user_id}: {type(exc).__name__}")
+            open_tasks = []
+        for card in outreach:
+            card["owed"] = [{"kind": t.get("kind"), "due_on": t.get("due_on")}
+                            for t in open_tasks if t.get("contact_id") == card.get("id")][:4]
     # Beaker's finds (searches) left, so the advisor never sends a student to a
     # tool that cannot start anything for them. None when it cannot be read.
     # It travels as _outreach_tries_left, which the prompt reads as searches.

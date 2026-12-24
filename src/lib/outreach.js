@@ -67,22 +67,34 @@ const LIST_COLUMNS = [
 // Columns newer than the rest. The page can be live minutes before the
 // database has them, and PostgREST refuses a whole read (or write: nothing is
 // saved) that names a column it doesn't know, so the same call is made again
-// without them.
-const NEW_COLUMNS = "reach, unit, flags";
-let hasNewColumns = true;
-async function withNewColumns(columns, run) {
-  if (hasNewColumns) {
-    const res = await run(`${columns}, ${NEW_COLUMNS}`);
-    if (res?.error?.code !== "42703") return res;
-    hasNewColumns = false;   // until the page is loaded again
+// without them. Each group is dropped on its own, newest first, until the page
+// is loaded again: v3's (reach, unit, flags), then the replies' (how a card
+// ended, whether a reply on it was flagged, the meeting date, who pointed the
+// student to this person, when they last wrote back).
+const NEWER = [
+  { key: "replies", columns: ["outcome", "flagged", "meeting_on", "referred_by", "last_reply_at"] },
+  { key: "v3", columns: ["reach", "unit", "flags"] },
+];
+const missingGroups = new Set();
+async function withColumns(columns, groups, run) {
+  let left = NEWER.filter((g) => groups.includes(g.key) && !missingGroups.has(g.key));
+  for (;;) {
+    const res = await run([columns, ...left.map((g) => g.columns.join(", "))].join(", "));
+    if (res?.error?.code !== "42703" || !left.length) return res;
+    // The message names the column it doesn't know; drop that column's group
+    // (or the newest, when it doesn't say).
+    const said = String(res.error.message || "");
+    const gone = left.find((g) => g.columns.some((c) => new RegExp(`\\b${c}\\b`).test(said))) || left[0];
+    missingGroups.add(gone.key);
+    left = left.filter((g) => g !== gone);
   }
-  return run(columns);
 }
+const withNewColumns = (columns, run) => withColumns(columns, ["replies", "v3"], run);
 
 // The database's column grants for the `authenticated` role.
 const INSERT_COLUMNS = ["stage", "name", "title", "organization", "email", "notes", "follow_up_on", "position"];
 const UPDATE_COLUMNS = ["stage", "name", "title", "organization", "email", "subject", "body", "notes",
-  "follow_up_on", "position", "manual_sent_at"];
+  "follow_up_on", "position", "manual_sent_at", "meeting_on"];
 const MAX = { name: 120, title: 160, organization: 160, email: 254, subject: 200, body: 4000, notes: 2000 };
 // The same shape the table's CHECK accepts.
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -341,6 +353,12 @@ export function toContact(row) {
   card.followups_left = Math.max(0, LIMITS.followupsPerCard - count(card.follow_ups_sent));
   const last = toDate(lastSentAt(card));
   card.next_followup_on = last && card.followups_left > 0 ? isoDay(addDays(last, LIMITS.followupAfterDays)) : null;
+  // The replies' columns, read as nothing when the database doesn't have them yet.
+  card.outcome = OUTCOME_KEYS.has(card.outcome) ? card.outcome : null;
+  card.flagged = card.flagged === true;
+  card.meeting_on = typeof card.meeting_on === "string" && card.meeting_on ? card.meeting_on : null;
+  card.referred_by = typeof card.referred_by === "string" && card.referred_by ? card.referred_by : null;
+  card.last_reply_at = typeof card.last_reply_at === "string" && card.last_reply_at ? card.last_reply_at : null;
   return card;
 }
 
@@ -535,6 +553,13 @@ function clean(fields, allowed) {
         if (!Number.isFinite(Number(v))) throw new OutreachError("Couldn't place that card.", "bad_position");
         out.position = Number(v);
         break;
+      case "meeting_on": {
+        if (v === null || v === "") { out.meeting_on = null; break; }
+        const d = typeof v === "string" && DAY_RE.test(v) ? toDate(v) : null;
+        if (!d) throw new OutreachError("That date doesn't look right.", "bad_date");
+        out.meeting_on = v;
+        break;
+      }
       case "manual_sent_at": {
         if (v === null) { out.manual_sent_at = null; break; }
         const d = toDate(v);
@@ -553,11 +578,12 @@ function clean(fields, allowed) {
 
 /** Every card on the student's board, in board order within each stage. */
 export async function loadBoard(userId) {
-  const { data, error } = await supabase.from("outreach_contacts").select(BOARD_COLUMNS)
-    .eq("user_id", userId)
-    .order("position", { ascending: true })
-    .order("updated_at", { ascending: false })
-    .limit(BOARD_LIMIT);
+  const { data, error } = await withColumns(BOARD_COLUMNS, ["replies"], (columns) => (
+    supabase.from("outreach_contacts").select(columns)
+      .eq("user_id", userId)
+      .order("position", { ascending: true })
+      .order("updated_at", { ascending: false })
+      .limit(BOARD_LIMIT)));
   if (error) throw new OutreachError("Couldn't load your board. Try again.", "load");
   return (data || []).map(toContact);
 }
@@ -655,4 +681,315 @@ export async function markSentByHand(userId, id) {
     manual_sent_at: now.toISOString(),
     follow_up_on: defaultFollowUpOn(now),
   }, "Couldn't mark that as sent. Try again.");
+}
+
+// ─── Replies, what is owed, and how it ended ─────────────────────────────────
+// When someone writes back, the student pastes the reply on the card. The
+// backend screens it, reads it and drafts what the student owes; each thing
+// owed is a task with a due date. Students read their replies and tasks here
+// (RLS), may delete a reply, and may change a task's draft, attachment choice,
+// date and status. A pasted reply is another adult's words: nothing here logs
+// it, and it only ever travels between this page and the student's own card.
+
+/** What a reply can be, as the student picks it. `owes`: what Beaker drafts. */
+export const REPLY_KINDS = [
+  { key: "yes_call",      label: "Yes to a call",      owes: "A reply offering two or three times to talk." },
+  { key: "yes_visit",     label: "Yes to a visit",     owes: "A reply offering two or three times to come by." },
+  { key: "send_cv",       label: "Asked for your CV",  owes: "A short reply with your résumé attached." },
+  { key: "referral",      label: "Pointed you to someone", owes: "A thank-you, and a first email to the person they named, copying them." },
+  { key: "not_now",       label: "Not right now",      owes: "A thank-you, and a reminder to write again when they said." },
+  { key: "no_room",       label: "No room",            owes: "A short thank-you that asks for nothing. Then the card closes." },
+  { key: "program",       label: "Apply to a program", owes: "A thank-you, and a reminder for the program's deadline." },
+  { key: "question",      label: "A question",         owes: "An answer from your record. Anything it can't say is left for you." },
+  { key: "out_of_office", label: "Away right now",     owes: "Nothing to send. A reminder to check again after they're back." },
+  { key: "other",         label: "Something else",     owes: "A short thank-you." },
+];
+const REPLY_KIND_KEYS = new Set(REPLY_KINDS.map((k) => k.key));
+
+/** What a task asks of the student, by kind. */
+export const TASK_KINDS = [
+  { key: "thank_you",   label: "Say thank you" },
+  { key: "send_cv",     label: "Send your CV" },
+  { key: "schedule",    label: "Offer times" },
+  { key: "referral",    label: "Write to the person they suggested" },
+  { key: "write_again", label: "Write again" },
+  { key: "apply",       label: "Apply to the program" },
+  { key: "answer",      label: "Answer their question" },
+  { key: "check_in",    label: "Check in" },
+];
+
+/** How a conversation ended. `portfolio`: a real result worth adding to the Portfolio. */
+export const OUTCOMES = [
+  { key: "conversation", label: "We talked" },
+  { key: "referral",     label: "They pointed me to someone else" },
+  { key: "shadow",       label: "I shadowed them", portfolio: true },
+  { key: "remote_task",  label: "They gave me something to work on", portfolio: true },
+  { key: "placement",    label: "I got a spot", portfolio: true },
+  { key: "program",      label: "They sent me to a program", portfolio: true },
+  { key: "declined",     label: "They said no, kindly" },
+  { key: "no_reply",     label: "They never wrote back" },
+  { key: "went_quiet",   label: "They stopped replying" },
+  { key: "flagged",      label: "I stopped because something felt off" },
+];
+const OUTCOME_KEYS = new Set(OUTCOMES.map((o) => o.key));
+
+export const TASK_STATUSES = ["open", "done", "dismissed"];
+const TASK_STATUS_KEYS = new Set(TASK_STATUSES);
+export const ATTACH_KINDS = ["none", "portfolio", "own"];
+const ATTACH_KEYS = new Set(ATTACH_KINDS);
+export const RED_FLAG_KINDS = ["secrecy", "private_channel", "money", "ride", "alone", "personal_info"];
+const RED_FLAG_KEYS = new Set(RED_FLAG_KINDS);
+
+/** The backend's numbers for replies (spec section 1). */
+export const REPLY_LIMITS = {
+  replyChars: 8000,
+  replyWords: 175,
+  redraftsPerTask: 3,
+  timesChars: 300,
+  attachBytes: 2 * 1024 * 1024,
+};
+export const ATTACH_MAX = REPLY_LIMITS.attachBytes;
+
+/** The label of `key` in one of the lists above, or "". */
+export function labelFor(list, key) {
+  return (Array.isArray(list) ? list : []).find((x) => x.key === key)?.label || "";
+}
+
+const REPLY_COLUMNS = "id, contact_id, body, kind, red_flags, flag_marks, safety, went_ahead, read, status, created_at";
+const TASK_COLUMNS = "id, contact_id, reply_id, kind, status, due_on, subject, body, attach, cc, to_contact_id, redrafts_used, sent_at, created_at, updated_at";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// The tables are newer than the page can be: a database without them answers
+// with one of these, and the page then just has no replies or tasks yet.
+const NO_TABLE = new Set(["42P01", "PGRST205", "PGRST200"]);
+
+const strings = (v, max = 20) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim()).slice(0, max) : []);
+
+/** Where the screen found each flag in a reply's body ([{ kind, start, end }],
+ *  the backend's flag_marks), checked and turned into string indexes the page
+ *  can slice with. The backend counts characters (code points) and a JS string
+ *  counts UTF-16 units, so an emoji before a mark would shift it: the offsets
+ *  are converted here. Kept only for a flag the reply carries, one per kind,
+ *  inside the body and non-empty, in order, overlaps dropped (the earlier
+ *  stays), at most six. */
+function toFlagMarks(value, body, flags) {
+  if (!Array.isArray(value) || !value.length || !body) return [];
+  const units = [0];                       // units[i]: where code point i starts in the string
+  for (const ch of body) units.push(units[units.length - 1] + ch.length);
+  const points = units.length - 1;
+  const known = new Set(flags);
+  const seen = new Set();
+  const marks = value.slice(0, 12)
+    .filter((m) => m && typeof m === "object" && known.has(m.kind)
+      && Number.isInteger(m.start) && Number.isInteger(m.end) && m.start >= 0 && m.start < m.end && m.end <= points)
+    .sort((a, b) => a.start - b.start);
+  const out = [];
+  for (const m of marks) {
+    if (seen.has(m.kind)) continue;
+    const start = units[m.start];
+    if (out.length && start < out[out.length - 1].end) continue;
+    seen.add(m.kind);
+    out.push({ kind: m.kind, start, end: units[m.end] });
+    if (out.length === 6) break;
+  }
+  return out;
+}
+
+/** A reply as the page uses it: the backend's reply_payload shape. */
+export function toReply(row) {
+  if (!row || typeof row !== "object") return null;
+  const { user_id: _u, ...r } = row;
+  const read = r.read && typeof r.read === "object" && !Array.isArray(r.read) ? r.read : {};
+  const named = read.named && typeof read.named === "object" ? read.named : null;
+  const redFlags = strings(r.red_flags, 6).filter((k) => RED_FLAG_KEYS.has(k));
+  // Beaker's read never came back: safety is raised only because nothing read
+  // it, with no flag of the code's own and an empty read (a read that landed
+  // always stores its keys). Taken from the stored read, not the status, which
+  // turns "drafted" once the student drafts from it.
+  const unread = r.unread === true || (r.safety === true && !redFlags.length && !Object.keys(read).length);
+  const body = typeof r.body === "string" ? r.body : "";
+  return {
+    ...r,
+    body,
+    kind: REPLY_KIND_KEYS.has(r.kind) ? r.kind : null,
+    red_flags: redFlags,
+    flag_marks: unread ? [] : toFlagMarks(r.flag_marks, body, redFlags),
+    safety: r.safety === true,
+    unread,
+    went_ahead: r.went_ahead === true,
+    status: ["read", "failed", "drafted"].includes(r.status) ? r.status : "read",
+    flags_said: strings(r.flags_said, 6),
+    read: {
+      summary: typeof read.summary === "string" ? read.summary : "",
+      dates: (Array.isArray(read.dates) ? read.dates : [])
+        .filter((d) => d && typeof d.text === "string" && d.text.trim())
+        .map((d) => ({ text: d.text, on: typeof d.on === "string" && DAY_RE.test(d.on) ? d.on : null }))
+        .slice(0, 10),
+      promises: strings(read.promises, 10),
+      named: named && typeof named.name === "string" && named.name.trim()
+        ? { name: named.name.trim(), email: typeof named.email === "string" && named.email.trim() ? named.email.trim() : null }
+        : null,
+      deadline: typeof read.deadline === "string" && DAY_RE.test(read.deadline) ? read.deadline : null,
+      return_on: typeof read.return_on === "string" && DAY_RE.test(read.return_on) ? read.return_on : null,
+    },
+  };
+}
+
+/** True when something in the reply was unusual: the code screen raised a
+ *  flag, or the model's read did (or gave no answer, which counts the same). */
+export function replyFlagged(reply) {
+  return !!reply && (reply.red_flags.length > 0 || reply.safety === true);
+}
+
+/** A task as the page uses it: the backend's task_payload shape. */
+export function toTask(row) {
+  if (!row || typeof row !== "object") return null;
+  const { user_id: _u, ...t } = row;
+  const used = count(t.redrafts_used);
+  return {
+    ...t,
+    status: TASK_STATUS_KEYS.has(t.status) ? t.status : "open",
+    attach: ATTACH_KEYS.has(t.attach) ? t.attach : "none",
+    subject: typeof t.subject === "string" ? t.subject : "",
+    body: typeof t.body === "string" ? t.body : "",
+    cc: typeof t.cc === "string" && t.cc.trim() ? t.cc.trim() : null,
+    redrafts_used: used,
+    redrafts_left: Math.max(0, REPLY_LIMITS.redraftsPerTask - used),
+  };
+}
+
+/** Where a task stands against today: { label, due, late }. `due` is true
+ *  from its date on (the amber words), `late` once that day has passed. */
+export function taskDue(task, today = new Date()) {
+  const days = daysBetween(today, task?.due_on);
+  if (days === null) return { label: "", due: false, late: false };
+  if (days < 0) return { label: days === -1 ? "Due yesterday" : `${-days} days late`, due: true, late: true };
+  return { label: `Due ${dayLabel(task.due_on, today)}`, due: days <= 0, late: false };
+}
+
+/** What a task asks, in a few words about the person ("Thank Dr. Ruiz",
+ *  "Send your CV to Dr. Ruiz"). `name`: who it is for. */
+export function taskWhat(task, name) {
+  const who = typeof name === "string" && name.trim() ? name.trim() : "them";
+  switch (task?.kind) {
+    case "thank_you": return `Thank ${who}`;
+    case "send_cv": return `Send your CV to ${who}`;
+    case "schedule": return `Offer ${who} times to talk`;
+    case "referral": return `Write to ${who}`;
+    case "write_again": return `Write to ${who} again`;
+    case "apply": return `Apply to the program ${who} suggested`;
+    case "answer": return `Answer ${who}'s question`;
+    case "check_in": return `Check in with ${who}`;
+    default: return labelFor(TASK_KINDS, task?.kind) || "Write back";
+  }
+}
+
+/** Every reply pasted on one card, newest first. */
+export async function loadReplies(contactId, { userId } = {}) {
+  if (!UUID_RE.test(String(contactId || ""))) return [];
+  let q = supabase.from("outreach_replies").select(REPLY_COLUMNS).eq("contact_id", contactId);
+  if (userId) q = q.eq("user_id", userId);
+  const { data, error } = await q.order("created_at", { ascending: false }).limit(50);
+  if (error) {
+    if (NO_TABLE.has(error.code)) return [];
+    throw new OutreachError("Couldn't load their replies. Try again.", "load");
+  }
+  return (data || []).map(toReply).filter(Boolean);
+}
+
+/**
+ * The student's tasks, soonest due first. `opts`: { contactId } for one
+ * card's (those on it, and a referral's email that goes to it), { status }
+ * for one status ("open" for the To do zone), { userId } to scope the read
+ * as well as RLS does. A string is taken as the userId.
+ */
+export async function loadTasks(opts = {}) {
+  const o = typeof opts === "string" ? { userId: opts } : (opts || {});
+  let q = supabase.from("outreach_tasks").select(TASK_COLUMNS);
+  if (o.userId) q = q.eq("user_id", o.userId);
+  if (o.contactId) {
+    if (!UUID_RE.test(String(o.contactId))) return [];
+    q = q.or(`contact_id.eq.${o.contactId},to_contact_id.eq.${o.contactId}`);
+  }
+  if (o.status && TASK_STATUS_KEYS.has(o.status)) q = q.eq("status", o.status);
+  const { data, error } = await q.order("due_on", { ascending: true }).order("created_at", { ascending: true }).limit(BOARD_LIMIT);
+  if (error) {
+    if (NO_TABLE.has(error.code)) return [];
+    throw new OutreachError("Couldn't load what you owe. Try again.", "load");
+  }
+  return (data || []).map(toTask).filter(Boolean);
+}
+
+/** id -> { id, name, email, subject, stage } for the cards a task names
+ *  (a referral's new card, or the card that pointed the student to it). */
+export async function loadPeople(ids, { userId } = {}) {
+  const list = [...new Set((Array.isArray(ids) ? ids : []).filter((id) => UUID_RE.test(String(id || ""))))].slice(0, 100);
+  if (!list.length) return {};
+  let q = supabase.from("outreach_contacts").select("id, name, email, subject, stage").in("id", list);
+  if (userId) q = q.eq("user_id", userId);
+  const { data, error } = await q;
+  if (error) throw new OutreachError("Couldn't load that card. Try again.", "load");
+  return Object.fromEntries((data || []).map((c) => [c.id, c]));
+}
+
+/** The cards Beaker made for people a reply on this card pointed the student
+ *  to (their referred_by is this card): [{ id, name, stage }]. Empty when the
+ *  database doesn't have the column yet. */
+export async function loadReferred(contactId, { userId } = {}) {
+  if (!UUID_RE.test(String(contactId || ""))) return [];
+  let q = supabase.from("outreach_contacts").select("id, name, stage").eq("referred_by", contactId);
+  if (userId) q = q.eq("user_id", userId);
+  const { data, error } = await q.limit(20);
+  if (error) {
+    if (error.code === "42703" || NO_TABLE.has(error.code)) return [];
+    throw new OutreachError("Couldn't load that card. Try again.", "load");
+  }
+  return (data || []).filter((c) => c && c.id);
+}
+
+/** Save a task's draft: its subject, body or attachment choice (only those;
+ *  the reply page's autosave). A task that went out or was closed stays as it was. */
+export async function saveTask(id, patch, { userId } = {}) {
+  const fields = {};
+  if (typeof patch?.subject === "string") fields.subject = patch.subject.slice(0, MAX.subject);
+  if (typeof patch?.body === "string") fields.body = patch.body.slice(0, MAX.body);
+  if (patch?.attach !== undefined) {
+    if (!ATTACH_KEYS.has(patch.attach)) throw new OutreachError("Pick what to attach.", "bad_attach");
+    fields.attach = patch.attach;
+  }
+  if (!Object.keys(fields).length) return null;
+  // updated_at is the table's trigger's to set: students hold no grant on it,
+  // and naming it would refuse the whole save.
+  let q = supabase.from("outreach_tasks").update(fields).eq("id", id).eq("status", "open").is("sent_at", null);
+  if (userId) q = q.eq("user_id", userId);
+  const { data, error } = await q.select(TASK_COLUMNS).maybeSingle();
+  if (error) throw new OutreachError("Couldn't save that. Try again.", "save");
+  if (!data) throw new OutreachError("This one has gone out or was closed, so it can't be changed.", "gone");
+  return toTask(data);
+}
+
+/**
+ * Whether `file` can go with an email: a PDF (by its first bytes, "%PDF-",
+ * not only its name) of at most 2 MB. -> { ok: true } or { ok: false, code,
+ * message }. Only the first five bytes are read; the file stays where it is.
+ */
+export async function checkPdf(file) {
+  if (!file || typeof file.size !== "number") return { ok: false, code: "no_file", message: "Pick the PDF to attach first." };
+  if (file.size > ATTACH_MAX) {
+    const mb = (file.size / (1024 * 1024)).toFixed(1);
+    return { ok: false, code: "attachment_too_big", message: `That file is ${mb} MB. Beaker attaches PDFs up to 2 MB.` };
+  }
+  if (file.size < 5) return { ok: false, code: "bad_attachment", message: "That file is empty. Pick the PDF of your résumé." };
+  const named = /\.pdf$/i.test(String(file.name || ""));
+  if (file.type && file.type !== "application/pdf" && !named) {
+    return { ok: false, code: "bad_attachment", message: "That isn't a PDF. Save your résumé as a PDF, then pick it here." };
+  }
+  let head = "";
+  try {
+    const buf = await file.slice(0, 5).arrayBuffer();
+    head = String.fromCharCode(...new Uint8Array(buf));
+  } catch {
+    return { ok: false, code: "bad_attachment", message: "Couldn't open that file. Try picking it again." };
+  }
+  if (head !== "%PDF-") return { ok: false, code: "bad_attachment", message: "That file isn't really a PDF. Save your résumé as a PDF, then pick it here." };
+  return { ok: true };
 }

@@ -22,6 +22,8 @@ Failures come out as GoogleError, whose code the router turns into plain copy:
   send_failed      Google refused or did not answer (maybe_sent says whether the
                    email could have gone out anyway: a lost answer, a 408 or a
                    5xx, since Gmail may have taken it before failing to say so)
+  attachment_too_big  an attachment is over ATTACH_MAX, or the whole message
+                   over MAX_RAW: refused before anything reached Google
   state_invalid    the connect link was changed, is over ten minutes old, or was
                    made under another key
   exchange_failed  Google would not turn the code into a working connection
@@ -80,6 +82,7 @@ MESSAGES = {
     "scope_missing": "Google did not give permission to send email. Connect again and leave the send box ticked.",
     "send_failed": "Gmail did not send the email. Try again in a minute.",
     "send_unconfirmed": "Gmail did not confirm the email. Check your Sent folder before trying again.",
+    "attachment_too_big": "That file is too big to attach. Attach a PDF of 2 MB or less.",
     "state_invalid": "That Gmail link expired. Start connecting again from the app.",
     "exchange_failed": "Google did not finish connecting your Gmail. Try again.",
     "expired": "That Gmail connection took too long to finish. Connect again.",
@@ -641,6 +644,15 @@ _THREAD_ID = re.compile(r"[A-Za-z0-9_-]{1,200}")
 _BAD_HEADER_CHARS = re.compile(r"[\x00-\x08\x0a-\x1f\x7f\x85  ]")
 MAX_SUBJECT = 300
 MAX_BODY = 20000
+# Attachments (a résumé PDF after a reply asked for a CV): at most ATTACH_MAX
+# bytes each, and the encoded message at most MAX_RAW characters, well under
+# what Gmail's messages.send takes in one JSON request. Base64 grows a file by
+# a third twice (once in the MIME part, once for the API), so a 2 MB PDF is
+# about 3.6 MB here.
+ATTACH_MAX = 2 * 1024 * 1024
+ATTACH_COUNT = 1
+MAX_RAW = 4_500_000
+_FILENAME = re.compile(r"[A-Za-z0-9 ._()-]{1,80}")
 # Fold long lines and encode anything non-ASCII, with CRLF line endings.
 _POLICY = SMTP.clone(cte_type="7bit")
 
@@ -659,18 +671,53 @@ def _header(name: str, value) -> str:
     return text
 
 
+def _attachment(item) -> tuple[str, bytes, str, str]:
+    """One (filename, bytes, mime) as build_message attaches it: a plain file
+    name, a type of the form "maintype/subtype", and at most ATTACH_MAX bytes.
+    ValueError for anything else (attachment_too_big for the size)."""
+    if not isinstance(item, (tuple, list)) or len(item) != 3:
+        raise ValueError("an attachment must be (filename, bytes, mime type)")
+    filename, data, mime = item
+    filename = _header("attachment name", filename).strip()
+    if not _FILENAME.fullmatch(filename) or filename.startswith("."):
+        raise ValueError("the attachment's file name has characters a mail header cannot carry")
+    if not isinstance(data, (bytes, bytearray)) or not data:
+        raise ValueError("the attachment is empty")
+    if len(data) > ATTACH_MAX:
+        raise _TooBig()
+    maintype, _, subtype = str(mime or "").partition("/")
+    if not re.fullmatch(r"[a-z]{1,40}", maintype) or not re.fullmatch(r"[a-z0-9.+-]{1,80}", subtype):
+        raise ValueError("the attachment's type is not valid")
+    return filename, bytes(data), maintype, subtype
+
+
+class _TooBig(ValueError):
+    """An attachment, or the whole message, over its cap."""
+
+
 def build_message(*, from_email: str, to: str, subject: str, body: str, message_id: str,
-                  in_reply_to: Optional[str] = None, from_name: Optional[str] = None) -> str:
+                  in_reply_to: Optional[str] = None, from_name: Optional[str] = None,
+                  cc: Optional[str] = None, attachments: Optional[list] = None) -> str:
     """The email as Gmail's API takes it: RFC 5322 bytes, base64url encoded.
     Plain text in UTF-8. A follow-up (in_reply_to set) carries In-Reply-To and
-    References so it lands in the same thread. ValueError for an invalid
-    address, a line break in any header, or an empty subject or body."""
+    References so it lands in the same thread. cc is one plain address.
+    attachments, [(filename, bytes, mime)], make it multipart/mixed: the text
+    first, then each file base64 encoded (at most ATTACH_COUNT, each at most
+    ATTACH_MAX bytes, the whole at most MAX_RAW characters). ValueError for an
+    invalid address, a line break in any header, an empty subject or body, or
+    an attachment that is not right (a subclass of it for one too big)."""
     from_email = _header("from address", from_email)
     to = _header("to address", to)
     if not valid_address(from_email):
         raise ValueError("the from address is not a valid email address")
     if not valid_address(to):
         raise ValueError("the to address is not a valid email address")
+    if cc is not None:
+        cc = _header("cc address", cc).strip()
+        if not valid_address(cc):
+            raise ValueError("the cc address is not a valid email address")
+        if cc.lower() == to.lower():
+            raise ValueError("the cc address is the to address")
     subject = _header("subject", subject).strip()
     if not subject or len(subject) > MAX_SUBJECT:
         raise ValueError("the subject is empty or too long")
@@ -684,6 +731,9 @@ def build_message(*, from_email: str, to: str, subject: str, body: str, message_
     text = str(body or "").replace("\r\n", "\n").replace("\r", "\n")
     if not text.strip() or len(text) > MAX_BODY:
         raise ValueError("the body is empty or too long")
+    files = [_attachment(item) for item in (attachments or [])]
+    if len(files) > ATTACH_COUNT:
+        raise ValueError(f"at most {ATTACH_COUNT} attachment can go with one email")
 
     msg = EmailMessage(policy=_POLICY)
     name = _header("from name", from_name).strip() if from_name else ""
@@ -693,6 +743,8 @@ def build_message(*, from_email: str, to: str, subject: str, body: str, message_
     else:
         msg["From"] = from_email
     msg["To"] = to
+    if cc:
+        msg["Cc"] = cc
     msg["Subject"] = subject
     msg["Date"] = format_datetime(_now())
     msg["Message-ID"] = message_id
@@ -700,7 +752,14 @@ def build_message(*, from_email: str, to: str, subject: str, body: str, message_
         msg["In-Reply-To"] = in_reply_to
         msg["References"] = in_reply_to
     msg.set_content(text, subtype="plain", charset="utf-8")
-    return base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+    for filename, data, maintype, subtype in files:
+        # The first one turns the message into multipart/mixed with the text as
+        # its first part, which is what Gmail shows as the body.
+        msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
+    raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+    if len(raw) > MAX_RAW:
+        raise _TooBig()
+    return raw
 
 
 # Gmail answers some rate limits with 403: those are not a lost permission.
@@ -710,14 +769,21 @@ _NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.
 
 
 async def send(user_id: str, *, to: str, subject: str, body: str, thread_id: Optional[str] = None,
-               in_reply_to: Optional[str] = None, from_name: Optional[str] = None) -> dict:
-    """Send one plain-text email from the student's Gmail.
+               in_reply_to: Optional[str] = None, from_name: Optional[str] = None, cc: Optional[str] = None,
+               attachments: Optional[list[tuple[str, bytes, str]]] = None) -> dict:
+    """Send one plain-text email from the student's Gmail, with at most one
+    file attached (attachments: [(filename, bytes, mime)]) and one cc.
 
     For a follow-up pass the first email's thread_id and Message-ID
     (in_reply_to), and the same subject: Gmail only threads a message whose
     subject matches. Returns {"gmail_message_id", "gmail_thread_id",
     "message_id_header", "from_email"}; message_id_header is the Message-ID
-    set here, for the next follow-up's In-Reply-To."""
+    set here, for the next follow-up's In-Reply-To. An attachment over
+    ATTACH_MAX is refused (attachment_too_big) before Google is asked anything."""
+    for item in attachments or []:
+        data = item[1] if isinstance(item, (tuple, list)) and len(item) == 3 else None
+        if isinstance(data, (bytes, bytearray)) and len(data) > ATTACH_MAX:
+            raise GoogleError("attachment_too_big")
     if thread_id is not None and not _THREAD_ID.fullmatch(str(thread_id)):
         raise GoogleError("send_failed", "That email could not be sent: the thread id is not valid.")
     token, from_email = await access_token(user_id)
@@ -725,7 +791,10 @@ async def send(user_id: str, *, to: str, subject: str, body: str, thread_id: Opt
     message_id = make_msgid(domain=domain)
     try:
         raw = build_message(from_email=from_email, to=to, subject=subject, body=body,
-                            message_id=message_id, in_reply_to=in_reply_to, from_name=from_name)
+                            message_id=message_id, in_reply_to=in_reply_to, from_name=from_name,
+                            cc=cc, attachments=attachments)
+    except _TooBig:
+        raise GoogleError("attachment_too_big") from None
     except ValueError as exc:
         raise GoogleError("send_failed", f"That email could not be sent: {exc}.") from None
     payload = {"raw": raw}

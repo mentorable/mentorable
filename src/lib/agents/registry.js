@@ -19,6 +19,12 @@ export const BEAKER_LINES = {
   boardHello: "Welcome to the mail room. Cold emails are how students land research spots and mentors that are never posted. Everyone you're writing to lives here.",
   boardEmpty: "Nothing in my pouch yet. A cold email is a short note to someone you haven't met, asking for one small thing, like advice or a spot in their lab. Give me a goal and I'll find people to write to, or name someone you have in mind.",
   nudge: (name, n) => `It's been ${days(n)} since you wrote to ${name}. People get busy, so a short, friendly follow-up is fair.`,
+  /** On the board, when owed messages are due today or late (the To do zone). */
+  todoDue: (n) => (n === 1
+    ? "You have one thing to do today for someone who wrote back. It's at the top of your board, under To do."
+    : `You have ${n} things to do today for people who wrote back. They're at the top of your board, under To do.`),
+  /** The hub's count line, likewise. */
+  hubTodo: (n) => `${n} ${n === 1 ? "thing" : "things"} to do today`,
 
   who: "Who should your cold emails go to? Give me a goal and I'll find people to choose from, or name someone you have in mind.",
   shortlist: "I found a few people who fit. Pick the one you'd most like to hear from.",

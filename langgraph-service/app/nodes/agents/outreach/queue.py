@@ -385,6 +385,25 @@ async def cancel(user_id: str) -> dict:
     return {"cancelled": n, "queue": await _payload_of(user_id)}
 
 
+def cancel_followup(user_id: str, contact_id: str) -> int:
+    """They wrote back (a reply was pasted on this card): its follow-up waiting
+    in the queue is not sent. One on its way cannot be called back, but is
+    marked so it is not tried again, and the sender sends no follow-up to a
+    card no longer in Sent anyway. Sync; how many were cancelled."""
+    def stop_waiting() -> int:
+        return len(_sb().from_("outreach_queue").update({
+            "status": "cancelled", "code": "replied", "message": REPLIED, "settled_at": svc._iso_now(),
+        }).eq("user_id", user_id).eq("contact_id", contact_id).eq("kind", "followup")
+            .in_("status", ["queued", "paused"]).execute().data or [])
+    n = stop_waiting()
+    _sb().from_("outreach_queue").update({"code": CANCEL_MARK}).eq("user_id", user_id) \
+        .eq("contact_id", contact_id).eq("kind", "followup").eq("status", "sending").execute()
+    n += stop_waiting()
+    if n:
+        logger.info(f"[outreach] a reply on {contact_id} of {user_id} cancelled {n} waiting follow-up")
+    return n
+
+
 async def resume(user_id: str) -> dict:
     """Put the paused emails back in line, with fresh times, once Gmail works
     again and is the address the student confirmed. {"resumed", "queue"}."""

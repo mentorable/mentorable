@@ -16,6 +16,9 @@ import {
 //   Sent           Sent
 //   Replied        Heard back
 //   Done           Meeting or done, and Closed
+// Above them all, when the page passes one (`above`), the To do zone: what
+// the student owes people who wrote back (todo/TodoZone.jsx). It is not a
+// place to drop a letter.
 // A zone may carry one action beside its tape ("Write 12 follow-ups"), the
 // page's to set. An empty zone is hidden. When the board is wide enough for two envelopes
 // side by side twice over, the zones fill two columns (each zone goes, in
@@ -28,7 +31,8 @@ import {
 // others, as places to drop it.
 //
 // `zones` comes from zonesFor (plus `action`: { label, onClick }); `grouped` is groupByStage's, the order a drop
-// index counts in (the page's `move` takes it without the dragged card).
+// index counts in (the page's `move` takes it without the dragged card). `onOutcome(card)` opens "How did it
+// end?" from a finished letter's flag button.
 
 const ZONES = [
   { key: "due", label: "Follow up now", stages: [], due: true },
@@ -86,9 +90,13 @@ function useWidth() {
 // Torn ends for the tape: a ragged edge on the left and right.
 const TORN = "polygon(0 6%, 3% 0, 97% 4%, 100% 0, 98.5% 22%, 100% 41%, 98% 60%, 100% 80%, 97.5% 100%, 2% 96%, 0 100%, 1.5% 74%, 0 52%, 2% 30%)";
 
-function TapeLabel({ id, label, count, due, tilt }) {
+/** A zone's name on its strip of tape, with the count. `unit`: what the count
+ *  counts, for screen readers ([one, many]). A `ref` makes the heading
+ *  focusable from code (the To do zone hands focus to it). */
+export function TapeLabel({ id, label, count, due, tilt, unit = ["letter", "letters"], ref }) {
   return (
-    <h3 id={id} style={{ margin: 0, display: "inline-block", filter: "drop-shadow(0 1px 1.2px rgba(60,38,12,0.3))",
+    <h3 id={id} ref={ref} tabIndex={ref ? -1 : undefined} style={{ margin: 0, display: "inline-block",
+      filter: "drop-shadow(0 1px 1.2px rgba(60,38,12,0.3))",
       transform: `rotate(${tilt}deg)`, transformOrigin: "left center" }}>
       <span style={{ display: "inline-flex", alignItems: "baseline", gap: 10, padding: "6px 18px 7px",
         clipPath: TORN, background: due
@@ -100,7 +108,7 @@ function TapeLabel({ id, label, count, due, tilt }) {
         <span aria-hidden="true" style={{ fontWeight: 700, color: due ? AMBER_TEXT : TEXT_MID, fontVariantNumeric: "tabular-nums" }}>
           {count}
         </span>
-        <span style={SR_ONLY}>, {count} {count === 1 ? "letter" : "letters"}</span>
+        <span style={SR_ONLY}>, {count} {count === 1 ? unit[0] : unit[1]}</span>
       </span>
     </h3>
   );
@@ -122,7 +130,8 @@ function Cork({ mobile, children, style, ...rest }) {
 }
 
 export default function PinBoard({
-  zones, grouped, today, stages, mobile = false, busyIds, onOpen, onDetails, onMove, onMoveTo, onReorder,
+  zones, grouped, today, stages, mobile = false, busyIds, onOpen, onDetails, onMove, onMoveTo, onReorder, onOutcome,
+  above = null,
 }) {
   const ink = useAgentInk();
   const ring = boardRing(ink.accent);
@@ -236,7 +245,7 @@ export default function PinBoard({
                   draggable={!mobile} dragging={drag?.id === card.id} busy={busyIds?.has(card.id)}
                   dropMark={isTarget && drag.mark?.id === card.id ? drag.mark.side : null}
                   canUp={!zone.due && k > 0} canDown={!zone.due && k < sib.length - 1}
-                  onOpen={onOpen} onDetails={onDetails} onMove={onMove} onReorder={reorderIn(zone)}
+                  onOpen={onOpen} onDetails={onDetails} onMove={onMove} onReorder={reorderIn(zone)} onOutcome={onOutcome}
                   onDragStart={(c) => setDrag({ id: c.id, zone: null, stage: null, index: null, mark: null })}
                   onDragEnd={() => setDrag(null)} />
               );
@@ -257,6 +266,7 @@ export default function PinBoard({
   const columns = columnsOf(shown, cols, width);
   return (
     <Cork mobile={mobile}>
+      {above}
       <div ref={areaRef} style={{ display: "grid", gap: COL_GAP, alignItems: "start",
         gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))` }}>
         {columns.map((col, c) => (

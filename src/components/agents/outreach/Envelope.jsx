@@ -4,6 +4,8 @@ import {
 } from "../agentUi.js";
 import { darken, lighten } from "../../../lib/theme.js";
 import { dueMarker, isWaiting, lastSentAt, sendFailure, stageLine } from "../../../lib/outreach.js";
+import { Glyph } from "../Icons.jsx";
+import { outcomeOf } from "./todo/todoRules.js";
 import {
   ENV_CLASS, ENV_H, ENV_W, FLAP_LINE, OPEN_CLASS, PAPER, PAPER_EDGE, PAPER_GRAIN, STAMP_BLUE, TOOLS_CLASS,
   tiltFor,
@@ -23,8 +25,15 @@ import {
 // named button and a mouse can click anywhere. "Move to" (and, on a card
 // Beaker made, the "..." for notes, the follow-up date and Delete) sit above
 // it in the top-left corner, where a return address would go.
+//
+// A finished card (Meeting or done, or Closed) also has a flag button there,
+// "How did it end?" (`onOutcome`), and once the student has said, a label
+// with the outcome in words ("Ended: Shadow day"). A card where a reply asked
+// for something unusual from a professional keeps an amber "Unusual request"
+// label, whatever the student chose to do about it.
 
 const POSTMARKED = new Set(["sent", "heard_back"]);
+const ENDED = new Set(["meeting", "closed"]);
 
 // Three dots, the usual "more for this card" mark.
 function MoreDots() {
@@ -126,7 +135,7 @@ const clamp = (lines) => ({
 
 export default function Envelope({
   card, today, stages, accent, draggable = false, dragging = false, busy = false, dropMark = null,
-  ringColor, onOpen, onDetails, onMove, onReorder, canUp, canDown, onDragStart, onDragEnd,
+  ringColor, onOpen, onDetails, onMove, onReorder, onOutcome, canUp, canDown, onDragStart, onDragEnd,
 }) {
   const marker = dueMarker(card, today);
   const line = stageLine(card, today);
@@ -136,9 +145,13 @@ export default function Envelope({
   const sub = [card.title, card.organization].map((v) => (typeof v === "string" ? v.trim() : "")).filter(Boolean).join(", ");
   // A waiting follow-up can still be moved: marking a reply takes it out of the queue.
   const still = busy || (isWaiting(card) && !lastSentAt(card));
+  const outcome = outcomeOf(card.outcome);
+  const canEnd = !!onOutcome && ENDED.has(card.stage);
   const labels = [
     sendFailure(card) && { key: "failed", tone: "due", text: "Didn't send" },
+    card.flagged === true && card.outcome !== "flagged" && { key: "flagged", tone: "due", text: "Unusual request" },
     marker && { key: "due", tone: "due", text: marker },
+    outcome && { key: "outcome", text: `Ended: ${outcome.short}` },
     inbox && { key: "inbox", text: "Team inbox" },
     !byAgent && { key: "you", text: "Added by you" },
   ].filter(Boolean);
@@ -207,6 +220,15 @@ export default function Envelope({
             style={{ width: 44, height: 44, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center",
               border: "none", borderRadius: 12, background: "transparent", color: TEXT_MID, cursor: "pointer" }}>
             <MoreDots />
+          </button>
+        )}
+        {canEnd && (
+          <button type="button" className={`${FOCUS_CLASS} ob-env-more`} onClick={() => onOutcome(card)} aria-haspopup="dialog"
+            aria-label={outcome ? `How it ended with ${card.name}: ${outcome.short}. Change it` : `How did it end with ${card.name}?`}
+            title="How did it end?"
+            style={{ width: 44, height: 44, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center",
+              border: "none", borderRadius: 12, background: "transparent", color: TEXT_MID, cursor: "pointer" }}>
+            <Glyph kind="flag" size={18} />
           </button>
         )}
       </div>

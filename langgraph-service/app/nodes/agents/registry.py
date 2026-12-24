@@ -61,10 +61,22 @@ AGENTS: dict[str, AgentSpec] = {
     # ran no search (a write that failed, a batch cut off by a restart), and
     # someone who turned out to be out of reach on their own page (Beaker
     # picked them, and they cannot be researched again: service.py).
+    # Replies (outreach/replies_service.py): a read is one pasted reply read
+    # by the small model (after the code screen, which is free), a reply is one
+    # owed message Beaker drafts from it (a thank-you, the CV note, times for a
+    # call, the email to someone they were pointed to) or a redraft of one.
+    # Both are taken before the call. read_back and reply_back count the ones
+    # given back when the model's answer did not come back or could not be
+    # used, and are never given back themselves, so a reply that always fails
+    # cannot be read or drafted for free for ever. resume is one build of the
+    # Portfolio's résumé as Beaker attaches it, for the preview (a compile,
+    # no model), per UTC day and given back when the build fails.
     "outreach": AgentSpec("outreach", "Beaker", True,
                           {"find": ("total", 3), "draft": ("total", 110), "write": ("total", 20),
                            "nudge": ("total", 200), "send": ("day", 50), "send_total": ("total", 100),
-                           "find_back": ("total", 3), "draft_back": ("total", 60)}),
+                           "find_back": ("total", 3), "draft_back": ("total", 60),
+                           "read": ("total", 150), "reply": ("total", 150), "read_back": ("total", 30),
+                           "reply_back": ("total", 30), "resume": ("day", 10)}),
     # Talon the hawk: finds real scholarships and activities, checks each one
     # against its own page, and keeps the ones the student wants on a board.
     # A find is one brief searched once, in either lane, given back when the

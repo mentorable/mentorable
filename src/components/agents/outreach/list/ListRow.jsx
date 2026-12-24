@@ -9,6 +9,7 @@ import { INPUT_CLASS, LINK_CLASS, SR_ONLY, SourceLink, inputStyle, textOnPage } 
 import { validEmail } from "../mailTools.js";
 import { lineOf } from "./listRules.js";
 import { useRow } from "./rowStore.js";
+import { goTo, replyPath } from "../reply/replyRules.js";
 
 // One email on the list: who it is for, and the one sentence it says about
 // them, with any note in amber words. The whole row opens the email
@@ -117,6 +118,21 @@ function AddressField({ id, value, card, layout, onChange, onBlur }) {
   );
 }
 
+/** "Paste their reply": the card's own page, with the paste box open. Beaker
+ *  reads the reply there and drafts what the student owes. */
+export function PasteLink({ card, style }) {
+  const ink = useAgentInk();
+  const href = replyPath(card.id);
+  return (
+    <a href={href} className={`${FOCUS_CLASS} ${LINK_CLASS}`}
+      onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); goTo(href); }}
+      style={{ ...above, display: "inline-flex", alignItems: "center", minHeight: 44, marginLeft: 8, verticalAlign: "middle",
+        fontFamily: SANS, fontSize: "0.93rem", fontWeight: 800, color: textOnPage(ink), borderRadius: 4, ...style }}>
+      Paste their reply<span style={SR_ONLY}> from {card.name}</span>
+    </a>
+  );
+}
+
 /**
  * The shape every row shares. `said`: the sentence. `under`: what stands below
  * it. `state`: "" | "out" (left out of this send) | "replied". `layout`:
@@ -152,6 +168,7 @@ function Line({ card, said, plain, under, open, state, layout, busy = false, ext
         {gone ? (
           <p style={{ ...line, marginTop: 1, fontSize: "0.93rem", fontWeight: 700, color: TEXT_MID, lineHeight: 1.45 }}>
             {state === "replied" ? "They replied. The card is in Replied on your board." : "Left out of this send. It stays on your board."}
+            {state === "replied" && !busy && <PasteLink card={card} />}
           </p>
         ) : under}
       </div>

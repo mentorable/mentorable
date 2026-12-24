@@ -218,6 +218,19 @@ OUTREACH_STAGES = {
     "to_contact": "to contact", "drafted": "drafted, not sent", "sent": "sent", "heard_back": "heard back",
     "meeting": "meeting or done", "closed": "closed",
 }
+# How a card ended, and what it still owes (Beaker's replies). Kinds and dates
+# only: the reply itself and Beaker's drafts never reach the prompt.
+OUTREACH_OUTCOMES = {
+    "conversation": "a conversation", "referral": "a referral to someone else", "shadow": "a shadowing day",
+    "remote_task": "a remote task", "placement": "a placement", "program": "a program to apply to",
+    "declined": "a kind no", "no_reply": "no reply", "went_quiet": "went quiet",
+    "flagged": "stopped after a reply that seemed unusual",
+}
+OUTREACH_OWED = {
+    "thank_you": "a thank-you", "send_cv": "their CV", "schedule": "times for a call or visit",
+    "referral": "an email to the person they were pointed to", "write_again": "a second try",
+    "apply": "an application", "answer": "an answer to a question", "check_in": "a short check-in",
+}
 
 
 def _short_date(value) -> str | None:
@@ -253,6 +266,13 @@ def _outreach_line(c: dict) -> str:
         bits.append(f"follow-up due {_short_date(c['follow_up_on'])}")
     if c.get("follow_ups_sent"):
         bits.append(f"{int(c['follow_ups_sent'])} follow-up(s) sent")
+    if c.get("outcome") in OUTREACH_OUTCOMES:
+        bits.append(f"ended: {OUTREACH_OUTCOMES[c['outcome']]}")
+    for task in (c.get("owed") or [])[:4]:
+        what = OUTREACH_OWED.get((task or {}).get("kind"))
+        due = _short_date((task or {}).get("due_on"))
+        if what:
+            bits.append(f"owes {what}" + (f" by {due}" if due else ""))
     bits.append("drafted with Beaker" if c.get("created_by") == "agent" else "added by them")
     return f"- {who}: " + ", ".join(b for b in bits if b)
 
@@ -293,8 +313,11 @@ def _outreach_section(cards: list[dict], tries_left: int | None = None) -> str:
         "write the email out yourself. If they have no searches left and name nobody, do "
         "not call it: help them write the email themselves, with one small ask and only facts about the person they "
         "have checked on a real page.\n"
-        "- A reply to someone who wrote back, or anything after the first email: help them write it here. Beaker "
-        "only drafts first emails and short follow-ups.\n"
+        "- When someone writes back: Beaker can take it from there. On the card, \"They replied\" lets them paste "
+        "the reply; Beaker reads what kind of reply it is, checks it for anything unusual, drafts what they owe "
+        "back (a thank-you, their CV, times for a call, a note to someone they were pointed to) to send in the same "
+        "Gmail thread, and keeps each thing owed in a To do list with a date. Point them there rather than writing "
+        "the answer here. You never see the reply itself, only what is owed and by when.\n"
         "- Keep them safe: they never share a phone number, home address or photos, never move to private messaging "
         "with someone they only know by email, and meet only in a public place or on campus with a parent or teacher "
         "aware. If anyone asks for any of that, tell them to talk to a parent or teacher before answering."
